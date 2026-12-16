@@ -114,7 +114,7 @@ Swift 6.4.2、SwiftPM 工具版本 6.3、macOS 26.5 SDK。按 [AGENTS.md §6](..
 
 本次获取的 1.x 标签仍是候选版。该版客户端 capabilities 的 experimental 值是 Value，可以接收对象。直接给包内 `facet mcp` 发 stdio JSON-RPC，带嵌套 experimental 的 initialize 能协商 2025-11-25 和 2025-06-18，不需要 micod 的 0.12.1 字段清洗。部署目标来自 SDK 清单，实机系统是 27.2。
 
-六个工具均收到响应。真实 computer-vision 范围检索“裂缝分割”首条为 MixerCSeg，按节读到 clDice 的核心理解。求职范围可读题库块，不能查 wiki。分割专题与记录库用 fixture 验证，范围外的库、目录、绝对路径和 .. 返回 isError，未知范围拒绝启动。Claude Code / Codex 真客户端挂载留给用户。
+六个工具均收到响应。真实 computer-vision 范围检索“裂缝分割”首条为 MixerCSeg，按节读到 clDice 的核心理解。求职范围可读题库块，不能查 wiki。分割专题与记录库用 fixture 验证，范围外的库、目录、绝对路径和 .. 返回 isError，未知范围拒绝启动。2026-12-16 在 OpenCode 2.5.1 里挂 `facet mcp --scope computer-vision` 验收通过：问 clDice，回答只引用 computer-vision 的 wiki 与论文笔记并按节读取；对 artificial-intelligence 的 search、list、read 全部返回越界错误。OpenCode 的全局配置写在 `~/.config/opencode/opencode.json` 的 `mcp`，改完要 `opencode service restart`。
 
 另用临时工作区组合两个真实领域库、记录库 fixture 1 条、CareerHub prepare 42 篇和 resumes 74 篇，共 1,423 篇。跨库范围 interview 只列出 career 44 篇与 prepare 42 篇。同一索引下，computer-vision 范围查询“裂缝”的前 100 条均来自 computer-vision。真实 Vault 当时尚无 records 目录。
 

@@ -8,12 +8,15 @@ struct FacetApp: App {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
+        Window("Facet", id: "main") {
+            WorkspaceView(model: delegate.browser)
+                .onAppear { delegate.reopen = { openWindow(id: "main") } }
+        }
+        .defaultSize(width: 1160, height: 760)
+        .windowToolbarStyle(.unified)
         Window(Copy.today, id: "today") {
             TodayView(model: delegate.model)
-                .onAppear {
-                    delegate.reopen = { openWindow(id: "today") }
-                    delegate.model.start()
-                }
+                .onAppear { delegate.model.start() }
         }
         .defaultSize(width: 460, height: 620)
         .windowToolbarStyle(.unified)
@@ -24,8 +27,14 @@ struct FacetApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = TodayModel()
+    lazy var browser = BrowserModel(root: model.root)
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        browser.canLeave() ? .terminateNow : .terminateCancel
+    }
     var reopen: (() -> Void)?
 
+    // 启动时就开始按时处理投递，不依赖「今天」窗口是否打开。
+    func applicationDidFinishLaunching(_ notification: Notification) { model.start() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         reopen?()

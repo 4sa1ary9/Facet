@@ -25,7 +25,11 @@ let package = Package(
             "FacetCore", .product(name: "MCP", package: "swift-sdk"),
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
         ]),
-        .executableTarget(name: "FacetApp", dependencies: ["FacetCore"]),
+        .target(name: "FloCore", path: "Vendor/flo-state/Sources/FloCore",
+                resources: [.copy("Resources")], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .target(name: "FloKit", dependencies: ["FloCore"], path: "Vendor/flo-state/Sources/FloKit",
+                swiftSettings: [.swiftLanguageMode(.v5)]),
+        .executableTarget(name: "FacetApp", dependencies: ["FacetCore", "FloKit"]),
         .testTarget(name: "FacetCoreTests", dependencies: [
             "FacetCore", .product(name: "FSRS", package: "swift-fsrs"),
         ], resources: [.copy("Fixtures")]),

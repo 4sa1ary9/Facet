@@ -31,7 +31,13 @@
 | [MCP swift-sdk](https://github.com/modelcontextprotocol/swift-sdk/tree/1.0.0-rc.2) 1.0.0-rc.2 | stdio 服务端 | M1，macOS 15 起，原生接受嵌套 experimental |
 | [swift-markdown-ui](https://github.com/gonzalezreal/swift-markdown-ui) 2.4.1 + [Highlightr](https://github.com/raspu/Highlightr) 2.3.0 | AI 回复、卡片背面等短内容的渲染 | Caby 已验证。MarkdownUI 已进入维护期，后继是 [Textual](https://github.com/gonzalezreal/textual)；长文档的阅读与编辑用 §2.1 选定的组件 |
 | [bitbemol/swift-fsrs](https://github.com/bitbemol/swift-fsrs/tree/cfcec4ea380c77c44f654743cc979bcd6b24ed83) | FSRS-6 重放 | 上游无版本标签，按完整 revision 固定。Hard 差异见 §4 |
-| [FloKit](https://github.com/Altimor/flo-state/tree/5e36d50) | 阅读与编辑 | M2 采用 FloCore + FloKit，本轮只实测，未并入产品 |
+| [FloKit](https://github.com/Altimor/flo-state/tree/5e36d50) | 阅读与编辑 | M2a 以两个本地 SwiftPM target 接入 FacetApp，主窗口验收见 §4 |
+
+FloKit 源码固定在 [Altimor/flo-state 5e36d503395c4e58b3ebe4d3d9e740d45fa4b4b0](https://github.com/Altimor/flo-state/tree/5e36d503395c4e58b3ebe4d3d9e740d45fa4b4b0)。`App/Vendor/flo-state/` 仅保留 LICENSE、Sources/FloCore 和 Sources/FloKit。沿用上游 Swift 5 语言模式和 FloCore 的 Resources 复制规则，打包带上 `Facet_FloCore.bundle`。不包含 FloStateNative、Sparkle 和上游测试。FloCore 与上游一致。FloKit 有三处文件差异。
+
+- `Editor/EditorController.swift` 让自定义按键、输入、命令、复选框、粘贴和右键菜单遵守 `isEditable`。这些操作可以绕过 NSTextView 的原生编辑流程，图片粘贴甚至会先写附件再改文本。
+- `Editor/TableOverlay.swift` 在只读时让表格点击穿透到正文，避免独立的单元格编辑框接管输入。
+- `Editor/Images.swift` 按正文栏 2 倍宽（最宽 1600 像素）解码位图，原样解码论文大图时 Topograph 峰值约 500 MiB。
 
 ### 2.1 阅读与编辑组件（PLAN D1，M0 比较）
 
@@ -94,6 +100,44 @@ Swift 6.4.2、SwiftPM 工具版本 6.3、macOS 26.5 SDK。按 [AGENTS.md §6](..
 | 编辑 | 三篇载入文本一致，首位插入 x 后光标位置 1，按键处理约 5–13 毫秒 | 三篇同样通过文本与光标检查，使用编辑器事务插入 |
 
 原生首屏较慢，公式和图片密集页的异步布局尤其耗时。优先采用原生的理由是现成的双链、附件和 AppKit 编辑能力，M2 可共用一套文本模型。M2 需补 PDFKit 页码嵌入、callout、表格内公式，避免在打开时等待全文组件。两种候选都不能直接满足全部 K02/K05。尚未验证中文输入法、连续编辑的光标与布局稳定性、点击跳转和 Obsidian 保存往返。
+
+### M2a FloKit 实测
+
+2026-12-16，在真实屏幕的主窗口实测（1160 × 760，优化编译，只读打开真实库）。首屏、组件和滚动未达门槛的只有大文档首次打开时的主线程间隔；图片按正文栏缩小解码后，Topograph 峰值降到约 300 MiB。
+
+| 只读样本 | 字节 | 首屏（ms） | 全文和组件（ms） | 打开 / 滚动最长心跳间隔（ms） | 峰值 RSS（MiB） |
+|---|---:|---:|---:|---:|---:|
+| AI wiki · RLVR | 40,375 | 215 | 2,106 | 225 / 105 | 243 |
+| CV 论文 · Topograph | 43,921 | 190 | 5,069 | 208 / 86 | 519，缩小解码后 300–305 |
+| AI 论文 · TimeLens | 16,581 | 139 | 391 | 126 / 18 | 209 |
+| AI wiki · RLHF 与偏好优化 | 36,187 | 171 | 899 | 179 / 23 | 237 |
+| AI wiki · 文本向量化与向量检索 | 29,821 | 154 | 841 | 166 / 15 | 228 |
+| AI wiki · 面经索引 | 27,095 | 118 | 134 | 131 / 15 | 199 |
+
+- 打开间隔几乎都是同步的 `load`（解析加 `ensureFullLayout()`）。冷启动后首次打开 40 KB 文档为 166–235 ms，同一进程再打开其他文档为 55–115 ms。上游有意全文布局，避免 TextKit 2 估算高度导致滚动和点击跳动，因此未改。
+- 公式在后台渲染，全文就绪的 2–5 秒内主线程没有超过上表的间隔。
+- 连开 10 篇再回到 RLVR：RSS 在 270–290 MiB 之间波动，回访 280 MiB，没有持续上升。该组在缩小解码前测得，峰值 537 MiB 来自 Topograph 图片。
+- 临时副本编辑测试中，Topograph 插入后保存，与原文件的 diff 只有插入的那一行。
+
+RLVR 同时是 AI wiki 按字节排序的第一篇，另取第二至第四篇。临时测量包与产品共用 SwiftUI 主窗口、文件选择处理和 FloKit 编辑器，采用优化编译，默认窗口 1160 × 760。测量口径如下。
+
+- 单篇各起一个进程。窗口可见后，从调用侧栏选择处理函数开始，含文件读取，到 FloTextView 首次完成可见文字绘制。此值近似首屏可读时间，不含鼠标事件分派和显示器扫描时间。
+- 等 KaTeX、Mermaid 和 HTML 渲染队列及回调清空，再核实全文布局、可见区域绘制和公式、表格、图片对象数。超过 20 秒仍有排队项记作未就绪。图片按解析和布局完成计，屏外位图解码可延至滚动。上游 `load` 在主线程调用 `ensureFullLayout()`，异步公式返回后又会重排，不能把返回时间当作组件全部就绪时间。
+- 主线程每 5 ms 记录一次单调时钟间隔。首次打开和滚动分别取最大值。滚动沿全文均匀取 21 个位置，每步至少等待 17 ms，核对最后一屏已到文末。单篇取 `getrusage` 报告的宿主进程峰值，未计 WebContent 和 GPU。
+- 连开组使用同一进程，按上表顺序再开 Redis 缓存与分布式锁、LoRA、用户记忆系统、后训练决策，最后回到 RLVR。每篇滚到底并静置 400 ms 后用 Mach 读取当前 RSS，比较首篇、各中间点与回访值。
+- 首屏须 ≤ 300 ms，打开和滚动的单次间隔均须 ≤ 150 ms，Topograph 峰值须 ≤ 300 MiB。回访首篇的 RSS 相对首次稳定值增量须 ≤ 50 MiB，且全程不能持续上升。全文就绪单独记录，不另设门槛。
+
+**临时副本保存**。调用同一文件打开、FloTextView 插入和保存路径，在 Topograph 第 203 行「两个拓扑完全一致」前插入「临时副本保存验证。」后原子保存并重新载入。与原文件的 `diff -U0` 仅第 203 行变化，与只含该插入的预期文件 `diff -u` 无输出，重载文本与保存字节一致。另一次把程序光标设在「## 实验分析」行首时，插入点落在「## 」之后，手测时需复核标题边界。上述验证未覆盖窗口快捷键或拼音组合输入。
+
+**中文输入法手测**。在仓库根运行以下命令。只在临时目录下、属于当前工作区的可往返 UTF-8 Markdown 副本上开放编辑。`raw/`、`records/` 和外部库仍只读。
+
+```zsh
+FACET_WORKSPACE=/private/tmp/Facet-M2a.obBrwM build/Facet.app/Contents/MacOS/FacetApp -automatic NO
+```
+
+1. 在 computer-vision 中展开 notes → topograph → note，确认窗口显示「临时副本」。在「实验分析」前一段正文中间单击。
+2. 切到系统简体拼音，连续键入「这次实验需要连续输入中文，观察候选框能否一直跟随光标。」重复几次，中途翻页选词、退格改词并换行。分别在公式加载中和布局稳定后试一次。
+3. 记录候选框偏离插入点、光标或页面跳动、拼音滞后、漏字和重复上屏的情况。再点标题开头确认插入位置。按 ⌘S，切换后重开并检查 `diff -u ~/Documents/Vault/computer-vision/notes/topograph/note.md /private/tmp/Facet-M2a.obBrwM/computer-vision/notes/topograph/note.md`。只应出现主动编辑的内容。
 
 ### ③ 中文检索可用
 

@@ -39,9 +39,9 @@ struct Manifest: Decodable, Sendable {
     var modes: [String: Rule]?
 }
 
-struct Library: Sendable {
-    let id: String
-    let root: URL
+package struct Library: Sendable {
+    package let id: String
+    package let root: URL
     let manifest: Manifest
 
     func layer(_ name: String) -> String { manifest.layers?[name]?.path ?? name }
@@ -80,7 +80,7 @@ package struct Workspace: Sendable {
         let scopes: [String: [String]]?
     }
 
-    let libraries: [Library]
+    package let libraries: [Library]
     let scopes: [String: [String]]
     let planDirectory: URL
 

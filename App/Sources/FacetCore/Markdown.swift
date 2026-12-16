@@ -34,29 +34,35 @@ struct Note: Codable, Sendable {
 }
 
 struct Markdown {
-    let lines: [String]
+    private let original: [String]
+    private let lines: [String]
+    private let fields: String
     let note: Note
     let bodyStart: Int
 
-    init(_ source: String, filename: String) {
-        let lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
-        self.lines = lines
+    init(_ source: String, filename: String, record: Bool = false) {
+        var lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        original = lines
         var metadata: [String: Any] = [:]
         var start = 0
-        if lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---"),
-           let fields = try? Yams.load(yaml: lines[1..<end].joined(separator: "\n")) as? [String: Any] {
-            metadata = fields
+        if lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") {
+            metadata = (try? Yams.load(yaml: lines[1..<end].joined(separator: "\n")) as? [String: Any]) ?? [:]
             start = end + 1
         }
+        fields = record ? ["title", "conclusion", "reason", "options", "source", "url"].compactMap { key in
+            if let values = metadata[key] as? [String] { return values.joined(separator: " ") }
+            return metadata[key] as? String
+        }.joined(separator: "\n") : ""
         bodyStart = start
         var headings = [Heading]()
         var stack = [Int]()
         var links = [Link]()
         var blocks = [Block]()
         var fence: String?
+        var inComment = false
         var paragraph = start
         for i in start..<lines.count {
-            let text = lines[i].trimmingCharacters(in: .whitespaces)
+            var text = lines[i].trimmingCharacters(in: .whitespaces)
             if let marker = fence {
                 if text.hasPrefix(marker), text.dropFirst(marker.count).allSatisfy({ $0 == marker.first }) {
                     fence = nil
@@ -64,9 +70,26 @@ struct Markdown {
                 }
                 continue
             }
-            if text.hasPrefix("~~~") || text.hasPrefix("```") {
+            if !inComment && (text.hasPrefix("~~~") || text.hasPrefix("```")) {
                 fence = String(text.prefix { $0 == text.first })
                 continue
+            }
+            if inComment || text.contains("%%") {
+                let line = lines[i]
+                var visible = ""
+                var cursor = line.startIndex
+                for token in line.matches(of: /(`+).*?\1|%%/) {
+                    if token.0 != "%%" { continue }
+                    if !inComment {
+                        visible += line[cursor..<token.range.lowerBound]
+                        if !visible.isEmpty { visible += " " }
+                    }
+                    inComment.toggle()
+                    cursor = token.range.upperBound
+                }
+                if !inComment { visible += line[cursor...] }
+                lines[i] = visible
+                text = visible.trimmingCharacters(in: .whitespaces)
             }
             if text.isEmpty || text == "---" { paragraph = i + 1; continue }
             let visible = text.contains("`") ? text.replacing(/(`+).*?\1/, with: "") : text
@@ -105,6 +128,7 @@ struct Markdown {
                 paragraph = i + 1
             }
         }
+        self.lines = lines
         let aliases = metadata["aliases"] ?? metadata["alias"]
         note = Note(
             title: metadata["title"] as? String ?? headings.first(where: { $0.level == 1 })?.path.last ?? filename,
@@ -125,49 +149,60 @@ struct Markdown {
         }
     }
 
-    func section(heading: String?, block: String?) throws -> String {
-        if heading != nil && block != nil { throw FacetError("heading 和 block 只能选一个") }
-        if let heading {
-            guard let h = note.headings.first(where: { $0.path.last == heading || $0.path.joined(separator: " › ") == heading }) else {
-                throw FacetError("找不到标题")
+    func section(heading: String?, line: Int? = nil, block: String?) throws -> String {
+        if heading != nil || line != nil {
+            guard block == nil else { throw FacetError("heading、line 不能与 block 同时指定。") }
+            guard let h = note.headings.first(where: { h in
+                if let line, h.line != line { return false }
+                guard let heading else { return true }
+                return h.path.last == heading || h.path.joined(separator: " › ") == heading
+                    || h.path.joined(separator: " > ") == heading
+            }) else {
+                if let heading, line == nil {
+                    throw FacetError("文档中找不到标题“\(heading)”，请先调用 outline 查看准确标题路径。")
+                }
+                throw FacetError("指定行未匹配到小节，请调用 outline 核对起始行 line 和标题。")
             }
-            return lines[h.line..<h.end].joined(separator: "\n")
+            return original[h.line..<h.end].joined(separator: "\n")
         }
         if let block {
             let id = block.hasPrefix("^") ? String(block.dropFirst()) : block
-            guard let b = note.blocks.first(where: { $0.id == id }) else { throw FacetError("找不到块") }
-            return lines[b.line..<b.end].joined(separator: "\n")
+            guard let b = note.blocks.first(where: { $0.id == id }) else {
+                throw FacetError("文档中找不到块“\(block)”，请先调用 outline 查看可用块 ID。")
+            }
+            return original[b.line..<b.end].joined(separator: "\n")
         }
-        return lines.joined(separator: "\n")
+        return original.joined(separator: "\n")
     }
 
-    func chunks(_ emit: ([String], String?, String) throws -> Void) rethrows {
+    func chunks(_ emit: (Heading?, String?, String) throws -> Void) rethrows {
+        if !fields.isEmpty { try emit(nil, nil, fields) }
         var headings = note.headings[...]
         var blocks = note.blocks[...]
-        var path = [String]()
+        var section: Heading?
         var first = bodyStart
         var block: Block?
         var bytes = 0
-        var emitted = false
+        var emitted = !fields.isEmpty
         for i in bodyStart..<lines.count {
             let heading = headings.first?.line == i
             let anchor = blocks.first?.line == i
             let endBlock = block?.end == i
             if heading || anchor || endBlock || bytes >= 1200 || (bytes >= 450 && lines[i].isEmpty) {
                 if bytes > 0 {
-                    try emit(path, block?.id, lines[first..<i].joined(separator: "\n"))
+                    try emit(section, block?.id, lines[first..<i].joined(separator: "\n"))
                     emitted = true
                 }
                 first = i
                 bytes = 0
-                if heading { path = headings.removeFirst().path; block = nil }
+                if heading { section = headings.removeFirst(); block = nil }
                 if endBlock { block = nil }
                 if anchor { block = blocks.removeFirst() }
             }
             if !heading && lines[i] != "---" { bytes += lines[i].utf8.count }
         }
         if bytes > 0 || !emitted {
-            try emit(path, block?.id, lines[first...].joined(separator: "\n"))
+            try emit(section, block?.id, lines[first...].joined(separator: "\n"))
         }
     }
 }

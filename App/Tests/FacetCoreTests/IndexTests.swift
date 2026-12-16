@@ -71,6 +71,9 @@ private func withWorkspace(_ body: (URL, URL) throws -> Void) throws {
         let cards = try index.list(filter: "cards")
         try #require(cards.map(\.block) == ["p-speed", "q-cache", "q-prefill"])
         #expect(cards[0].title == "如何优化速度？")
+        let answer = try #require(cards[0].answer)
+        #expect(try index.read("career/pbank.md", block: "p-speed").markdown == "**答**：缓存。 ^p-speed")
+        #expect(try index.read("career/pbank.md", line: answer.line).markdown.contains("**背景**"))
         #expect(cards[1].title == "如何减少推理开销？")
         let text = try index.read("career/qbank.md", block: "q-cache").markdown
         #expect(text.contains("[[注意力#核心理解") && !text.contains("预填充"))
@@ -91,6 +94,7 @@ private func withWorkspace(_ body: (URL, URL) throws -> Void) throws {
         let changed = try Index(workspace: root, scope: "records", databaseURL: db)
         #expect(changed.stats.updated == 1)
         #expect(try changed.search("桥梁").isEmpty)
+        #expect(try index.search("隧道巡查").first?.path == hit.path)
         let offset = try #require(changed.read(hit.path).nextOffset)
         #expect(try changed.read(hit.path, offset: offset).markdown == "隧道巡查")
         try FileManager.default.removeItem(at: file)
@@ -109,6 +113,10 @@ private func withWorkspace(_ body: (URL, URL) throws -> Void) throws {
         """.write(to: root.appendingPathComponent(".facet/workspace.json"), atomically: true, encoding: .utf8)
         try """
         - [x] [[cv-crack/wiki/segmentation/骨架化#示例]]
+          - 对应面试题：[[cv-crack/wiki/frequency/频域]]
+          - 读完要能回答：如何细化？
+        - [ ] [[cv-crack/wiki/segmentation/骨架化]]
+          - [[cv-crack/notes/thin/note]] 子行越界
         - [ ] [[cv-crack/notes/thin/note]] 不可见
         - [ ] [[cv-crack/wiki/frequency/频域]] [[artificial-intelligence/wiki/注意力]]
         - [ ] 无目标
@@ -116,7 +124,95 @@ private func withWorkspace(_ body: (URL, URL) throws -> Void) throws {
         let index = try Index(workspace: root, scope: "focus", databaseURL: db)
         let day = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 16)))
         #expect(try index.today(at: day).items.map(\.done) == [true])
+        #expect(try index.today(at: day).items.first?.notes == [
+            "  - 对应面试题：[[cv-crack/wiki/frequency/频域]]", "  - 读完要能回答：如何细化？"
+        ])
         #expect(try index.list(filter: "papers").isEmpty)
         #expect(try index.search("巡检").first?.library == "records")
+    }
+}
+
+@Test func recordFieldsAndRefresh() throws {
+    try withWorkspace { root, db in
+        var index = try Index(workspace: root, scope: "records", databaseURL: db)
+        for keyword in ["编辑器", "采用", "原生双链", "CodeMirror", "SafariReader", "editorchoice"] {
+            let hit = try #require(index.search(keyword).first)
+            #expect(hit.title == "编辑器选型")
+            #expect(hit.snippet.contains(keyword))
+        }
+        let file = root.appendingPathComponent("records/new.md")
+        try "# 新建\n增量索引".write(to: file, atomically: true, encoding: .utf8)
+        try index.refresh()
+        #expect(try index.outline("new.md").headings.first?.path == ["新建"])
+        try FileManager.default.removeItem(at: file)
+        try index.refresh()
+        #expect(throws: FacetError.self) { try index.outline("new.md") }
+    }
+}
+
+@Test func repeatedSectionsAndComments() throws {
+    try withWorkspace { root, db in
+        let index = try Index(workspace: root, scope: "artificial-intelligence", databaseURL: db)
+        let path = "wiki/Video.md"
+        let hit = try #require(index.search("YouTube").first)
+        #expect(hit.line == 12)
+        for heading in ["示例 › Python", "示例 > Python"] {
+            #expect(try index.read(path, heading: heading, line: hit.line).markdown.contains("YouTube"))
+            #expect(try index.read(path, heading: heading).markdown.contains("%% [[注意力]]"))
+        }
+        #expect(throws: FacetError.self) { try index.read(path, line: 13) }
+        #expect(try index.search("InvalidYaml HiddenHeading HiddenText SecretText").isEmpty)
+        #expect(try index.outline(path).blocks.isEmpty)
+        #expect(try index.links(path).outgoing.map(\.path) == [
+            "artificial-intelligence/career/qbank.md", "artificial-intelligence/wiki/Video.md"
+        ])
+    }
+}
+
+@Test func relativeAssetsAndRecursiveScope() throws {
+    try withWorkspace { root, db in
+        let cv = root.appendingPathComponent("computer-vision")
+        let notes = cv.appendingPathComponent("notes")
+        let file = notes.appendingPathComponent("thin/note.md")
+        try """
+        ![[../diagram.png]]
+        ![[../inside.png]]
+        ![[../../wiki/private.png]]
+        ![[../../../outside.png]]
+        ![[../escape.png]]
+        """.write(to: file, atomically: true, encoding: .utf8)
+        let outside = root.appendingPathComponent("outside.png")
+        let diagram = notes.appendingPathComponent("diagram.png")
+        for asset in [outside, diagram, cv.appendingPathComponent("wiki/private.png")] {
+            try Data().write(to: asset)
+        }
+        try FileManager.default.createSymbolicLink(at: notes.appendingPathComponent("escape.png"), withDestinationURL: outside)
+        try FileManager.default.createSymbolicLink(at: notes.appendingPathComponent("inside.png"), withDestinationURL: diagram)
+        let index = try Index(workspace: root, scope: "cv-crack:paper", databaseURL: db)
+        #expect(try index.links("notes/thin/note.md").outgoing.map(\.path) == [
+            "cv-crack/notes/diagram.png", "cv-crack/notes/diagram.png"
+        ])
+        #expect(throws: FacetError.self) { try index.links("notes/thin/../thin/note.md") }
+        try FileManager.default.createDirectory(at: notes.appendingPathComponent("deep/sub"), withIntermediateDirectories: true)
+        for name in ["note.md", "deep/sub/note.md", "deep/sub/other.md"] {
+            try Data().write(to: notes.appendingPathComponent(name))
+        }
+        let scoped = try Index(workspace: root, scope: "cv-crack:main", databaseURL: db)
+        #expect(try scoped.list(filter: "documents").map(\.path) == [
+            "cv-crack/notes/deep/sub/note.md", "cv-crack/notes/note.md", "cv-crack/notes/thin/note.md"
+        ])
+    }
+}
+
+@Test func searchRankingAndDiversity() throws {
+    try withWorkspace { root, db in
+        let other = root.appendingPathComponent("artificial-intelligence/wiki/other.md")
+        try ("video" + String(repeating: " example", count: 80)).write(to: other, atomically: true, encoding: .utf8)
+        let index = try Index(workspace: root, scope: "artificial-intelligence", databaseURL: db)
+        let results = try index.search("video YouTube")
+        #expect(results.count == 4)
+        #expect(results.first?.line == 12)
+        #expect(Set(results.prefix(3).map(\.path)).count == 2)
+        #expect(try index.search("video", path: "wiki/Video.md").count == 3)
     }
 }

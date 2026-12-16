@@ -3,7 +3,6 @@ import GRDB
 import NaturalLanguage
 
 struct Document: Sendable {
-    let rowID: Int64
     let library: Library
     let relative: String
     let note: Note
@@ -47,26 +46,23 @@ struct Tokenizer {
 
 public struct Index: Sendable {
     let database: DatabasePool
-    let documents: [String: Document]
+    private(set) var documents: [String: Document] = [:]
     let libraries: [Library]
     let rules: [String: [Rule]]
     let planDirectory: URL
-    public let stats: IndexStats
+    public private(set) var stats = IndexStats()
 
     public init(workspace url: URL, scope: String? = nil, databaseURL: URL? = nil) throws {
         let workspace = try Workspace(url)
         let rules = try workspace.select(scope)
         self.rules = rules
-        let selected = workspace.libraries.filter { rules[$0.id] != nil }
-        libraries = selected
+        libraries = workspace.libraries.filter { rules[$0.id] != nil }
         planDirectory = workspace.planDirectory
         let file = databaseURL ?? URL.applicationSupportDirectory.appendingPathComponent("Facet/index.sqlite")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         var config = Configuration()
         config.busyMode = .timeout(30)
         database = try DatabasePool(path: file.path, configuration: config)
-        var docs = [String: Document]()
-        var stats = IndexStats()
         try database.write { db in
             try db.execute(sql: """
                 CREATE TABLE IF NOT EXISTS document (
@@ -75,7 +71,7 @@ public struct Index: Sendable {
                 );
                 CREATE TABLE IF NOT EXISTS chunk (
                   id INTEGER PRIMARY KEY, document INTEGER NOT NULL REFERENCES document(id) ON DELETE CASCADE,
-                  heading TEXT NOT NULL, block TEXT, body TEXT NOT NULL
+                  heading TEXT NOT NULL, line INTEGER, block TEXT, body TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS by_document ON chunk(document);
                 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(title, section, body, tokenize='unicode61');
@@ -83,10 +79,22 @@ public struct Index: Sendable {
                   DELETE FROM search WHERE rowid = old.id;
                 END;
                 """)
+            if try !db.columns(in: "chunk").contains(where: { $0.name == "line" }) {
+                // 旧分块没有小节位置，也未索引决策字段，按文件重建。
+                try db.execute(sql: "ALTER TABLE chunk ADD COLUMN line INTEGER; DELETE FROM document")
+            }
+        }
+        try refresh()
+    }
+
+    public mutating func refresh() throws {
+        var docs = [String: Document]()
+        var stats = IndexStats()
+        try database.write { db in
             let tokenizer = Tokenizer()
-            let insert = try db.makeStatement(sql: "INSERT INTO chunk(document,heading,block,body) VALUES (?,?,?,?)")
+            let insert = try db.makeStatement(sql: "INSERT INTO chunk(document,heading,line,block,body) VALUES (?,?,?,?,?)")
             let index = try db.makeStatement(sql: "INSERT INTO search(rowid,title,section,body) VALUES (?,?,?,?)")
-            for library in selected {
+            for library in libraries {
                 let root = library.root.path
                 var existing = [String: Row]()
                 for row in try Row.fetchAll(db, sql: "SELECT * FROM document WHERE root=?", arguments: [root]) {
@@ -98,7 +106,7 @@ public struct Index: Sendable {
                     options: [.skipsHiddenFiles, .skipsPackageDescendants], errorHandler: { _, error in
                         failure = error
                         return false
-                    }) else { throw FacetError("无法扫描库 \(library.id)") }
+                    }) else { throw FacetError("无法读取库“\(library.id)”的目录，请检查文件夹是否存在及访问权限。") }
                 for case let url as URL in files where url.pathExtension.lowercased() == "md" {
                     let info = try url.resourceValues(forKeys: keys)
                     guard info.isRegularFile == true, info.isSymbolicLink != true,
@@ -106,31 +114,31 @@ public struct Index: Sendable {
                     let relative = url.pathComponents.suffix(files.level).joined(separator: "/")
                     let old = existing.removeValue(forKey: relative)
                     guard rules[library.id]!.contains(where: { $0.matches(relative) }) else { continue }
-                    let id: Int64
                     let note: Note
                     if let old, old["modified"] as Double == date, old["size"] as Int == size {
-                        id = old["id"]
                         note = try JSONDecoder().decode(Note.self, from: old["metadata"] as Data)
                     } else {
                         let filename = url.deletingPathExtension().lastPathComponent
-                        let markdown = Markdown(try String(contentsOf: url, encoding: .utf8), filename: filename)
+                        let markdown = Markdown(try String(contentsOf: url, encoding: .utf8), filename: filename,
+                                                record: library.root.lastPathComponent == "records")
                         note = markdown.note
                         try db.execute(sql: """
                             INSERT OR REPLACE INTO document(root,path,modified,size,metadata) VALUES (?,?,?,?,?)
                             """, arguments: [root, relative, date, size, try JSONEncoder().encode(note)])
-                        id = db.lastInsertedRowID
+                        let id = db.lastInsertedRowID
                         let title = ([note.title, filename] + note.aliases).flatMap(tokenizer.words).joined(separator: " ")
                         try autoreleasepool {
-                            try markdown.chunks { path, block, body in
+                            try markdown.chunks { section, block, body in
+                                let path = section?.path ?? []
                                 let heading = path.joined(separator: " › ")
-                                try insert.execute(arguments: [id, heading, block, body])
+                                try insert.execute(arguments: [id, heading, section?.line, block, body])
                                 try index.execute(arguments: [db.lastInsertedRowID, title,
                                     path.flatMap(tokenizer.words).joined(separator: " "), tokenizer.words(body).joined(separator: " ")])
                             }
                         }
                         stats.updated += 1
                     }
-                    let doc = Document(rowID: id, library: library, relative: relative, note: note)
+                    let doc = Document(library: library, relative: relative, note: note)
                     docs[doc.path] = doc
                 }
                 if let failure { throw failure }

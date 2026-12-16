@@ -4,17 +4,25 @@ import Yams
 public struct FacetError: LocalizedError {
     public let errorDescription: String?
     public init(_ message: String) { errorDescription = message }
-    static let denied = FacetError("路径不存在或超出当前范围")
+    static let denied = FacetError("路径不存在，或超出当前服务的允许范围。请用 list 或 search 确认库 ID 和路径。")
 }
 
 struct Rule: Decodable, Sendable {
     let include: [String]
 
     func matches(_ path: String) -> Bool {
-        include.contains { pattern in
+        func match(_ pattern: ArraySlice<Substring>, _ parts: ArraySlice<Substring>) -> Bool {
+            guard let first = pattern.first else { return parts.isEmpty }
+            if first == "**" {
+                if pattern.count == 1 { return !parts.isEmpty }
+                return match(pattern.dropFirst(), parts) || (!parts.isEmpty && match(pattern, parts.dropFirst()))
+            }
+            guard let part = parts.first, fnmatch(String(first), String(part), 0) == 0 else { return false }
+            return match(pattern.dropFirst(), parts.dropFirst())
+        }
+        return include.contains { pattern in
             if pattern == "**" { return true }
-            if pattern.hasSuffix("/**") { return path.hasPrefix(pattern.dropLast(2)) }
-            return fnmatch(pattern, path, FNM_PATHNAME) == 0
+            return match(pattern.split(separator: "/", omittingEmptySubsequences: false)[...], path.split(separator: "/")[...])
         }
     }
 }
@@ -94,24 +102,24 @@ struct Workspace {
         libraries = try sources.map { source in
             let path = (source.path as NSString).expandingTildeInPath
             let dir = URL(fileURLWithPath: path, isDirectory: true, relativeTo: root).standardizedFileURL.resolvingSymlinksInPath()
-            guard roots.insert(dir.path).inserted else { throw FacetError("重复的库目录 \(dir.path)") }
+            guard roots.insert(dir.path).inserted else { throw FacetError("库目录“\(dir.path)”重复，请检查 workspace.json。") }
             let file = dir.appendingPathComponent("facet.yaml")
             var manifest = Manifest()
             if fm.fileExists(atPath: file.path) {
                 manifest = try YAMLDecoder().decode(Manifest.self, from: String(contentsOf: file, encoding: .utf8))
-                guard manifest.facet == 1 else { throw FacetError("不支持的清单版本 \(file.path)") }
+                guard manifest.facet == 1 else { throw FacetError("“\(file.path)”的版本不受支持，仅支持 facet: 1。") }
             }
             let id = source.id ?? manifest.id ?? dir.lastPathComponent
             guard !id.isEmpty, !id.hasPrefix("."), !id.contains("/"), !id.contains(":"),
-                  ids.insert(id).inserted else { throw FacetError("无效或重复的库 ID \(id)") }
+                  ids.insert(id).inserted else { throw FacetError("库 ID“\(id)”无效或重复，请使用唯一名称，不能以点开头或包含斜杠、冒号。") }
             let library = Library(id: id, root: dir, manifest: manifest)
             guard Set(library.modes.keys).isDisjoint(with: (manifest.scopes ?? [:]).keys) else {
-                throw FacetError("\(id) 的模式与专题重名")
+                throw FacetError("库“\(id)”的模式与专题重名，请修改 facet.yaml。")
             }
             return library
         }
         guard ids.isDisjoint(with: scopes.keys), scopes.keys.allSatisfy({ !$0.isEmpty && !$0.contains(":") }) else {
-            throw FacetError("工作区范围名称为空、与库重名或包含冒号")
+            throw FacetError("工作区范围名称不能为空、与库重名或包含冒号。")
         }
     }
 
@@ -121,17 +129,17 @@ struct Workspace {
         }
         var result: [String: [Rule]] = [:]
         let names = scopes[scope] ?? [scope]
-        guard !names.isEmpty else { throw FacetError("范围为空") }
+        guard !names.isEmpty else { throw FacetError("范围为空，请在 workspace.json 中指定至少一个库或专题。") }
         for name in names {
             let parts = name.components(separatedBy: ":")
             let id = parts[0]
-            guard let library = libraries.first(where: { $0.id == id }) else { throw FacetError("未知范围 \(name)") }
+            guard let library = libraries.first(where: { $0.id == id }) else { throw FacetError("未找到范围“\(name)”。请核对库 ID、facet.yaml 或 workspace.json 中的范围名。") }
             if parts.count == 1 {
                 result[id] = [Rule(include: ["**"])]
             } else if parts.count == 2, let rule = library.modes[parts[1]] ?? library.manifest.scopes?[parts[1]] {
                 result[id, default: []].append(rule)
             } else {
-                throw FacetError("未知范围 \(name)")
+                throw FacetError("未找到范围“\(name)”。请核对库 ID、facet.yaml 或 workspace.json 中的范围名。")
             }
         }
         return result

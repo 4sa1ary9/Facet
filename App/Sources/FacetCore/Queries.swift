@@ -6,6 +6,7 @@ public struct Hit: Encodable, Sendable {
     public let path: String
     public let title: String
     public let heading: String
+    public let line: Int?
     public let block: String?
     public let snippet: String
 }
@@ -52,43 +53,65 @@ extension Index {
 
     public func search(_ query: String, limit: Int = 10, library: String? = nil,
                        mode: String? = nil, path: String? = nil) throws -> [Hit] {
-        guard (1...100).contains(limit) else { throw FacetError("limit 应为 1 到 100") }
+        guard (1...100).contains(limit) else { throw FacetError("limit 必须介于 1 到 100 之间。") }
         let terms = Tokenizer().words(query)
-        guard !terms.isEmpty else { throw FacetError("请输入检索词") }
-        let match = terms.map { "\"\($0)\"" }.joined(separator: " OR ")
+        guard !terms.isEmpty else { throw FacetError("query 不能为空，请输入有效检索词。") }
         let allowed = try filtered(library: library, mode: mode, path: path)
-        let byID = Dictionary(uniqueKeysWithValues: allowed.map { ($0.rowID, $0) })
-        guard !byID.isEmpty else { return [] }
-        let ids = byID.keys.map(String.init).joined(separator: ",")
+        guard !allowed.isEmpty else { return [] }
+        let single = try path.map { try canonical($0) == allowed[0].path } ?? false
+        let quoted = terms.map { "\"\($0)\"" }
+        let matches = single || terms.count == 1 ? [quoted.joined(separator: " OR ")]
+            : [quoted.joined(separator: " AND "), quoted.joined(separator: " OR ")]
+        var byRoot: [String: [String: Document]] = [:]
+        for doc in allowed { byRoot[doc.library.root.path, default: [:]][doc.relative] = doc }
+
         return try database.read { db in
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT c.* FROM search JOIN chunk c ON c.id = search.rowid
-                WHERE search MATCH ? AND c.document IN (\(ids))
-                ORDER BY bm25(search, 3, 2, 1) * CASE
-                    WHEN instr(c.heading, '关联索引') THEN 0.8
-                    WHEN instr(lower(c.body), lower(?)) THEN 1.06
-                    ELSE 1 END, c.id LIMIT ?
-                """, arguments: [match, query, limit])
-            return rows.map { row in
-                let doc = byID[row["document"] as Int64]!
+            var chosen: [(Document, Row)] = []
+            var seen = Set<Int64>()
+            var counts: [String: Int] = [:]
+            for match in matches where chosen.count < limit {
+                let rows = try Row.fetchCursor(db, sql: """
+                    SELECT d.root, d.path, c.* FROM search JOIN chunk c ON c.id = search.rowid
+                    JOIN document d ON d.id = c.document WHERE search MATCH ?
+                    ORDER BY bm25(search, 3, 2, 1) * CASE
+                        WHEN instr(c.heading, '关联索引') THEN 0.8
+                        WHEN instr(lower(c.body), lower(?)) THEN 1.06
+                        ELSE 1 END, c.id
+                    """, arguments: [match, query])
+                var extra: [(Document, Row)] = []
+                while let row = try rows.next() {
+                    guard let doc = byRoot[row["root"] as String]?[row["path"] as String],
+                          seen.insert(row["id"]).inserted else { continue }
+                    if single || counts[doc.path, default: 0] < 2 {
+                        chosen.append((doc, row.copy()))
+                        counts[doc.path, default: 0] += 1
+                        if chosen.count == limit { break }
+                    } else if extra.count < limit {
+                        extra.append((doc, row.copy()))
+                    }
+                }
+                chosen += extra.prefix(limit - chosen.count)
+            }
+            return chosen.map { doc, row in
                 let body = (row["body"] as String).trimmingCharacters(in: .whitespacesAndNewlines)
                 let at = body.range(of: query, options: .caseInsensitive)?.lowerBound
                     ?? terms.compactMap { body.range(of: $0, options: .caseInsensitive)?.lowerBound }.min()
                     ?? body.startIndex
                 let start = body.index(at, offsetBy: -64, limitedBy: body.startIndex) ?? body.startIndex
                 return Hit(library: doc.library.id, path: doc.path, title: doc.note.title,
-                           heading: row["heading"], block: row["block"], snippet: String(body[start...].prefix(320)))
+                           heading: row["heading"], line: row["line"], block: row["block"], snippet: String(body[start...].prefix(320)))
             }
         }
     }
 
-    public func read(_ path: String, heading: String? = nil, block: String? = nil, offset: Int = 0) throws -> Page {
+    public func read(_ path: String, heading: String? = nil, line: Int? = nil,
+                     block: String? = nil, offset: Int = 0) throws -> Page {
         let doc = try document(path)
         let source = try String(contentsOf: doc.url, encoding: .utf8)
-        let text = heading == nil && block == nil ? source
-            : try Markdown(source, filename: doc.relative).section(heading: heading, block: block)
+        let text = heading == nil && line == nil && block == nil ? source
+            : try Markdown(source, filename: doc.relative).section(heading: heading, line: line, block: block)
         guard offset >= 0, let start = text.index(text.startIndex, offsetBy: offset, limitedBy: text.endIndex) else {
-            throw FacetError("offset 超出正文长度")
+            throw FacetError("offset 超出内容总长度，请使用上次返回的 nextOffset。")
         }
         let page = text[start...].prefix(8000)
         return Page(path: doc.path, markdown: String(page), nextOffset: page.endIndex == text.endIndex ? nil : offset + page.count)

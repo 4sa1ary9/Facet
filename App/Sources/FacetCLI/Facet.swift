@@ -5,14 +5,14 @@ import FacetCore
 @main
 struct Facet: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "facet", abstract: "按范围检索本机 Markdown 知识库。",
+        commandName: "facet", abstract: "按范围索引与检索本机 Markdown 知识库。",
         subcommands: [BuildIndex.self, Search.self, Read.self, Outline.self, Links.self, List.self, Today.self, MCPCommand.self]
     )
 }
 
 struct Location: ParsableArguments {
-    @Option(help: "工作区目录") var workspace = "~/Documents/Vault"
-    @Option(help: "索引数据库位置") var database: String?
+    @Option(help: "工作区根目录") var workspace = "~/Documents/Vault"
+    @Option(help: "自定义 SQLite 索引文件路径（默认位于 Application Support）") var database: String?
 
     func open(scope: String? = nil) throws -> Index {
         func url(_ path: String) -> URL { URL(fileURLWithPath: (path as NSString).expandingTildeInPath) }
@@ -27,55 +27,56 @@ func json(_ value: some Encodable) throws -> String {
 }
 
 struct BuildIndex: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "index", abstract: "增量更新索引。")
+    static let configuration = CommandConfiguration(commandName: "index", abstract: "扫描工作区并增量更新全文索引。")
     @OptionGroup var location: Location
     func run() throws { print(try json(location.open().stats)) }
 }
 
 struct Source: ParsableArguments {
     @OptionGroup var location: Location
-    @Option(help: "库 ID、库 ID:模式、库 ID:专题或工作区范围") var scope: String?
+    @Option(help: "限定库 ID、库 ID:模式、库 ID:专题，或 workspace.json 中的命名范围") var scope: String?
     func open() throws -> Index { try location.open(scope: scope) }
 }
 
 struct Filter: ParsableArguments {
-    @Option(help: "库 ID") var library: String?
-    @Option(help: "knowledge、paper、career 或清单模式") var mode: String?
+    @Option(help: "仅限指定库 ID") var library: String?
+    @Option(help: "仅限指定模式（knowledge、paper、career 或 facet.yaml 自定义模式）") var mode: String?
 }
 
 struct Search: ParsableCommand {
-    static let configuration = CommandConfiguration(abstract: "全文检索并返回原文片段。")
+    static let configuration = CommandConfiguration(abstract: "全文检索并返回匹配片段。")
     @OptionGroup var source: Source
     @OptionGroup var filter: Filter
-    @Argument var query: String
-    @Option var limit = 10
-    @Option(help: "限定目录或文件") var path: String?
+    @Argument(help: "中英文检索关键词") var query: String
+    @Option(help: "返回条数上限（1–100）") var limit = 10
+    @Option(help: "仅在指定目录或文档内检索") var path: String?
     func run() throws {
         print(try json(source.open().search(query, limit: limit, library: filter.library, mode: filter.mode, path: path)))
     }
 }
 
 struct Read: ParsableCommand {
-    static let configuration = CommandConfiguration(abstract: "分页读取文档、章节或块。")
+    static let configuration = CommandConfiguration(abstract: "读取整篇文档、指定章节或块（每页最多 8000 字符）。")
     @OptionGroup var source: Source
-    @Argument var path: String
-    @Option var heading: String?
-    @Option var block: String?
-    @Option var offset = 0
-    func run() throws { print(try json(source.open().read(path, heading: heading, block: block, offset: offset))) }
+    @Argument(help: "文档路径（库ID/相对路径.md）") var path: String
+    @Option(help: "章节标题或完整路径（一级 › 二级 或 一级 > 二级），与 --block 互斥") var heading: String?
+    @Option(help: "小节起始行（从 0 开始），同名时用 search 或 outline 返回的 line") var line: Int?
+    @Option(help: "块 ID，可省略 ^，与 --heading、--line 互斥") var block: String?
+    @Option(help: "分页起始字符偏移，传上次返回的 nextOffset") var offset = 0
+    func run() throws { print(try json(source.open().read(path, heading: heading, line: line, block: block, offset: offset))) }
 }
 
 struct Outline: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "列出标题层级和块 ID。")
     @OptionGroup var source: Source
-    @Argument var path: String
+    @Argument(help: "文档路径（库ID/相对路径.md）") var path: String
     func run() throws { print(try json(source.open().outline(path))) }
 }
 
 struct Links: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "列出范围内出链和反链。")
     @OptionGroup var source: Source
-    @Argument var path: String
+    @Argument(help: "文档路径（库ID/相对路径.md）") var path: String
     func run() throws { print(try json(source.open().links(path))) }
 }
 
@@ -83,14 +84,14 @@ struct List: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "列出库、文档、论文、概念页或卡片。")
     @OptionGroup var source: Source
     @OptionGroup var selection: Filter
-    @Option(help: "libraries、documents、papers、wiki、cards") var filter = "libraries"
+    @Option(help: "过滤类别可选 libraries、documents、papers、wiki、cards") var filter = "libraries"
     func run() throws {
         print(try json(source.open().list(library: selection.library, mode: selection.mode, filter: filter)))
     }
 }
 
 struct Today: ParsableCommand {
-    static let configuration = CommandConfiguration(abstract: "读取范围内今天的计划和勾选状态。")
+    static let configuration = CommandConfiguration(abstract: "读取当前范围内的今日学习计划与完成状态。")
     @OptionGroup var source: Source
     func run() throws { print(try json(source.open().today())) }
 }

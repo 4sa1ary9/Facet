@@ -9,3 +9,4 @@ modes:
   vision: {include: ["wiki/**"]}
 scopes:
   segmentation: {include: ["notes/**", "wiki/segmentation/**"]}
+  main: {include: ["notes/**/note.md"]}

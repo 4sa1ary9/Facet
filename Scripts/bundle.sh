@@ -11,6 +11,11 @@ cp "$bin/FacetApp" "$app/MacOS/"
 cp "$bin/facet" "$app/Helpers/"
 cp App/Info.plist "$app/"
 cp -R "$bin/GRDB_GRDB.bundle" "$bin/swift-crypto_Crypto.bundle" "$app/Resources/"
-codesign --force --sign - "$app/Helpers/facet"
-codesign --force --sign - build/Facet.app
+identity=${FACET_SIGN_IDENTITY:-}
+if [[ -z "$identity" ]] && security find-identity -v -p codesigning 2>/dev/null | grep -F '"Caby Local Dev"' >/dev/null; then
+    identity="Caby Local Dev"
+fi
+codesign --force --sign "${identity:--}" "$app/Helpers/facet"
+codesign --force --sign "${identity:--}" build/Facet.app
+codesign --verify --strict build/Facet.app
 echo "$PWD/build/Facet.app"

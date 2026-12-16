@@ -1,6 +1,6 @@
-# Facet — 主计划 v0.2
+# Facet — 主计划 v0.3
 
-> 2026-12-15 初稿，同日按用户反馈和[三应用联动调研](ECOSYSTEM_RESEARCH.md)更新为 v0.2；再按第二轮反馈改为：Clewline 做枢纽，渲染可用轻量非原生组件，编辑器不再推到最后；第三轮：速记应用并入 Clewline，收件箱改为 Vault 里的记录库。本文件是产品范围、需求和里程碑的唯一主入口。依赖候选与实测记录见[开源参考](OPEN_SOURCE_REFERENCES.md)。命令行和 MCP 接入见 [MCP.md](MCP.md)，界面专项文档在 M2 开始时再写。
+> 2026-12-15 初稿，同日按用户反馈和[三应用联动调研](ECOSYSTEM_RESEARCH.md)更新为 v0.2；再按第二轮反馈改为：Clewline 做枢纽，渲染可用轻量非原生组件，编辑器不再推到最后；第三轮：速记应用并入 Clewline，收件箱改为 Vault 里的记录库。v0.3 按联合评审调整记录消化与学习工作台的交付顺序。本文件是产品范围、需求和里程碑的唯一主入口。依赖候选与实测记录见[开源参考](OPEN_SOURCE_REFERENCES.md)。命令行和 MCP 接入见 [MCP.md](MCP.md)，界面专项文档在 M2a 开始时再写。
 >
 > 需求来源标注：**用户** = 用户明确提出；**现状** = 由现有知识库和工作流推出；**补充** = 为让需求成立而补充，用户可调整或删除。
 
@@ -26,7 +26,7 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 
 | 应用 | 职责 | 接口 |
 |---|---|---|
-| Clewline（`~/Projects/Clewline`） | 菜单栏小工具：速记、中转槽、Skills 管理、调用链路 | 每条速记或拖进来的内容写成 Vault `records/` 里的一个 Markdown 文件；投递就是给它加 `slot` 和 `process_at`（格式见 Clewline PLAN §5） |
+| Clewline（`~/Projects/Clewline`） | 菜单栏小工具：速记、中转槽、Skills 管理、调用链路 | 每条速记或拖进来的内容写成 Vault `records/` 里的一个 Markdown 文件；投递就是给它加 `slot` 和 `process_at`（见 §3.4 和 Clewline PLAN §5） |
 | Facet | 知识库、学习、AI、对外检索与记忆 | 索引记录库、按时消化投递的记录、`facet` CLI、`facet mcp` |
 
 ### 1.2 现有资产
@@ -78,33 +78,33 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 
 | ID | 需求 | 来源 | 阶段 |
 |---|---|---|---|
-| K01 | 一个工作区里打开多个知识库，可切换或同时显示；只读来源（如 CareerHub）也能接入 | 用户 | M2 |
-| K02 | 阅读：标题、表格、callout、代码高亮、公式、图片与 PDF 嵌入，wikilink 可点击跳转 | 用户 | M2 |
-| K03 | 反向链接、大纲、快速打开（文件名、title、aliases）、全文搜索 | 补充 | M2 |
-| K04 | 外部改动后界面自动刷新；「在 Obsidian 中打开」 | 补充 | M2 |
-| K05 | 编辑：实时预览、双链补全、嵌入，对标 Typora / Obsidian；与阅读共用 D1 选定的组件 | 用户 | M2（D1 已选定） |
+| K01 | 一个工作区里打开多个知识库，可切换或同时显示；只读来源（如 CareerHub）也能接入 | 用户 | M2a |
+| K02 | 阅读：标题、表格、callout、代码高亮、公式、图片与 PDF 嵌入，wikilink 可点击跳转 | 用户 | M2a / M2c |
+| K03 | 反向链接、大纲、快速打开（文件名、title、aliases）、全文搜索 | 补充 | M2a |
+| K04 | 外部改动后界面自动刷新；「在 Obsidian 中打开」 | 补充 | M2a |
+| K05 | 编辑：实时预览、双链补全、嵌入，对标 Typora / Obsidian；与阅读共用 D1 选定的组件 | 用户 | M2a / M2c（D1 已选定） |
 | K06 | 改名或移动文件时同步更新指向它的 wikilink | 补充 | 以后 |
 
 ### 2.2 学习工作台
 
 | ID | 需求 | 来源 | 阶段 |
 |---|---|---|---|
-| L01 | 模式切换：知识点 / 论文 / 求职，每种模式有自己的列表和卡片视图 | 用户 | M2 |
+| L01 | 模式切换：知识点 / 论文 / 求职，每种模式有自己的列表和卡片视图 | 用户 | M2b / M2c |
 | L02 | 模式和子专题由库清单里的规则决定，没有清单时用默认约定 | 用户（不强绑定结构） | M1 |
-| L03 | 知识点卡片：wiki 页与题库块（`^q-`、`^p-`）；先看问题闭卷回答，再展开答案 | 用户 | M2 |
-| L04 | 论文：按库和类别列出论文文件夹，`note.md` / `paper.md` / `understanding.md` 切换，可打开 PDF | 用户 | M2 |
-| L05 | 求职：题库、项目题库、各公司面经与 JD，按公司或 JD 筛题 | 用户 | M2 |
-| L06 | 专注区：选中的文档或卡片置顶；开启后目录只显示专注区和今日计划 | 用户 | M2 |
-| L07 | 今日计划：每天一个 Markdown 清单，链接直达小节并附「读完要能回答」的问题，勾选即记录 | 用户 + 现状（review.md） | M2 |
-| L08 | 间隔重复：FSRS 排期，Again / Hard / Good / Easy 四档；整篇文档也可以设为卡片 | 用户 | M2 |
-| L09 | 学习记录：阅读时长与是否读完、复习评分、计划勾选自动写入日志，按天和按文档查看 | 用户 | M2 |
+| L03 | 知识点卡片：wiki 页与题库块（`^q-`、`^p-`）；先看问题闭卷回答，再展开答案 | 用户 | M2b |
+| L04 | 论文：按库和类别列出论文文件夹，`note.md` / `paper.md` / `understanding.md` 切换，可打开 PDF | 用户 | M2c |
+| L05 | 求职：题库、项目题库、各公司面经与 JD，按公司或 JD 筛题 | 用户 | M2b |
+| L06 | 专注区：选中的文档或卡片置顶；开启后目录只显示专注区和今日计划 | 用户 | M2b |
+| L07 | 今日计划：每天一个 Markdown 清单，链接直达小节并附「读完要能回答」的问题，勾选即记录 | 用户 + 现状（review.md） | M2b |
+| L08 | 间隔重复：FSRS 排期，Again / Hard / Good / Easy 四档；整篇文档也可以设为卡片 | 用户 | M2b |
+| L09 | 学习记录：阅读时长与是否读完、复习评分、计划勾选自动写入日志，按天和按文档查看 | 用户 | M2b |
 
 ### 2.3 内置 AI
 
 | ID | 需求 | 来源 | 阶段 |
 |---|---|---|---|
 | A01 | 对当前文档、选中内容或卡片发起对话，多轮、可续接 | 用户 | M3 |
-| A02 | 由本机 Claude Code / Codex 执行，工作目录为对应的库，自动加载 AGENTS.md 与 skills | 用户 | M3 |
+| A02 | 由本机 Claude Code / Codex 执行，工作目录为对应的库，自动加载 AGENTS.md 与 skills | 用户 | M1.5（记录消化）/ M3（交互） |
 | A03 | 专家预设：系统提示词 + 指定 skills + 默认 Agent + 默认检索范围，写成库里的 Markdown 文件，在 Agent 卡片上切换 | 用户 | M3 |
 | A04 | 生成今日计划：按复习排期规则、到期卡片、未覆盖主题和近期学习记录生成，用户确认后写入 | 用户 + 现状 | M3 |
 | A05 | 面试陪练：按 JD 和简历扮演面试官逐题追问；作答后给出点评和建议评分，用户确认后计入复习 | 用户 | M3 |
@@ -116,12 +116,12 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 |---|---|---|---|
 | M01 | `facet` 命令行：`index`、`search`、`read`、`outline`、`links`、`list`、`today`、`mcp` | 用户 | M1 |
 | M02 | `facet mcp --scope <名称>`：stdio MCP 服务，只暴露该范围；范围可以是一个库、库里的一个模式或专题 | 用户 | M1 |
-| M03 | 检索返回片段（标题路径、片段、块 ID）；读取可按标题或块只取一节 | 补充：避免上下文污染 | M1 |
+| M03 | 检索返回片段（标题路径、小节起始行、片段、块 ID）；读取可按标题、起始行或块只取一节 | 补充：避免上下文污染 | M1 |
 | M04 | 全文检索：FTS5 BM25，中文先切词再入索引 | 补充 | M1 |
-| M05 | 学习状态对外：`today`、`learning_state` 工具 | 补充：Facet 独有的用户记忆 | M1 / M2 |
-| M06 | 记录消化：记录库里带 `slot` 的记录（由 Clewline、Web Clipper 或 `facet ingest` 写入，格式见 Clewline PLAN §5）。Facet 打开时和运行期间每隔一段时间，取一条 `process_at` 已到、还没有 `processed_at` 的最早记录交给 Agent，按 `slot` 写进 notes / wiki 或记忆，产出链回原记录；然后在记录的 frontmatter 写回 `processed_at` 和 `result`（失败写 `error`），再取下一条。消化开关按电脑设置，只在一台电脑上开 | 用户（软件间联动） | M3 |
-| M07 | 决策记录：`type: decision` 的记录带候选、结论、理由、复查日期（`review_at`），到期提醒复查 | 用户（防遗忘） | M3 |
-| M08 | 情境召回：MCP 提供决策与记忆检索，外部 Agent 开始调研某个问题时先查旧结论 | 用户（防遗忘）+ 调研 | M4 |
+| M05 | 学习状态对外：`today`、`learning_state` 工具 | 补充：Facet 独有的用户记忆 | M1 / M2b |
+| M06 | 按时逐条消化 Clewline 的投递，按槽处理并回写结果或错误（§3.4）。Facet.app 和 `facet process` 共用 FacetCore | 用户（软件间联动） | M1.5 |
+| M07 | 决策记录：`type: decision` 的记录带候选、结论、理由、复查日期（`review_at`），到期提醒复查 | 用户（防遗忘） | M1.5 |
+| M08 | `facet recall` 与 MCP `recall` 先用全文检索召回旧决策，返回结论、理由和日期。随后扩展到记忆与混合检索 | 用户（防遗忘）+ 调研 | M1.5 / M4 |
 | M09 | 语义检索：本地 embedding，与 BM25 用 RRF 融合；分块带「文档标题 › 小节路径」前缀 | 用户（RAG 分层） | M4 |
 | M10 | 记忆回写：MCP 记忆工具写入工作区 `.facet/memory/`，命令对齐 Claude memory tool（view / create / str_replace / insert / delete / rename），默认 `status: draft` | 用户（Agent Memory） | M4 |
 | M11 | 记忆审阅：Agent 写入的记忆在应用里采纳（折回 notes / wiki）、修改或丢弃 | 补充 | M4 |
@@ -139,8 +139,8 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 │   ├── presets/*.md                专家预设
 │   ├── plans/YYYY-MM-DD.md         今日计划，一天一个文件
 │   ├── focus.json                  专注区
-│   ├── log/YYYY-MM.jsonl           学习日志：阅读、复习评分、计划勾选（只追加）
-│   └── memory/                     Agent 记忆（M4）
+│   ├── log/YYYY-MM/<设备>.jsonl    学习日志：阅读、复习评分、计划勾选（只追加）
+│   └── memory/                     待审记忆（M1.5），记忆工具与审阅（M4）
 ├── records/YYYY/MM/*.md            记录库：Clewline 写入的速记与投递，Facet 只回写处理字段
 ├── cv-crack/                       一个库（拆库后，D4）
 │   ├── facet.yaml                  库清单（可选）
@@ -152,7 +152,7 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 ```
 
 - 卡片 ID 是「库 ID : 相对路径 # 锚点」；页面有 frontmatter `id` 时用 `id` 代替路径，改名后学习记录不断。
-- 日志只追加、按月分文件，git 合并不冲突。FSRS 状态由复习日志重放得出，索引里只缓存结果。
+- 学习日志只追加，按月份和设备分文件（`.facet/log/YYYY-MM/<设备>.jsonl`）。读取时合并各设备的事件，按时间顺序重放复习日志得到 FSRS 状态，索引里只缓存结果。
 - 今日计划一天一个文件，避开多个会话共写一个文件的冲突。`review.md` 保留原样，作为历史。
 
 ### 3.2 库清单（`facet.yaml` 草案）
@@ -178,34 +178,62 @@ scopes:
 
 | 来源 | 识别规则 | 正面 / 背面 |
 |---|---|---|
-| 题库、项目题库 | 带 `^q-…`、`^p-…` 块 ID 的条目 | 问句 / 条目链接到的答案小节 |
+| 题库 | 带 `^q-…` 块 ID 的条目 | 问句 / 条目链接到的答案小节 |
+| 项目题库 | 带 `^p-…` 块 ID 的条目 | 三级标题为问题。「查看结论」读块，「展开完整答案」读所属 `###` 小节 |
 | wiki 概念页 | 清单或默认规则命中的整页 | 标题 / `## 核心理解` |
 | 任意文档 | 用户手动「加入复习」 | 标题 / 全文 |
+
+### 3.4 记录库与投递（Clewline PLAN §5）
+
+Clewline 将速记和投递写入 `records/YYYY/MM/*.md`，原记录留在原处。Facet 只回写 `processed_at`、`result`、`error`。
+
+- 决策记录用 `type: decision`，包含 `options`、`conclusion`、`reason`。`review_at` 只写日期 `YYYY-MM-DD`，读取兼容旧的带时间格式。
+- `slot` 和 `process_at` 表示投递。只有未处理记录可以改期或撤回，撤回由 Clewline 同时删除这两个字段。
+- 成功写 `processed_at` 和 `result`。`result` 是产出笔记的 wikilink，使用相对 Vault 根的真实目录名（不用库 ID），可带 `#标题`，如 `"[[artificial-intelligence/wiki/llm/某概念]]"`。成功后不能再改投递。
+- 失败写 `processed_at` 和 `error`，Facet 从不自动重试。只有用户在 Clewline 手动选择「重新投递」时，Clewline 才重新读取并确认仍为失败状态，删除 `processed_at`、`error`、`result`，再写入新的 `slot`、`process_at`。
+
+### 3.5 M1.5 消化流程
+
+自动处理开关按电脑保存，只在一台 Mac 开启。开启后，应用打开时和运行期间按间隔检查，按 `process_at` 从早到晚逐条处理已到期、有 `slot` 且没有 `processed_at` 的记录。退出应用即停止。手动触发用 `facet process`，共用 FacetCore 的处理逻辑。测试用输出预录 JSON 流的假 Agent。
+
+**以下默认做法待用户确认。**
+
+| 情况 | 建议行为 |
+|---|---|
+| 融入知识库（`knowledge`） | Agent 根据内容和各库说明选择可写库，按库内规则写入 notes 或 wiki，产出链回原记录。 |
+| 存入全局记忆（`memory`） | 写入 `.facet/memory/` 下的待审 Markdown，标记 `status: draft` 并链回原记录。 |
+| 稍后读（`later`） | 直接将原记录链接加入待读列表，`result` 指向列表笔记，不调用 Agent。 |
+| 自定义槽 | 按槽 ID 在 `workspace.json` 中显式映射到上述一种处理方式。未映射时在「今天」提示配置，保留待处理状态。 |
+| 笔记已产出，回写失败 | 用原记录相对路径和本次投递的 `slot`、`process_at` 在 `.facet/` 中先保存产出链接，再回写原记录。再次处理前先核对已有产出，只补回写，无法确认时提示人工核对，避免再次调用 Agent。 |
+| 处理期间撤回或改期 | 成功回写前重新读取原记录，确认仍未处理、`slot` 与 `process_at` 未变且已到期。若记录已删除、撤回或改期，保留已有产出供核对，不覆盖最新状态。 |
+| 清单遗漏记录库 | 已启用 `.facet/workspace.json` 却未列入 `records/` 时，在「今天」提示把记录库加入清单，不擅自扩展范围。 |
 
 ## 4. 架构
 
 | 模块 | 内容 |
 |---|---|
-| `FacetCore`（库） | 工作区与库清单、扫描与解析（frontmatter、标题树、块 ID、wikilink、嵌入）、索引（GRDB + FTS5，M4 加向量）、范围、卡片、FSRS、学习日志、今日计划、记录库、记忆文件 |
-| `facet`（命令行） | 子命令与 MCP 工具一一对应；`facet mcp --scope` 是 stdio MCP 服务 |
-| `FacetApp`（应用） | SwiftUI + AppKit 卡片式主窗口、Markdown 阅读与编辑组件（D1）、FSEvents 监听、记录定时消化、本机 Agent 调用 |
+| `FacetCore`（库） | 工作区与库清单、扫描与解析（frontmatter、标题树、块 ID、wikilink、嵌入）、索引（GRDB + FTS5，M4 加向量）、范围、卡片、FSRS、学习日志、今日计划、记录库与消化逻辑、记忆文件 |
+| `facet`（命令行） | 只读检索与 MCP 共用查询逻辑，索引与手动消化由 CLI 提供；`facet mcp --scope` 是 stdio MCP 服务 |
+| `FacetApp`（应用） | SwiftUI + AppKit 卡片式主窗口、Markdown 阅读与编辑组件（D1）、FSEvents 监听、定时触发 FacetCore 消化、本机 Agent 交互 |
 
-- 应用和命令行共用一个 SQLite（WAL + busy timeout）。`facet mcp` 启动时按文件修改时间增量更新索引，不依赖应用在运行。
+- 应用和命令行共用一个 SQLite（WAL + busy timeout）。`facet mcp` 启动时增量更新索引，工具调用前若距上次检查已满 3 秒则再次增量更新，不依赖应用在运行。
 - 中文全文检索：中英文先分段，用 NaturalLanguage 的 `NLTokenizer` 切分中文，保留连续英文和数字。用空格连接后写入 FTS5（`unicode61`），查询同样切词。M0 用 20 条真实库查询验证。
+
+**M2 前提**　FacetCore 集中判定可写路径和操作，记录消化与编辑器共用。`raw/` 和只读来源禁止写入，`records/` 仅允许回写 §3.4 的处理字段，记忆操作限于工作区 `.facet/memory/`。
 
 ### 4.1 MCP 工具
 
 | 工具 | 作用 | 阶段 |
 |---|---|---|
-| `search(query, limit?, library?, mode?, path?)` | 检索，返回库、标题路径、片段、块 ID、相对路径 | M1 |
-| `read(path, heading? \| block?, offset?)` | 读整篇或一节，超长时分页 | M1 |
+| `search(query, limit?, library?, mode?, path?)` | 检索，返回库、标题路径、小节起始行、片段、块 ID、相对路径 | M1 |
+| `read(path, heading?, line? \| block?, offset?)` | 读整篇或一节，超长时分页 | M1 |
 | `outline(path)` | 标题树与块 ID | M1 |
 | `links(path)` | 出链与反链 | M1 |
 | `list(library?, mode?, filter?)` | 列出库、论文、卡片、wiki 页 | M1 |
 | `today()` | 今日计划与完成情况 | M1 |
-| `learning_state(path? \| card?)` | 掌握度、上次复习、下次到期、近期评分 | M2 |
+| `learning_state(path? \| card?)` | 掌握度、上次复习、下次到期、近期评分 | M2b |
 | `ingest(markdown, type?, source?, slot?)` | 在记录库新建一条记录 | M3 |
-| `recall(query)` | 检索决策与记忆，返回结论、理由、日期 | M4 |
+| `recall(query)` | 全文检索决策，返回结论、理由、日期，M4 扩展到记忆与混合检索 | M1.5 / M4 |
 | `memory` | view / create / str_replace / insert / delete / rename，只作用于 `.facet/memory/` | M4 |
 
 范围在服务启动时固定，路径参数规范化后不能越出范围。MCP `instructions` 说明库的分层和推荐用法：先 `search`，再按节 `read`。
@@ -225,15 +253,20 @@ scopes:
 
 ## 5. 界面概要
 
-卡片式拼装（用户设想）：上为模式与库切换，左为目录，中为知识点或文档，右为 Agent 与专家预设。具体样式到 M2 再定。
+M1.5 先在 Facet.app 提供最小的「今天」窗口，列出到期决策、待处理投递（含预定时间）和失败投递（含原因）。决策可查看候选、结论和理由，复查时可确认仍有效、更新决定或推迟复查。复查状态保存在 `.facet/`，不改原记录的决策字段。失败项由 Clewline 手动重新投递。
+
+M2a 将「今天」接入卡片式工作台，顶部切换库，左侧为目录，中间阅读与编辑，可在 Obsidian 中打开。M2b 增加模式切换、专注区、求职题卡、今日计划与学习记录。本地显示完整计划，受限 MCP 只返回归属明确且全部链接在范围内的条目。M2c 补齐论文阅读与复杂编辑。M3 右侧提供 Agent 与专家预设，先支持模拟面试和生成今日计划，再开放通用对话。
 
 ## 6. 里程碑与验收
 
 | 阶段 | 内容 | 验收 |
 |---|---|---|
 | **M0 可行性实测** | ① 只有 Command Line Tools 时构建 SwiftUI 应用（沿用 micod 的 26.5 SDK 做法）；② D1 的两条路线在真实笔记上比较（公式、callout、表格、图片与 PDF 嵌入、wikilink、40 KB 长页的打开与滚动、内存）；③ 中文 FTS5 切词；④ MCP swift-sdk 版本与部署目标；⑤ FSRS 库与参考实现一致；⑥ Claude Code 无头模式在库目录下运行时加载库内 AGENTS.md 与 skills | 每项有结论，写进 OPEN_SOURCE_REFERENCES「M0 实测」；D1 选定组件 |
-| **M1 索引与对外接入**（无界面） | FacetCore、工作区与库清单、增量索引、范围、`facet` 命令行、`facet mcp --scope` 只读工具 | 在 Claude Code 里挂 `facet mcp --scope computer-vision`（拆库后为 `cv-crack`），问一个裂缝问题，结果只来自该库 |
-| **M2 学习工作台** | 卡片式主窗口、阅读与编辑组件、多库、三种模式、卡片与 FSRS、专注区、今日计划、学习日志 | 连续一周用 Facet 完成每日复习，替代 review.md 流程；在 Facet 里改一篇真实笔记，Obsidian 打开无差异 |
-| **M3 内置 AI 与记录消化** | 本机 Agent 对话、专家预设、生成今日计划、面试陪练、记录定时消化、决策复查提醒、`ingest` | 一次完整模拟面试；从 Clewline 投递并约在今晚处理的网址，到点后被消化入库 |
+| **M1 索引与对外接入**（无界面） | FacetCore、工作区与库清单、增量索引、范围、`facet` 命令行、`facet mcp --scope` 只读工具 | `computer-vision` 范围内问 clDice，按节读取且拒绝跨库访问。OpenCode 2.5.1 已通过（见[实测记录](OPEN_SOURCE_REFERENCES.md)），Claude Code 待单独验收 |
+| **M1.5 今天与记录消化** | 最小「今天」窗口、按时逐条消化与 `facet process`（M06）、决策复查（M07）、`facet recall` 和 MCP `recall` 全文召回（M08 第一版） | 从 Clewline 定时投递网址，处理后能从记录跳到笔记，失败项可见且不自动重试。假 Agent 验证撤回、改期、回写失败不重复产出。到期决策可复查，CLI 与 MCP 能按理由、候选项召回 |
+| **M2a 基础工作台** | 多库浏览、搜索、FloKit 阅读与基本编辑、外部刷新、在 Obsidian 中打开 | 开工先在真实主窗口测 FloKit 长文懒布局耗时、峰值内存、中文输入法连续输入。若不达标，带实测数据请用户决定是否改用 CodeMirror 6。通过后验收普通笔记编辑、保存、重开和 Obsidian 跳转 |
+| **M2b 学习工作台** | 专注区、题库与卡片（求职模式优先）、今日计划、FSRS、按月和设备分文件的学习日志 | 连续一周用 Facet 完成每日复习，替代 review.md 流程。项目题可分两层展开，合并多设备日志后能重放评分和排期 |
+| **M2c 论文与复杂编辑** | 论文阅读、callout、PDF 页码嵌入、表格内公式、复杂编辑补完 | 可切换论文笔记和原文，复杂笔记与 Obsidian 往返无差异 |
+| **M3 内置 AI** | 先做模拟面试（A05）和生成今日计划（A04），再做通用对话、专家预设与 `ingest` | 完成一次模拟面试并确认评分，生成并确认写入今日计划，随后验证文档对话可续接 |
 | **M4 Agent Memory** | 本地 embedding 与混合检索、记忆工具与审阅、情境召回、对话提炼 | 在 Claude Code 里开始调研一个比较过的产品时，Agent 先调出上次的结论 |
-| **M5 编辑器补完** | 仅当 D1 两条路线都没达标时才有：自建或深度改造编辑器 | 同 M2 的编辑验收 |
+| **M5 编辑器补完** | 仅当 D1 两条路线都没达标时才有：自建或深度改造编辑器 | 同 M2c 的编辑验收 |

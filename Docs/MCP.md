@@ -8,6 +8,7 @@ facet="$PWD/build/Facet.app/Contents/Helpers/facet"
 "$facet" list
 "$facet" search '裂缝分割' --scope computer-vision --limit 3
 "$facet" read 'computer-vision/wiki/topology-metrics/clDice.md' --heading '核心理解'
+"$facet" read 'artificial-intelligence/raw/web/articles/gemini-api-video-understanding.md' --heading Python --line 496
 "$facet" outline 'artificial-intelligence/career/qbank.md'
 "$facet" read 'artificial-intelligence/career/qbank.md' --block q-tool-search-eval
 "$facet" links 'computer-vision/wiki/topology-metrics/clDice.md'
@@ -31,7 +32,9 @@ facet="$PWD/build/Facet.app/Contents/Helpers/facet"
 }
 ```
 
-所有子命令支持 `--workspace` 和 `--database`。默认工作区是 `~/Documents/Vault`，默认缓存是 `~/Library/Application Support/Facet/index.sqlite`。缓存含原文片段和链接，按实际库根区分。退出客户端后可删除缓存重建。CLI 每次调用、MCP 启动时按修改时间和大小增量索引。服务运行期间要检索外部新增或修改的内容，重启进程。读取原文和今日计划时直接访问文件。
+所有子命令支持 `--workspace` 和 `--database`。默认工作区是 `~/Documents/Vault`，默认缓存是 `~/Library/Application Support/Facet/index.sqlite`。缓存含原文片段和链接，按实际库根区分。退出客户端后可删除缓存重建。旧版缓存首次打开时会重建分块和全文索引。
+
+CLI 每次调用、MCP 启动时按修改时间和大小增量索引。MCP 每次工具调用前检查时间，距上次检查满 3 秒就刷新当前范围的新增、修改和删除，无需为笔记变动重启。间隔内搜索和大纲可能还没更新，读取原文和今日计划直接访问文件。服务启动时固定范围、库清单与规则，并在 `instructions` 中列出范围名、库 ID 和描述。更改工作区、库清单或范围后需重新启动服务。
 
 ## 库与范围
 
@@ -62,20 +65,22 @@ scopes:
 ```
 
 - `库ID` 选整个库，`库ID:模式` 或 `库ID:专题` 选库内子集，例如 `cv-crack:segmentation`。工作区命名范围取所列选择的并集。MCP 必须指定范围，普通命令省略时可查询全部库。
-- 路径匹配相对于库根，`目录/**` 包含整棵子树，`*` 匹配单个路径分量内的字符。默认 `knowledge` 取 wiki 和两份正式题库，`paper` 取 notes，`career` 取 career。清单可覆盖同名模式。声明 `cards` 后只按所列规则生成卡片。
+- 路径匹配相对于库根，`*` 匹配单个路径分量内的字符，独立的 `**` 匹配零层或多层目录，例如 `notes/**/note.md` 同时匹配 `notes/note.md` 和 `notes/a/b/note.md`。默认 `knowledge` 取 wiki 和两份正式题库，`paper` 取 notes，`career` 取 career。清单可覆盖同名模式。声明 `cards` 后只按所列规则生成卡片。
 - 只索引可见 Markdown 文件，跳过符号链接和包目录。请求路径用返回的 `库ID/相对路径.md`，单库范围也接受库内相对路径。绝对路径、点目录、越界路径和未索引文档会被拒绝。正文里的链接保留原文，不能借此读取范围外的文件。范围只约束 Facet 工具，客户端自身的其他文件工具独立工作。
 
 ## 只读工具
 
-CLI 输出 JSON，MCP 返回含 JSON 的文本，调用失败时标记 `isError`。首选 `search` 定位，再用命中的 `path` 和 `heading` 或 `block` 读取上下文。
+CLI 输出 JSON，MCP 返回含 JSON 的文本，调用失败时标记 `isError`。首选 `search` 定位，再用命中的 `path` 和 `line`、`heading` 或 `block` 读取上下文。
 
 | 工具 | 参数与结果 |
 |---|---|
-| `search` | 必填 `query`，可传 `library`、`mode`、`path` 和 `limit`（默认 10，1–100）。返回库、路径、标题、层级标题、块 ID 和片段。多词取并集，按 BM25 排序，同页可有多条结果。 |
-| `read` | 必填 `path`。可选 `heading` 或 `block`，不能同时传。标题可用完整的 ` › ` 路径，单个同名标题取第一处，块 ID 可带 `^`。每页最多 8,000 个字符，保留原参数并把 `nextOffset` 作为下一次的 `offset`，字段消失即读完。 |
+| `search` | 必填 `query`，可传 `library`、`mode`、`path` 和 `limit`（默认 10，1–100）。返回库、路径、标题、层级标题、所在小节起始行 `line`（如有）、块 ID 和片段。多词先匹配全部词，不足时补入匹配任一词的结果。每轮按 BM25 排序，每篇优先取前两条，再补足条数。指定单篇时仍按任一词匹配，不限制同页片段。 |
+| `read` | 必填 `path`。按 `heading`、`line` 或两者一起定位小节，不能同时传 `block`。标题可用完整的 ` › ` 或 ` > ` 路径，同名时默认取第一处。`line` 须为标题起始行，从 0 开始。块 ID 可带 `^`。每页最多 8,000 个字符，保留原参数并把 `nextOffset` 作为下一次的 `offset`，字段消失即读完。 |
 | `outline` | 必填 `path`。返回标题层级与块，行号从 0 开始，结束行不包含在区间内。 |
-| `links` | 必填 `path`。返回范围内可解析的出链、反链及锚点。库根相对路径指向的现有附件可出现在出链里，`read` 只读取 Markdown。 |
-| `list` | 可传 `library`、`mode`，`filter` 默认 `libraries`，也支持 `papers`、`cards`、`wiki`、`documents`。 |
-| `today` | 按本机日期读取 `.facet/plans/YYYY-MM-DD.md`，仅返回带库 ID 的 wikilink 全部落在范围内的勾选项，例如 `- [x] [[computer-vision/wiki/topology-metrics/clDice#核心理解]]`。没有计划时返回空列表。 |
+| `links` | 必填 `path`。返回范围内可解析的出链、反链及锚点。wikilink 忽略大小写。附件默认相对库根，`../` 或 `./` 开头时相对当前文档目录。解析软链接后必须仍在所属库且符合范围规则。`read` 只读取 Markdown。 |
+| `list` | 可传 `library`、`mode`，`filter` 默认 `libraries`，也支持 `papers`、`cards`、`wiki`、`documents`。项目题卡片用 `block` 读取结论，`answer` 给出所属三级标题和行号区间，将 `answer.line` 传给 `read` 可展开完整答案。 |
+| `today` | 按本机日期读取 `.facet/plans/YYYY-MM-DD.md`。`text` 为勾选项，`notes` 为缩进子行。整项至少含一个 wikilink，所有链接都须带库 ID 且在范围内，例如 `- [x] [[computer-vision/wiki/topology-metrics/clDice#核心理解]]`。没有计划时返回空列表。 |
 
-`index` 只在 CLI 提供。学习状态查询留到 M2，记录写入和消化留到 M3。
+`records/` 的 `title`、`conclusion`、`reason`、`options`、`source`、`url` 参与全文检索，正文为空也能搜到。解析失败的 YAML 仍按成对的 `---` 跳过。Obsidian `%% … %%` 注释不参与分块和链接解析，`read` 保留原文。
+
+`index` 只在 CLI 提供。记录消化与决策召回计划在 M1.5，学习状态查询在 M2b，`ingest` 在 M3。

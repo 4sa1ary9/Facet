@@ -5,7 +5,7 @@ import Testing
 private let fixtures = Bundle.module.resourceURL!.appendingPathComponent("Fixtures")
 private let skeleton = "cv-crack/wiki/segmentation/骨架化.md"
 
-private func withWorkspace(_ body: (URL, URL) throws -> Void) throws {
+func withWorkspace(_ body: (URL, URL) throws -> Void) throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.copyItem(at: fixtures, to: dir)
     defer { try? FileManager.default.removeItem(at: dir) }

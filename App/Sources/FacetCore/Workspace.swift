@@ -67,10 +67,16 @@ struct Library: Sendable {
     }
 }
 
-struct Workspace {
+package struct Workspace: Sendable {
+    package let root: URL
+    let explicitLibraries: Bool
+    let slots: [String: String]
+    var records: Library? { libraries.first { $0.root.path == root.appendingPathComponent("records").path } }
+
     private struct Config: Decodable {
         struct Source: Decodable { let path: String; let id: String? }
-        let libraries: [Source]
+        let libraries: [Source]?
+        let slots: [String: String]?
         let scopes: [String: [String]]?
     }
 
@@ -78,23 +84,26 @@ struct Workspace {
     let scopes: [String: [String]]
     let planDirectory: URL
 
-    init(_ url: URL) throws {
+    package init(_ url: URL) throws {
         let root = url.standardizedFileURL.resolvingSymlinksInPath()
+        self.root = root
         planDirectory = root.appendingPathComponent(".facet/plans")
         let file = root.appendingPathComponent(".facet/workspace.json")
         let fm = FileManager.default
         let sources: [Config.Source]
-        if fm.fileExists(atPath: file.path) {
-            let config = try JSONDecoder().decode(Config.self, from: Data(contentsOf: file))
-            sources = config.libraries
-            scopes = config.scopes ?? [:]
+        let config = fm.fileExists(atPath: file.path)
+            ? try JSONDecoder().decode(Config.self, from: Data(contentsOf: file)) : nil
+        scopes = config?.scopes ?? [:]
+        slots = config?.slots ?? [:]
+        explicitLibraries = config?.libraries != nil
+        if let listed = config?.libraries {
+            sources = listed
         } else {
             let entries = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: .skipsHiddenFiles)
             sources = try entries.filter {
                 let info = try $0.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
                 return info.isDirectory == true && info.isSymbolicLink != true
             }.map { Config.Source(path: $0.lastPathComponent, id: nil) }.sorted { $0.path < $1.path }
-            scopes = [:]
         }
 
         var ids = Set<String>()

@@ -49,7 +49,8 @@ public struct Index: Sendable {
     private(set) var documents: [String: Document] = [:]
     let libraries: [Library]
     let rules: [String: [Rule]]
-    let planDirectory: URL
+    let workspace: Workspace
+    var planDirectory: URL { workspace.planDirectory }
     public private(set) var stats = IndexStats()
 
     public init(workspace url: URL, scope: String? = nil, databaseURL: URL? = nil) throws {
@@ -57,7 +58,7 @@ public struct Index: Sendable {
         let rules = try workspace.select(scope)
         self.rules = rules
         libraries = workspace.libraries.filter { rules[$0.id] != nil }
-        planDirectory = workspace.planDirectory
+        self.workspace = workspace
         let file = databaseURL ?? URL.applicationSupportDirectory.appendingPathComponent("Facet/index.sqlite")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         var config = Configuration()

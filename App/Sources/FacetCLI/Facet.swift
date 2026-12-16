@@ -5,8 +5,8 @@ import FacetCore
 @main
 struct Facet: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "facet", abstract: "按范围索引与检索本机 Markdown 知识库。",
-        subcommands: [BuildIndex.self, Search.self, Read.self, Outline.self, Links.self, List.self, Today.self, MCPCommand.self]
+        commandName: "facet", abstract: "按范围索引与检索本机 Markdown 知识库，并处理记录库中的到期投递。",
+        subcommands: [BuildIndex.self, Search.self, Read.self, Outline.self, Links.self, List.self, Today.self, Recall.self, ProcessRecords.self, MCPCommand.self]
     )
 }
 
@@ -94,4 +94,37 @@ struct Today: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "读取当前范围内的今日学习计划与完成状态。")
     @OptionGroup var source: Source
     func run() throws { print(try json(source.open().today())) }
+}
+
+struct Recall: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "在当前范围的决策记录中全文检索，返回决定、理由、备选方案与最新复查结果。")
+    @OptionGroup var source: Source
+    @Argument(help: "中英文检索关键词（匹配决定、理由、备选方案与正文）") var query: String
+    @Option(help: "返回决策条数上限（1–100）") var limit = 10
+    func run() throws { print(try json(source.open().recall(query, limit: limit))) }
+}
+
+struct ProcessRecords: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "process", abstract: "按计划时间逐条处理记录库中的到期投递。")
+    @Option(help: "工作区根目录") var workspace = "~/Documents/Vault"
+    @Option(help: "本机 Agent（claude 或 codex）") var agent = "claude"
+    @Flag(help: "仅列出待处理记录（含未到期），不实际执行") var list = false
+
+    func run() throws {
+        guard let agent = RecordAgent(rawValue: agent) else { throw ValidationError("无效的 --agent 值“\(self.agent)”，仅支持 claude 或 codex。") }
+        let root = URL(fileURLWithPath: (workspace as NSString).expandingTildeInPath)
+        let run = ProcessingRun()
+        let signals = [SIGINT, SIGTERM].map { number in
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+            source.setEventHandler { run.cancel() }
+            source.resume()
+            return source
+        }
+        defer { signals.forEach { $0.cancel() } }
+        let hints = try run.process(Workspace(root), agent: agent, list: list) { result in
+            try FileHandle.standardOutput.write(contentsOf: Data((try json(result) + "\n").utf8))
+        }
+        for hint in hints { try FileHandle.standardError.write(contentsOf: Data((hint + "\n").utf8)) }
+    }
 }

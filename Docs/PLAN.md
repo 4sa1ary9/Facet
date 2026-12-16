@@ -104,7 +104,7 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 | ID | 需求 | 来源 | 阶段 |
 |---|---|---|---|
 | A01 | 对当前文档、选中内容或卡片发起对话，多轮、可续接 | 用户 | M3 |
-| A02 | 由本机 Claude Code / Codex 执行，工作目录为对应的库，自动加载 AGENTS.md 与 skills | 用户 | M1.5（记录消化）/ M3（交互） |
+| A02 | 由本机 Claude Code / Codex 执行。记录消化在工作区根运行，融入知识库前读目标库 AGENTS.md。交互时在对应库加载 AGENTS.md 与 skills | 用户 | M1.5（记录消化）/ M3（交互） |
 | A03 | 专家预设：系统提示词 + 指定 skills + 默认 Agent + 默认检索范围，写成库里的 Markdown 文件，在 Agent 卡片上切换 | 用户 | M3 |
 | A04 | 生成今日计划：按复习排期规则、到期卡片、未覆盖主题和近期学习记录生成，用户确认后写入 | 用户 + 现状 | M3 |
 | A05 | 面试陪练：按 JD 和简历扮演面试官逐题追问；作答后给出点评和建议评分，用户确认后计入复习 | 用户 | M3 |
@@ -139,7 +139,9 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 │   ├── presets/*.md                专家预设
 │   ├── plans/YYYY-MM-DD.md         今日计划，一天一个文件
 │   ├── focus.json                  专注区
-│   ├── log/YYYY-MM/<设备>.jsonl    学习日志：阅读、复习评分、计划勾选（只追加）
+│   ├── reading.md                  稍后读清单
+│   ├── processing.json             每次投递的处理进度
+│   ├── log/YYYY-MM/<设备>.jsonl    只追加的决策复查、阅读、复习评分与计划勾选日志
 │   └── memory/                     待审记忆（M1.5），记忆工具与审阅（M4）
 ├── records/YYYY/MM/*.md            记录库：Clewline 写入的速记与投递，Facet 只回写处理字段
 ├── cv-crack/                       一个库（拆库后，D4）
@@ -194,19 +196,25 @@ Clewline 将速记和投递写入 `records/YYYY/MM/*.md`，原记录留在原处
 
 ### 3.5 M1.5 消化流程
 
-自动处理开关按电脑保存，只在一台 Mac 开启。开启后，应用打开时和运行期间按间隔检查，按 `process_at` 从早到晚逐条处理已到期、有 `slot` 且没有 `processed_at` 的记录。退出应用即停止。手动触发用 `facet process`，共用 FacetCore 的处理逻辑。测试用输出预录 JSON 流的假 Agent。
+应用默认打开 `~/Documents/Vault`，可用环境变量 `FACET_WORKSPACE` 指定其他工作区。自动处理默认关闭，建议只在一台 Mac 上开启。开启后启动时检查一次，运行期间约每分钟检查。关闭窗口继续运行，退出应用即停止。「立即处理」（⌘R）和 `facet process` 共用 FacetCore。扫描工作区根的 `records/**/*.md`，按 `process_at` 升序逐条处理已到期、有 `slot` 且没有 `processed_at` 的记录。
 
-**以下默认做法待用户确认。**
-
-| 情况 | 建议行为 |
+| 情况 | 实际行为 |
 |---|---|
-| 融入知识库（`knowledge`） | Agent 根据内容和各库说明选择可写库，按库内规则写入 notes 或 wiki，产出链回原记录。 |
-| 存入全局记忆（`memory`） | 写入 `.facet/memory/` 下的待审 Markdown，标记 `status: draft` 并链回原记录。 |
-| 稍后读（`later`） | 直接将原记录链接加入待读列表，`result` 指向列表笔记，不调用 Agent。 |
-| 自定义槽 | 按槽 ID 在 `workspace.json` 中显式映射到上述一种处理方式。未映射时在「今天」提示配置，保留待处理状态。 |
-| 笔记已产出，回写失败 | 用原记录相对路径和本次投递的 `slot`、`process_at` 在 `.facet/` 中先保存产出链接，再回写原记录。再次处理前先核对已有产出，只补回写，无法确认时提示人工核对，避免再次调用 Agent。 |
-| 处理期间撤回或改期 | 成功回写前重新读取原记录，确认仍未处理、`slot` 与 `process_at` 未变且已到期。若记录已删除、撤回或改期，保留已有产出供核对，不覆盖最新状态。 |
-| 清单遗漏记录库 | 已启用 `.facet/workspace.json` 却未列入 `records/` 时，在「今天」提示把记录库加入清单，不擅自扩展范围。 |
+| Agent 与设置 | 自动处理和 Agent 选择按电脑存入 UserDefaults。默认 Claude Code，设置中可选 Codex，登录时打开用 SMAppService。CLI 单独用 `--agent claude\|codex` 指定。找不到可执行文件时整轮跳过，含稍后读。 |
+| 融入知识库（`knowledge`） | 在工作区根运行 Agent，提供根内的领域库 ID、实际目录和描述。要求先读目标库 AGENTS.md，按规则写 notes 或 wiki，链回原记录，不改 raw、records 和 .facet。解析最终 JSON 的 `path` 或 `reason`，核对 Markdown 文件存在、属于根内可写库、不在记录库或 raw 中且不经过符号链接。 |
+| 存入全局记忆（`memory`） | Agent 只读提炼，返回 `title` 和 `body`。Facet 写入 `.facet/memory/YYYY-MM-DD-<slug>.md`，同名加序号。头部含 `status: draft`、`created`、链回原记录的 `source`。 |
+| 稍后读（`later`） | 不调用 Agent。向 `.facet/reading.md` 追加未勾选的原记录链接及可选网址，结果指向清单。勾选只改对应项。 |
+| 自定义队列与库 | `.facet/workspace.json` 的 `slots` 按队列 ID 映射到上述方式。未映射时提示配置并保留待处理状态。省略 `libraries` 时自动发现一级目录，显式列出但缺少记录库时提示补充，保持原有范围。 |
+| 互斥与进度 | 应用和命令行对 `.facet/` 目录加非阻塞文件锁，不另建锁文件。按原记录相对路径、`slot` 和 `process_at` 在 `.facet/processing.json` 保存进度。先记开始，再记产出链接或错误，最后回写并标记完成。再次遇到同次投递只补回写。只有开始标记时写入中断错误，提醒核对部分产出。 |
+| 回写与失败 | 重新读取原记录，确认仍未处理、队列和时间一致，才在头部末尾追加处理字段并原子替换。删除、撤回或改期后保留已有产出，列入「需要核对」，用户核对后标记移出。单次 Agent 限时 20 分钟，超时或取消结束整个进程组。失败不自动重试，在 Clewline 中重新投递并改变时间才算新的一次。 |
+
+**决策复查事件**　仅追加到 `.facet/log/YYYY-MM/<设备名>.jsonl`，每行一个 JSON 对象。公共字段 `type` 标识事件种类，`at` 是 Unix 毫秒，`path` 是相对工作区根的记录路径。M2b 阅读和复习事件可用其他 `type`，决策重放只读取 `decision.review`。
+
+```json
+{"type":"decision.review","at":1797465600000,"path":"records/2026/12/20261216-090000-editor.md","conclusion":"继续用原生编辑器","reason":"保留双链","next":"2027-01-16"}
+```
+
+合并所有月份和设备的文件，按时间重放。更新决定时写 `conclusion`、`reason`，可带下次复查日期 `next`。推迟只写 `next`，保留最近一次更新的决定和理由。「仍然有效」只写公共字段。没有 `next` 表示结束复查。原记录的 `review_at` 按日期判断，兼容旧时间戳。原日期已到且未复查，或推迟的日期也已到，才在「今天」显示。复查不修改原记录。
 
 ## 4. 架构
 
@@ -233,7 +241,7 @@ Clewline 将速记和投递写入 `records/YYYY/MM/*.md`，原记录留在原处
 | `today()` | 今日计划与完成情况 | M1 |
 | `learning_state(path? \| card?)` | 掌握度、上次复习、下次到期、近期评分 | M2b |
 | `ingest(markdown, type?, source?, slot?)` | 在记录库新建一条记录 | M3 |
-| `recall(query)` | 全文检索决策，返回结论、理由、日期，M4 扩展到记忆与混合检索 | M1.5 / M4 |
+| `recall(query, limit?)` | 仅包含记录库的范围提供。只检索范围内决策原文，先 AND 后 OR，每条决策只返回一次。含路径、决定、理由、备选方案、记录日期、当前复查日期及最近一次更新的决定、理由和时间。M4 扩展到记忆与混合检索 | M1.5 / M4 |
 | `memory` | view / create / str_replace / insert / delete / rename，只作用于 `.facet/memory/` | M4 |
 
 范围在服务启动时固定，路径参数规范化后不能越出范围。MCP `instructions` 说明库的分层和推荐用法：先 `search`，再按节 `read`。
@@ -253,7 +261,7 @@ Clewline 将速记和投递写入 `records/YYYY/MM/*.md`，原记录留在原处
 
 ## 5. 界面概要
 
-M1.5 先在 Facet.app 提供最小的「今天」窗口，列出到期决策、待处理投递（含预定时间）和失败投递（含原因）。决策可查看候选、结论和理由，复查时可确认仍有效、更新决定或推迟复查。复查状态保存在 `.facet/`，不改原记录的决策字段。失败项由 Clewline 手动重新投递。
+M1.5 在 Facet.app 提供单栏「今天」窗口，按到期复查、待处理、处理失败、需要核对、稍后读、提示分组。决策可查看备选方案、决定、理由和正文，复查时可确认仍有效、更新决定或推迟复查。复查状态保存在 `.facet/`，不改原记录的决策字段。失败项由 Clewline 手动重新投递。
 
 M2a 将「今天」接入卡片式工作台，顶部切换库，左侧为目录，中间阅读与编辑，可在 Obsidian 中打开。M2b 增加模式切换、专注区、求职题卡、今日计划与学习记录。本地显示完整计划，受限 MCP 只返回归属明确且全部链接在范围内的条目。M2c 补齐论文阅读与复杂编辑。M3 右侧提供 Agent 与专家预设，先支持模拟面试和生成今日计划，再开放通用对话。
 

@@ -1,0 +1,28 @@
+#!/bin/sh
+set -eu
+prompt=$(cat)
+echo "$*" >> calls
+case "$prompt" in
+    *非零退出*) exit 7 ;;
+    *无效回复*) echo '{"type":"result","is_error":false,"result":"无 JSON"}'; exit ;;
+    *不适合*) echo '{"type":"result","is_error":false,"result":"{\"reason\":\"没有对应主题。\"}"}'; exit ;;
+    *处理时改期*) sed -i '' 's/^process_at:.*/process_at: 2099-01-02T09:00:00+08:00/' records/sample.md ;;
+    *处理时撤回*) sed -i '' '/^slot:/d; /^process_at:/d' records/sample.md ;;
+    *回写时删除*) rm records/sample.md ;;
+esac
+case "$prompt" in
+    *独立可读的记忆*) reply='{\"title\":\"编辑器偏好\",\"body\":\"优先使用原生编辑器。\"}' ;;
+    *附带说明*)
+        echo '[[records/2026/12/20261215-213000-bridge]]' > computer-vision/wiki/桥梁.md
+        reply='已写入。\n```json\n{\"path\":\"computer-vision/wiki/桥梁.md\"}\n```' ;;
+    *)
+        echo '[[records/2026/12/20261215-213000-bridge]]' > computer-vision/wiki/桥梁.md
+        reply='{\"path\":\"computer-vision/wiki/桥梁.md\"}' ;;
+esac
+if [ "$1" = exec ]; then
+    echo '{"type":"item.completed","item":{"type":"agent_message","phase":"commentary","text":"正在整理"}}'
+    printf '{"type":"item.completed","item":{"type":"agent_message","phase":"final_answer","text":"%s"}}\n' "$reply"
+    echo '{"type":"turn.completed"}'
+else
+    printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}\n' "$reply"
+fi

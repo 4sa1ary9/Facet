@@ -1,0 +1,201 @@
+import Foundation
+import Testing
+@testable import FacetCore
+
+private let sample = "records/sample.md"
+private let bridge = "records/2026/12/20261215-213000-bridge.md"
+
+private func deliver(_ root: URL, path: String = sample, slot: String = "knowledge", day: String = "2001-01-01",
+                     body: String = "内容") throws {
+    let text = "---\ntitle: 测试\nslot: \(slot)\nprocess_at: \(day)T09:00:00+08:00\n---\n\(body)"
+    try text.write(to: root.appendingPathComponent(path), atomically: true, encoding: .utf8)
+}
+
+private func fixture(_ body: (Workspace, URL) throws -> Void) throws {
+    try withWorkspace { root, _ in
+        try FileManager.default.createDirectory(at: root.appendingPathComponent(".facet"), withIntermediateDirectories: true)
+        try FileManager.default.removeItem(at: root.appendingPathComponent(bridge))
+        let fake = root.appendingPathComponent("fake-agent")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        try body(Workspace(root), fake)
+    }
+}
+
+@discardableResult
+private func process(_ workspace: Workspace, _ fake: URL, agent: RecordAgent = .claude) throws -> [ProcessingResult] {
+    var results = [ProcessingResult]()
+    _ = try ProcessingRun().process(workspace, agent: agent, executable: fake) { results.append($0) }
+    return results
+}
+
+@Suite(.serialized)
+struct ProcessingTests {
+    @Test func skippedRoundsLeavePending() throws {
+        try fixture { workspace, fake in
+            try deliver(workspace.root, slot: "later")
+            let run = ProcessingRun()
+            let missing = try run.process(workspace, agent: .claude, executable: workspace.file("absent")) { _ in
+                Issue.record("Agent 缺失时不应处理记录")
+            }
+            #expect(missing.contains { $0.contains("未找到") })
+            let config = try workspace.file(".facet/workspace.json")
+            try #"{"libraries":[{"path":"computer-vision"}]}"#.write(to: config, atomically: true, encoding: .utf8)
+            let limited = try Workspace(workspace.root)
+            let hints = try limited.inbox(agent: .claude, executable: fake).hints
+            #expect(hints.contains { $0.contains("records") })
+            #expect(try process(limited, fake).isEmpty)
+            try FileManager.default.removeItem(at: config)
+            let fd = open(try workspace.file(".facet").path, O_RDONLY)
+            defer { close(fd) }
+            try #require(flock(fd, LOCK_EX | LOCK_NB) == 0)
+            let busy = try run.process(workspace, agent: .claude, executable: fake) { _ in
+                Issue.record("已有处理进程时不应写入")
+            }
+            #expect(busy.contains { $0.contains("其他任务") })
+            #expect(try workspace.record(sample).delivery != nil)
+        }
+    }
+
+    @Test func dueOrderAndReading() throws {
+        try fixture { workspace, fake in
+            let root = workspace.root
+            try #"{"slots":{"book":"later"}}"#.write(to: workspace.file(".facet/workspace.json"), atomically: true, encoding: .utf8)
+            let mapped = try Workspace(root)
+            try deliver(root, slot: "later", day: "2002-01-01")
+            try deliver(root, path: bridge, slot: "book")
+            try deliver(root, path: "records/future.md", day: "2099-01-01")
+            try deliver(root, path: "records/unknown.md", slot: "unknown", day: "2003-01-01")
+            let results = try process(mapped, fake)
+            #expect(results.map(\.path) == [bridge, sample, "records/unknown.md"])
+            #expect(results.map(\.status) == ["processed", "processed", "pending"])
+            #expect(try mapped.record(sample)["result"] == "[[.facet/reading]]")
+            let inbox = try mapped.inbox(agent: .claude, executable: fake)
+            #expect(inbox.pending.map(\.path) == ["records/unknown.md", "records/future.md"])
+            #expect(inbox.hints.contains { $0.contains("unknown") })
+            #expect(inbox.reading.count == 2)
+            let second = try #require(inbox.reading.last)
+            try mapped.finishReading(second)
+            #expect(try mapped.inbox(agent: .claude, executable: fake).reading.map(\.path) == [bridge])
+            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("calls").path))
+        }
+    }
+
+    @Test func writebackPreservesText() throws {
+        try fixture { workspace, fake in
+            let before = "---\r\n# 注释\r\ntitle: '原样'  # 标题\r\nslot: \"knowledge\"\r\nprocess_at: 2000-01-01T09:00:00+08:00\r\n"
+            let after = "---\r\n\r\n内容  \r\n---\r\n"
+            try (before + after).write(to: workspace.file(sample), atomically: true, encoding: .utf8)
+            try process(workspace, fake)
+            let record = try workspace.record(sample)
+            let time = try #require(record["processed_at"])
+            #expect(instant(time) != nil)
+            #expect(record.source == before + "processed_at: \(time)\r\nresult: \"[[computer-vision/wiki/桥梁]]\"\r\n" + after)
+            #expect(try process(workspace, fake).isEmpty)
+        }
+    }
+
+    @Test(arguments: ["处理时撤回", "处理时改期", "回写时删除"])
+    func recoverWithoutRepeating(change: String) throws {
+        try fixture { workspace, fake in
+            try deliver(workspace.root, body: change)
+            let original = try workspace.record(sample)
+            #expect(try process(workspace, fake).first?.status == "check")
+            #expect(try workspace.inbox(agent: .claude, executable: fake).check.first?.path == sample)
+            if change != "回写时删除" {
+                let current = try workspace.record(sample)
+                #expect(current["processed_at"] == nil)
+                #expect(current["process_at"] == (change == "处理时撤回" ? nil : "2099-01-02T09:00:00+08:00"))
+            }
+            try original.source.write(to: workspace.file(sample), atomically: true, encoding: .utf8)
+            #expect(try process(workspace, fake).first?.status == "processed")
+            #expect(try workspace.record(sample)["result"] == "[[computer-vision/wiki/桥梁]]")
+            #expect(try String(contentsOf: workspace.file("calls"), encoding: .utf8).split(separator: "\n").count == 1)
+        }
+    }
+
+    @Test func interruptedAndRedelivered() throws {
+        try fixture { workspace, fake in
+            try deliver(workspace.root)
+            let key = try #require(workspace.record(sample).delivery)
+            try workspace.save([ProgressEntry(delivery: key)])
+            #expect(try process(workspace, fake).first?.error?.contains("中断") == true)
+            #expect(try workspace.record(sample)["processed_at"] != nil)
+            #expect(!FileManager.default.fileExists(atPath: fake.deletingLastPathComponent().appendingPathComponent("calls").path))
+            try deliver(workspace.root, day: "2001-01-02")
+            #expect(try process(workspace, fake).first?.status == "processed")
+        }
+    }
+
+    @Test(arguments: [RecordAgent.claude, .codex])
+    func draftMemory(agent: RecordAgent) throws {
+        try fixture { workspace, fake in
+            try deliver(workspace.root, slot: "memory")
+            let link = try #require(process(workspace, fake, agent: agent).first?.result)
+            let path = String(link.dropFirst(2).dropLast(2)) + ".md"
+            let content = try String(contentsOf: workspace.file(path), encoding: .utf8)
+            #expect(path.hasPrefix(".facet/memory/"))
+            #expect(content.contains("status: draft\ncreated: "))
+            #expect(content.contains("source: \"[[records/sample]]\""))
+            #expect(content.contains("# 编辑器偏好\n\n优先使用原生编辑器。"))
+            let arguments = try String(contentsOf: workspace.file("calls"), encoding: .utf8)
+            #expect(agent == .codex ? arguments.contains("read-only") : !arguments.contains("Write"))
+        }
+    }
+
+    @Test func invalidRepliesAndPaths() throws {
+        try fixture { workspace, fake in
+            for (i, failure) in ["非零退出", "无效回复", "不适合"].enumerated() {
+                try deliver(workspace.root, day: "2001-01-0\(i + 1)", body: failure)
+                let error = try #require(process(workspace, fake).first?.error)
+                #expect(error.contains(["退出码 7", "格式无效", "没有对应主题"][i]))
+                #expect(try workspace.record(sample)["error"] == error)
+                #expect(try process(workspace, fake).isEmpty)
+            }
+            try deliver(workspace.root, day: "2001-01-05", body: "附带说明")
+            #expect(try process(workspace, fake).first?.result == "[[computer-vision/wiki/桥梁]]")
+            let raw = try workspace.file("computer-vision/raw")
+            try FileManager.default.createDirectory(at: raw, withIntermediateDirectories: true)
+            let file = raw.appendingPathComponent("private.md")
+            try Data().write(to: file)
+            try FileManager.default.createSymbolicLink(at: workspace.file("computer-vision/wiki/link.md"), withDestinationURL: file)
+            for path in ["computer-vision/raw/private.md", "computer-vision/wiki/link.md", "../outside.md",
+                         "/tmp/outside.md", "computer-vision/wiki/../raw/private.md", sample, "computer-vision/facet.yaml"] {
+                #expect(throws: FacetError.self) { try workspace.validated(path) }
+            }
+        }
+    }
+
+    @Test func replayAndRecall() throws {
+        try withWorkspace { root, db in
+            let workspace = try Workspace(root)
+            let path = "records/2026/12/20261216-090000-editor.md"
+            let source = try workspace.record(path).source.replacingOccurrences(of: "type: decision",
+                with: "type: decision\nreview_at: 2026-12-16T23:30:00+08:00")
+            try source.write(to: workspace.file(path), atomically: true, encoding: .utf8)
+            let record = try workspace.record(path)
+            #expect(record.due(nil, on: "2026-12-16"))
+            let date = try #require(instant("2026-12-16T11:00:00+08:00"))
+            try workspace.review(record, next: date.addingTimeInterval(86400), at: date.addingTimeInterval(60))
+            let log = try workspace.file(".facet/log/2026-12")
+            let files = try FileManager.default.contentsOfDirectory(at: log, includingPropertiesForKeys: nil)
+            try FileManager.default.moveItem(at: files[0], to: log.appendingPathComponent("other.jsonl"))
+            try workspace.review(record, conclusion: "改用原生", reason: "方便维护", at: date)
+            let state = try #require(workspace.reviews()[path])
+            #expect(!record.due(state, on: "2026-12-16"))
+            #expect(record.due(state, on: "2026-12-17"))
+            let index = try Index(workspace: root, scope: "records", databaseURL: db)
+            for query in ["原生双链", "CodeMirror", "CodeMirror 缺失词"] {
+                let hit = try #require(index.recall(query).first)
+                #expect(hit.path == path && hit.latestConclusion == "改用原生" && hit.latestReason == "方便维护")
+                #expect(hit.reviewAt == "2026-12-17")
+            }
+            #expect(try index.recall("桥梁巡检").isEmpty)
+            let restricted = try Index(workspace: root, scope: "cv-crack", databaseURL: db)
+            #expect(!restricted.canRecall)
+            #expect(throws: FacetError.self) { try restricted.recall("CodeMirror") }
+            try workspace.review(record, at: date.addingTimeInterval(120))
+            #expect(try !record.due(workspace.reviews()[path], on: "2027-01-01"))
+            #expect(try workspace.record(path).source == source)
+        }
+    }
+}

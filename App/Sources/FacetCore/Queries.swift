@@ -53,12 +53,16 @@ extension Index {
 
     public func search(_ query: String, limit: Int = 10, library: String? = nil,
                        mode: String? = nil, path: String? = nil) throws -> [Hit] {
+        let allowed = try filtered(library: library, mode: mode, path: path)
+        let single = try path.map { try canonical($0) == allowed.first?.path } ?? false
+        return try ranked(query, limit: limit, allowed: allowed, single: single, unique: false)
+    }
+
+    func ranked(_ query: String, limit: Int, allowed: [Document], single: Bool, unique: Bool) throws -> [Hit] {
         guard (1...100).contains(limit) else { throw FacetError("limit 必须介于 1 到 100 之间。") }
         let terms = Tokenizer().words(query)
         guard !terms.isEmpty else { throw FacetError("query 不能为空，请输入有效检索词。") }
-        let allowed = try filtered(library: library, mode: mode, path: path)
         guard !allowed.isEmpty else { return [] }
-        let single = try path.map { try canonical($0) == allowed[0].path } ?? false
         let quoted = terms.map { "\"\($0)\"" }
         let matches = single || terms.count == 1 ? [quoted.joined(separator: " OR ")]
             : [quoted.joined(separator: " AND "), quoted.joined(separator: " OR ")]
@@ -82,6 +86,7 @@ extension Index {
                 while let row = try rows.next() {
                     guard let doc = byRoot[row["root"] as String]?[row["path"] as String],
                           seen.insert(row["id"]).inserted else { continue }
+                    if unique && counts[doc.path] != nil { continue }
                     if single || counts[doc.path, default: 0] < 2 {
                         chosen.append((doc, row.copy()))
                         counts[doc.path, default: 0] += 1

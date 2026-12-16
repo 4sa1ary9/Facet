@@ -1,0 +1,170 @@
+import FacetCore
+import SwiftUI
+
+private struct Action {
+    let title, symbol: String
+    let perform: () -> Void
+    init(_ title: String, _ symbol: String, _ perform: @escaping () -> Void) {
+        self.title = title
+        self.symbol = symbol
+        self.perform = perform
+    }
+}
+
+private struct Row: Identifiable {
+    let id, title, subtitle, symbol: String
+    var busy = false
+    var failed = false
+    var actions: [Action]
+}
+
+struct TodayView: View {
+    let model: TodayModel
+    @State private var selection: String?
+    @State private var decision: Record?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let sections = groups()
+        List(selection: $selection) {
+            ForEach(sections, id: \.0) { title, items in
+                Section(title) {
+                    ForEach(items) { row in
+                        TodayRow(row: row, selected: selection == row.id)
+                            .tag(row.id)
+                            .selectionDisabled(row.actions.isEmpty)
+                    }
+                }
+            }
+        }
+        .listStyle(.inset)
+        .contextMenu(forSelectionType: String.self) { ids in
+            ForEach(row(ids, in: sections)?.actions ?? [], id: \.title) { action in
+                Button(action.title, systemImage: action.symbol, action: action.perform)
+            }
+        } primaryAction: { ids in
+            row(ids, in: sections)?.actions.first?.perform()
+        }
+        .focused($focused)
+        .onAppear { focused = true }
+        .onKeyPress(keys: [.space, .return]) { _ in
+            guard let selection, let action = row([selection], in: sections)?.actions.first else { return .ignored }
+            action.perform()
+            return .handled
+        }
+        .overlay {
+            if sections.isEmpty { ContentUnavailableView(Copy.empty, systemImage: "checkmark.circle") }
+        }
+        .frame(minWidth: 370, minHeight: 350)
+        .toolbar {
+            Button(Copy.process, systemImage: "play", action: model.process)
+                .labelStyle(.titleAndIcon).keyboardShortcut("r").disabled(model.run != nil)
+        }
+        .sheet(isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })) {
+            if let decision { DecisionView(record: decision, model: model) }
+        }
+    }
+
+    private func row(_ ids: Set<String>, in sections: [(String, [Row])]) -> Row? {
+        sections.lazy.flatMap(\.1).first { ids.contains($0.id) }
+    }
+
+    private func groups() -> [(String, [Row])] {
+        let inbox = model.inbox
+        func open(_ path: String) -> Action { Action(Copy.record, "doc") { model.open(path) } }
+        func symbol(_ item: Record) -> String {
+            switch item["type"] {
+            case "decision": "checkmark.seal"
+            case "idea": "lightbulb"
+            case "summary": "text.alignleft"
+            case "quote": "quote.bubble"
+            case "link": "link"
+            case "file": "doc"
+            default: "note.text"
+            }
+        }
+        let due = inbox.decisions.map { item in
+            Row(id: "due/" + item.path, title: inbox.reviews[item.path]?.conclusion ?? item.title,
+                subtitle: item["created"].map { Copy.created + " " + $0.prefix(10) } ?? "", symbol: symbol(item),
+                actions: [Action(Copy.details, "info.circle") { decision = item }, open(item.path)])
+        }
+        let pending = inbox.pending.map { item in
+            let slot = item["slot"] ?? ""
+            let time = item.scheduled.map(relative) ?? ""
+            return Row(id: item.path, title: item.title, subtitle: "\(model.names[slot] ?? Copy.slots[slot] ?? slot) · \(time)",
+                       symbol: symbol(item), busy: model.active == item.path, actions: [open(item.path)])
+        }
+        let failed = inbox.failed.map { item in
+            Row(id: item.path, title: item.title, subtitle: item["error"] ?? "", symbol: symbol(item),
+                failed: true, actions: [open(item.path)])
+        }
+        let check = inbox.check.enumerated().map { index, item in
+            let path = String(item.result.dropFirst(2).dropLast(2)) + ".md"
+            return Row(id: "check/\(index)", title: item.path, subtitle: "\(Copy.generated)：\(path)（\(Copy.changed)）", symbol: "doc.badge.clock",
+                       actions: [Action(Copy.output, "arrow.up.right.square") { model.open(path) }, open(item.path),
+                                 Action(Copy.resolved, "checkmark.circle") { model.resolve(item.path, result: item.result) }])
+        }
+        let reading = inbox.reading.enumerated().map { index, item in
+            Row(id: "read/\(index)", title: item.title, subtitle: item.url?.absoluteString ?? item.path,
+                symbol: item.url == nil ? "note.text" : "link", actions: [
+                    Action(Copy.open, "arrow.up.right.square") {
+                        if let url = item.url { NSWorkspace.shared.open(url) } else { model.open(item.path) }
+                    },
+                    Action(Copy.done, "checkmark.circle") { model.finish(item) }
+                ])
+        }
+        let hints = (inbox.hints + [model.message].compactMap { $0 }).enumerated().map { i, text in
+            Row(id: "hint/\(i)", title: text, subtitle: "", symbol: "info.circle", actions: [])
+        }
+        return [(Copy.due, due), (Copy.pending, pending), (Copy.failed, failed), (Copy.check, check),
+                (Copy.reading, reading), (Copy.hints, hints)].filter { !$0.1.isEmpty }
+    }
+
+    private func relative(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if date < Date() {
+            let formatter = RelativeDateTimeFormatter()
+            formatter.locale = Locale(identifier: "zh_CN")
+            return formatter.localizedString(for: date, relativeTo: .now)
+        }
+        let time = String(date.ISO8601Format(.init(timeZone: .current)).dropFirst(11).prefix(5))
+        if calendar.isDateInTomorrow(date) { return Copy.tomorrow + " " + time }
+        if calendar.isDateInToday(date) {
+            return (calendar.component(.hour, from: date) >= 18 ? Copy.tonight : Copy.today) + " " + time
+        }
+        return localDay(date) + " " + time
+    }
+}
+
+private struct TodayRow: View {
+    let row: Row
+    let selected: Bool
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: row.symbol).frame(width: 22)
+                .foregroundStyle(row.failed ? Color.orange : Color.accentColor)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(row.title).lineLimit(1).help(row.title)
+                if !row.subtitle.isEmpty {
+                    Text(row.subtitle).font(.callout).foregroundStyle(.secondary)
+                        .lineLimit(row.failed ? 2 : 1).help(row.subtitle)
+                }
+                if row.failed { Text(Copy.retry).font(.caption).foregroundStyle(.secondary) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if row.busy { ProgressView().controlSize(.small).accessibilityLabel(Copy.working) }
+            actions.labelStyle(.iconOnly).buttonStyle(.borderless)
+                .opacity(hovered || selected ? 1 : 0).allowsHitTesting(hovered || selected)
+        }
+        .padding(.vertical, 4)
+        .onHover { hovered = $0 }
+    }
+
+    private var actions: some View {
+        ForEach(row.actions, id: \.title) { action in
+            Button(action.title, systemImage: action.symbol, action: action.perform).help(action.title)
+        }
+    }
+}

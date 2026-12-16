@@ -68,7 +68,7 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 | D1 | 阅读与编辑组件 | M2 共用原生 FloKit（FloCore + FloKit）。补 Obsidian callout、PDFKit 页码嵌入和表格内公式，实测长文异步布局和输入法 | 真实笔记上已能渲染 PNG、块公式、表格、双链别名，原文往返通过。CodeMirror 6 打开快，候选扩展尚缺双链和附件。数据见 [M0 实测](OPEN_SOURCE_REFERENCES.md#4-m0-实测记录) |
 | D4 | 知识库结构 | 小改：按领域拆库、库根加清单、补 `type` / `description` / `id`、拆超长 wiki 页、记录库与记忆层单独放。作为库的维护任务单独执行 | 分层本身与 LLM Wiki、OKF 一致；改动点集中在让应用和 Agent 认得库 |
 
-明确不做：账号、云同步、多用户、移动端；自建模型调用层或 API Key 管理；软件间中转服务；与滴答清单同步（第一版）；改写 `raw/` 证据层。
+明确不做：账号、云同步、多用户、移动端；自建模型调用层或 API Key 管理；软件间中转服务；与滴答清单同步（第一版）；改写 `raw/` 中已有的证据。
 
 ## 2. 需求清单
 
@@ -201,7 +201,7 @@ Clewline 将速记和投递写入 `records/YYYY/MM/*.md`，原记录留在原处
 | 情况 | 实际行为 |
 |---|---|
 | Agent 与设置 | 自动处理和 Agent 选择按电脑存入 UserDefaults。默认 Claude Code，设置中可选 Codex，登录时打开用 SMAppService。CLI 单独用 `--agent claude\|codex` 指定。找不到可执行文件时整轮跳过，含稍后读。 |
-| 融入知识库（`knowledge`） | 在工作区根运行 Agent，提供根内的领域库 ID、实际目录和描述。要求先读目标库 AGENTS.md，按规则写 notes 或 wiki，链回原记录，不改 raw、records 和 .facet。解析最终 JSON 的 `path` 或 `reason`，核对 Markdown 文件存在、属于根内可写库、不在记录库或 raw 中且不经过符号链接。 |
+| 融入知识库（`knowledge`） | 在工作区根运行 Agent，提供根内的领域库 ID、实际目录和描述。要求先读目标库 AGENTS.md，按规则写 notes 或 wiki，链回原记录。库规则要求归档网页时，可在 raw 新建文件并更新目录 README（Claude Code 只放行 `defuddle` 命令，Codex 开放沙箱网络），不改已有 raw、records 和 .facet。调用前后比对可写库 raw 下已有文件的大小和修改时间，有改动或删除即记为失败并列出文件。解析最终 JSON 的 `path` 或 `reason`，核对 Markdown 文件存在、属于根内可写库、不在记录库或 raw 中且不经过符号链接。 |
 | 存入全局记忆（`memory`） | Agent 只读提炼，返回 `title` 和 `body`。Facet 写入 `.facet/memory/YYYY-MM-DD-<slug>.md`，同名加序号。头部含 `status: draft`、`created`、链回原记录的 `source`。 |
 | 稍后读（`later`） | 不调用 Agent。向 `.facet/reading.md` 追加未勾选的原记录链接及可选网址，结果指向清单。勾选只改对应项。 |
 | 自定义队列与库 | `.facet/workspace.json` 的 `slots` 按队列 ID 映射到上述方式。未映射时提示配置并保留待处理状态。省略 `libraries` 时自动发现一级目录，显式列出但缺少记录库时提示补充，保持原有范围。 |
@@ -227,7 +227,7 @@ Clewline 将速记和投递写入 `records/YYYY/MM/*.md`，原记录留在原处
 - 应用和命令行共用一个 SQLite（WAL + busy timeout）。`facet mcp` 启动时增量更新索引，工具调用前若距上次检查已满 3 秒则再次增量更新，不依赖应用在运行。
 - 中文全文检索：中英文先分段，用 NaturalLanguage 的 `NLTokenizer` 切分中文，保留连续英文和数字。用空格连接后写入 FTS5（`unicode61`），查询同样切词。M0 用 20 条真实库查询验证。
 
-**M2 前提**　FacetCore 集中判定可写路径和操作，记录消化与编辑器共用。`raw/` 和只读来源禁止写入，`records/` 仅允许回写 §3.4 的处理字段，记忆操作限于工作区 `.facet/memory/`。
+**M2 前提**　FacetCore 集中判定可写路径和操作，记录消化与编辑器共用。`raw/` 只允许记录消化新建文件，只读来源禁止写入，`records/` 仅允许回写 §3.4 的处理字段，记忆操作限于工作区 `.facet/memory/`。
 
 ### 4.1 MCP 工具
 

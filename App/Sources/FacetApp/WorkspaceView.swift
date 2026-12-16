@@ -43,14 +43,10 @@ final class BrowserModel {
         original = Data()
     }
 
+    /// 记录库归 Clewline 写，raw/ 是证据层，二者只读；目录树已跳过符号链接。
     private func canEdit(_ url: URL) -> Bool {
-        guard ProcessInfo.processInfo.environment["FACET_WORKSPACE"] != nil, let library,
-              [URL(filePath: "/private/tmp"), FileManager.default.temporaryDirectory].contains(where: {
-                  root.path.hasPrefix($0.resolvingSymlinksInPath().path + "/")
-              }), library.root.path.hasPrefix(root.path + "/"),
-              url.path.hasPrefix(library.root.path + "/"), url.resolvingSymlinksInPath().path == url.path else { return false }
-        let parts = url.pathComponents.dropFirst(root.pathComponents.count).map { $0.lowercased() }
-        return !parts.contains("raw") && !parts.contains("records")
+        guard let library, library.root.path != root.appendingPathComponent("records").path else { return false }
+        return url.pathComponents.dropFirst(library.root.pathComponents.count).first?.lowercased() != "raw"
     }
 
     func open(_ url: URL?) {
@@ -140,7 +136,7 @@ struct WorkspaceView: View {
                     }
                 }
                 .navigationTitle(model.file?.deletingPathExtension().lastPathComponent ?? "Facet")
-                .navigationSubtitle(model.file == nil ? "" : model.editable ? (model.modified ? "已修改" : "临时副本") : "只读")
+                .navigationSubtitle(model.file == nil ? "" : model.editable ? (model.modified ? "已修改" : "") : "只读")
                 .toolbar {
                     ToolbarItem(placement: .navigation) {
                         libraryMenu

@@ -9,6 +9,8 @@ case "$prompt" in
     *处理时改期*) sed -i '' 's/^process_at:.*/process_at: 2099-01-02T09:00:00+08:00/' records/sample.md ;;
     *处理时撤回*) sed -i '' '/^slot:/d; /^process_at:/d' records/sample.md ;;
     *回写时删除*) rm records/sample.md ;;
+    *改动原始资料*) echo 改 >> computer-vision/raw/old.md ;;
+    *归档原始资料*) mkdir -p computer-vision/raw/web; echo 新 > computer-vision/raw/web/new.md; echo 索引 >> computer-vision/raw/README.md ;;
 esac
 case "$prompt" in
     *独立可读的记忆*) reply='{\"title\":\"编辑器偏好\",\"body\":\"优先使用原生编辑器。\"}' ;;

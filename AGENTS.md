@@ -24,8 +24,8 @@ Facet 是 macOS 原生的个人知识系统，面向本机单用户：读取本�
 
 用户的库（当前在 `~/Documents/Vault`）是 Facet 处理的数据，不是本仓库的一部分。
 
-- 开发和测试不改用户库里的文件。测试用 `App/Tests/**/Fixtures/` 下的小样本库，样本照真实库的结构和写法构造。
-- 产品行为上：`raw/` 只读；用户的笔记只在用户操作或用户投递的记录被消化时写入；记录库 `records/` 由 Clewline 写入，Facet 只回写处理字段（`processed_at`、`result`、`error`）；Facet 自己的数据只写工作区 `.facet/`；Agent 记忆只写 `.facet/memory/`。
+- 开发和测试不大幅改动用户的库：可以为实测新增少量 raw 或做小幅修改，不批量改写笔记内容。自动化测试用 `App/Tests/**/Fixtures/` 下的小样本库，样本照真实库的结构和写法构造。
+- 产品行为上：`raw/` 只增不改，记录被消化时 Agent 可按库规则新建原始资料并更新目录索引；用户的笔记只在用户操作或用户投递的记录被消化时写入；记录库 `records/` 由 Clewline 写入，Facet 只回写处理字段（`processed_at`、`result`、`error`）；Facet 自己的数据只写工作区 `.facet/`；Agent 记忆只写 `.facet/memory/`。
 - 拆库、改 frontmatter 等对库的结构性调整属于库的维护任务，按库里的 `AGENTS.md` 单独做，不混进 Facet 的开发任务。
 - 解析行为以 Obsidian 为准（wikilink、嵌入、callout、块 ID），各领域库的写法规则见库里的 `AGENTS.md`。
 

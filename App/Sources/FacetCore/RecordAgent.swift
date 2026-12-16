@@ -30,12 +30,14 @@ package enum RecordAgent: String, CaseIterable, Sendable {
     func arguments(writable: Bool) -> [String] {
         switch self {
         case .claude:
+            // 写入时只放行 defuddle 这一条命令，用来按库规则抓网页归档 raw。
             let tools = "Read,Glob,Grep,Skill,WebFetch,WebSearch" + (writable ? ",Edit,Write" : "")
-            return ["-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config",
-                    "--permission-mode", "dontAsk", "--tools", tools, "--allowedTools", tools]
+            return ["-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--permission-mode", "dontAsk",
+                    "--tools", tools + (writable ? ",Bash" : ""), "--allowedTools", tools + (writable ? ",Bash(defuddle:*)" : "")]
         case .codex:
             return ["exec", "--json", "--skip-git-repo-check", "--sandbox", writable ? "workspace-write" : "read-only",
-                    "-c", "approval_policy=\"never\"", "-c", "web_search=\"live\"", "-"]
+                    "-c", "approval_policy=\"never\"", "-c", "web_search=\"live\"",
+                    "-c", "sandbox_workspace_write.network_access=\(writable)", "-"]
         }
     }
 }

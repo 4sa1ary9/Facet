@@ -165,6 +165,20 @@ struct ProcessingTests {
         }
     }
 
+    @Test func rawArchiveIsAddOnly() throws {
+        try fixture { workspace, fake in
+            let raw = try workspace.file("computer-vision/raw")
+            try FileManager.default.createDirectory(at: raw, withIntermediateDirectories: true)
+            try Data("旧".utf8).write(to: raw.appendingPathComponent("old.md"))
+            try Data("# 索引\n".utf8).write(to: raw.appendingPathComponent("README.md"))
+            try deliver(workspace.root, body: "归档原始资料")
+            #expect(try process(workspace, fake).first?.result == "[[computer-vision/wiki/桥梁]]")
+            try deliver(workspace.root, day: "2001-01-02", body: "改动原始资料")
+            let error = try #require(process(workspace, fake).first?.error)
+            #expect(error.contains("computer-vision/raw/old.md"))
+        }
+    }
+
     @Test func replayAndRecall() throws {
         try withWorkspace { root, db in
             let workspace = try Workspace(root)

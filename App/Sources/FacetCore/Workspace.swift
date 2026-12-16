@@ -1,0 +1,139 @@
+import Foundation
+import Yams
+
+public struct FacetError: LocalizedError {
+    public let errorDescription: String?
+    public init(_ message: String) { errorDescription = message }
+    static let denied = FacetError("路径不存在或超出当前范围")
+}
+
+struct Rule: Decodable, Sendable {
+    let include: [String]
+
+    func matches(_ path: String) -> Bool {
+        include.contains { pattern in
+            if pattern == "**" { return true }
+            if pattern.hasSuffix("/**") { return path.hasPrefix(pattern.dropLast(2)) }
+            return fnmatch(pattern, path, FNM_PATHNAME) == 0
+        }
+    }
+}
+
+struct Manifest: Decodable, Sendable {
+    struct Layer: Decodable { let path: String; let unit: String? }
+    struct Card: Decodable { let from: String; let back: String?; let block: String? }
+    var facet: Int?
+    var id: String?
+    var description: String?
+    var layers: [String: Layer]?
+    var cards: [Card]?
+    var scopes: [String: Rule]?
+    var modes: [String: Rule]?
+}
+
+struct Library: Sendable {
+    let id: String
+    let root: URL
+    let manifest: Manifest
+
+    func layer(_ name: String) -> String { manifest.layers?[name]?.path ?? name }
+
+    var modes: [String: Rule] {
+        var rules = [
+            "knowledge": Rule(include: [layer("wiki") + "/**", "career/qbank.md", "career/pbank.md"]),
+            "paper": Rule(include: [layer("notes") + "/**"]),
+            "career": Rule(include: ["career/**"]),
+        ]
+        rules.merge(manifest.modes ?? [:]) { _, new in new }
+        return rules
+    }
+
+    func isPaper(_ path: String) -> Bool {
+        let unit = manifest.layers?["notes"]?.unit ?? "{slug}/note.md"
+        let pattern = layer("notes") + "/" + unit.replacingOccurrences(of: "{slug}", with: "*")
+        return fnmatch(pattern, path, 0) == 0
+    }
+
+    func isWiki(_ path: String) -> Bool {
+        path.hasPrefix(layer("wiki") + "/") && !["AGENTS.md", "README.md"].contains(path.split(separator: "/").last)
+    }
+}
+
+struct Workspace {
+    private struct Config: Decodable {
+        struct Source: Decodable { let path: String; let id: String? }
+        let libraries: [Source]
+        let scopes: [String: [String]]?
+    }
+
+    let libraries: [Library]
+    let scopes: [String: [String]]
+    let planDirectory: URL
+
+    init(_ url: URL) throws {
+        let root = url.standardizedFileURL.resolvingSymlinksInPath()
+        planDirectory = root.appendingPathComponent(".facet/plans")
+        let file = root.appendingPathComponent(".facet/workspace.json")
+        let fm = FileManager.default
+        let sources: [Config.Source]
+        if fm.fileExists(atPath: file.path) {
+            let config = try JSONDecoder().decode(Config.self, from: Data(contentsOf: file))
+            sources = config.libraries
+            scopes = config.scopes ?? [:]
+        } else {
+            let entries = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: .skipsHiddenFiles)
+            sources = try entries.filter {
+                let info = try $0.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                return info.isDirectory == true && info.isSymbolicLink != true
+            }.map { Config.Source(path: $0.lastPathComponent, id: nil) }.sorted { $0.path < $1.path }
+            scopes = [:]
+        }
+
+        var ids = Set<String>()
+        var roots = Set<String>()
+        libraries = try sources.map { source in
+            let path = (source.path as NSString).expandingTildeInPath
+            let dir = URL(fileURLWithPath: path, isDirectory: true, relativeTo: root).standardizedFileURL.resolvingSymlinksInPath()
+            guard roots.insert(dir.path).inserted else { throw FacetError("重复的库目录 \(dir.path)") }
+            let file = dir.appendingPathComponent("facet.yaml")
+            var manifest = Manifest()
+            if fm.fileExists(atPath: file.path) {
+                manifest = try YAMLDecoder().decode(Manifest.self, from: String(contentsOf: file, encoding: .utf8))
+                guard manifest.facet == 1 else { throw FacetError("不支持的清单版本 \(file.path)") }
+            }
+            let id = source.id ?? manifest.id ?? dir.lastPathComponent
+            guard !id.isEmpty, !id.hasPrefix("."), !id.contains("/"), !id.contains(":"),
+                  ids.insert(id).inserted else { throw FacetError("无效或重复的库 ID \(id)") }
+            let library = Library(id: id, root: dir, manifest: manifest)
+            guard Set(library.modes.keys).isDisjoint(with: (manifest.scopes ?? [:]).keys) else {
+                throw FacetError("\(id) 的模式与专题重名")
+            }
+            return library
+        }
+        guard ids.isDisjoint(with: scopes.keys), scopes.keys.allSatisfy({ !$0.isEmpty && !$0.contains(":") }) else {
+            throw FacetError("工作区范围名称为空、与库重名或包含冒号")
+        }
+    }
+
+    func select(_ scope: String?) throws -> [String: [Rule]] {
+        guard let scope else {
+            return Dictionary(uniqueKeysWithValues: libraries.map { ($0.id, [Rule(include: ["**"])]) })
+        }
+        var result: [String: [Rule]] = [:]
+        let names = scopes[scope] ?? [scope]
+        guard !names.isEmpty else { throw FacetError("范围为空") }
+        for name in names {
+            let parts = name.components(separatedBy: ":")
+            let id = parts[0]
+            guard let library = libraries.first(where: { $0.id == id }) else { throw FacetError("未知范围 \(name)") }
+            if parts.count == 1 {
+                result[id] = [Rule(include: ["**"])]
+            } else if parts.count == 2, let rule = library.modes[parts[1]] ?? library.manifest.scopes?[parts[1]] {
+                result[id, default: []].append(rule)
+            } else {
+                throw FacetError("未知范围 \(name)")
+            }
+        }
+        return result
+    }
+}

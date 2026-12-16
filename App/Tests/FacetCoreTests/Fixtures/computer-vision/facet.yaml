@@ -1,0 +1,11 @@
+facet: 1
+id: cv-crack
+description: 裂缝领域
+layers:
+  notes: {path: notes, unit: "{slug}/note.md"}
+cards:
+  - {from: wiki, back: 核心理解}
+modes:
+  vision: {include: ["wiki/**"]}
+scopes:
+  segmentation: {include: ["notes/**", "wiki/segmentation/**"]}

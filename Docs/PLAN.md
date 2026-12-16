@@ -1,6 +1,6 @@
 # Facet — 主计划 v0.2
 
-> 2026-12-15 初稿，同日按用户反馈和[三应用联动调研](ECOSYSTEM_RESEARCH.md)更新为 v0.2；再按第二轮反馈改为：Clewline 做枢纽，渲染可用轻量非原生组件，编辑器不再推到最后；第三轮：速记应用并入 Clewline，收件箱改为 Vault 里的记录库。本文件是产品范围、需求和里程碑的唯一主入口。依赖候选与实测记录见[开源参考](OPEN_SOURCE_REFERENCES.md)。界面、MCP 协议等专项文档在对应里程碑开始时再写。
+> 2026-12-15 初稿，同日按用户反馈和[三应用联动调研](ECOSYSTEM_RESEARCH.md)更新为 v0.2；再按第二轮反馈改为：Clewline 做枢纽，渲染可用轻量非原生组件，编辑器不再推到最后；第三轮：速记应用并入 Clewline，收件箱改为 Vault 里的记录库。本文件是产品范围、需求和里程碑的唯一主入口。依赖候选与实测记录见[开源参考](OPEN_SOURCE_REFERENCES.md)。命令行和 MCP 接入见 [MCP.md](MCP.md)，界面专项文档在 M2 开始时再写。
 >
 > 需求来源标注：**用户** = 用户明确提出；**现状** = 由现有知识库和工作流推出；**补充** = 为让需求成立而补充，用户可调整或删除。
 
@@ -35,10 +35,12 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 |---|---|---|
 | AI 领域库 | `~/Documents/Vault/artificial-intelligence/`，1111 篇 md：raw 823、notes 69、wiki 137（其中 90 页超过 15 KB）、career 44 | 计划拆成大模型、Agent、后端、求职等多个库 |
 | CV 领域库 | `~/Documents/Vault/computer-vision/`，198 篇 md：notes 80、wiki 76，全部是裂缝方向 | 裂缝论文库 |
-| 题库与项目题库 | `career/qbank.md` 194 道（块 ID `^q-…`），`pbank.md` 128 道（`^p-…`） | 现成的复习卡片，求职模式的主体 |
+| 题库与项目题库 | `career/qbank.md` 191 个行尾块（块 ID `^q-…`），`pbank.md` 123 个行尾块（`^p-…`） | 现成的复习卡片，求职模式的主体 |
 | 复习排期与记录 | `career/复习排期.md`（生成规则），`career/review.md`（每日清单） | 今日计划的格式与规则来源 |
 | 求职素材 | `~/CareerHub/prepare/` 42 篇、`resumes/` 74 篇 md | 只读接入，供模拟面试取材 |
 | 本机 Harness | `~/.claude/skills`（cabbage-reader、understand 等）、各库 `AGENTS.md`、委派 worker | 内置 AI 原样复用 |
+
+上表的领域库总数包含 `.zcode` 和 `.workbuddy` 下的 3 篇隐藏文件，M1 索引跳过这 3 篇。题库块数按 2026-12-16 的当前文件统计。
 
 两个领域各有自己的 `.obsidian`，本来就是两个 Obsidian 库；跨领域 wikilink 只有 15 处。Vault 整体是一个 Git 私有仓库，在多台电脑间同步；Facet 做好之前，学习照常用 Obsidian。
 
@@ -59,11 +61,11 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 
 ### 1.4 按推荐执行的决定
 
-2026-12-16 用户同意按计划推进。D1 在 M0 实测后选定；D4 是库的维护任务，另外单独做，Facet 先按库的现有结构读取（两个领域库，见 §1.2），拆库以后只改清单。
+2026-12-16 用户同意按计划推进。D1 已在 M0 选定。D4 是库的维护任务，另外单独做，Facet 先按库的现有结构读取（两个领域库，见 §1.2），拆库以后只改清单。
 
 | # | 决定 | 推荐 | 理由 |
 |---|---|---|---|
-| D1 | 阅读与编辑组件 | M0 在真实笔记上比较两条路线，选定后阅读和编辑共用这一个组件，直接放进 M2：① 原生，复用 Flo State Native 的 FloKit 或 Edmund（AppKit + TextKit 2，带实时预览、公式、wikilink）；② 轻量非原生，CodeMirror 6 跑在系统 WKWebView 里（Obsidian 本身就用 CodeMirror 6，MarkEdit 是同样的原生外壳做法），配开源的实时预览扩展。原生达标就用原生；两条都达不到时，M2 只做阅读视图，编辑跳 Obsidian | 原生路线已有可复用的开源实现，不必从零写编辑器；CodeMirror 6 是 Obsidian 同款引擎，作为保底。详见 OPEN_SOURCE_REFERENCES §2.1 |
+| D1 | 阅读与编辑组件 | M2 共用原生 FloKit（FloCore + FloKit）。补 Obsidian callout、PDFKit 页码嵌入和表格内公式，实测长文异步布局和输入法 | 真实笔记上已能渲染 PNG、块公式、表格、双链别名，原文往返通过。CodeMirror 6 打开快，候选扩展尚缺双链和附件。数据见 [M0 实测](OPEN_SOURCE_REFERENCES.md#4-m0-实测记录) |
 | D4 | 知识库结构 | 小改：按领域拆库、库根加清单、补 `type` / `description` / `id`、拆超长 wiki 页、记录库与记忆层单独放。作为库的维护任务单独执行 | 分层本身与 LLM Wiki、OKF 一致；改动点集中在让应用和 Agent 认得库 |
 
 明确不做：账号、云同步、多用户、移动端；自建模型调用层或 API Key 管理；软件间中转服务；与滴答清单同步（第一版）；改写 `raw/` 证据层。
@@ -80,7 +82,7 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 | K02 | 阅读：标题、表格、callout、代码高亮、公式、图片与 PDF 嵌入，wikilink 可点击跳转 | 用户 | M2 |
 | K03 | 反向链接、大纲、快速打开（文件名、title、aliases）、全文搜索 | 补充 | M2 |
 | K04 | 外部改动后界面自动刷新；「在 Obsidian 中打开」 | 补充 | M2 |
-| K05 | 编辑：实时预览、双链补全、嵌入，对标 Typora / Obsidian；与阅读共用 D1 选定的组件 | 用户 | M2（D1 达标）/ M5 |
+| K05 | 编辑：实时预览、双链补全、嵌入，对标 Typora / Obsidian；与阅读共用 D1 选定的组件 | 用户 | M2（D1 已选定） |
 | K06 | 改名或移动文件时同步更新指向它的 wikilink | 补充 | 以后 |
 
 ### 2.2 学习工作台
@@ -112,7 +114,7 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 
 | ID | 需求 | 来源 | 阶段 |
 |---|---|---|---|
-| M01 | `facet` 命令行：`index`、`search`、`read`、`outline`、`links`、`today`、`ingest`、`mcp` | 用户 | M1 |
+| M01 | `facet` 命令行：`index`、`search`、`read`、`outline`、`links`、`list`、`today`、`mcp` | 用户 | M1 |
 | M02 | `facet mcp --scope <名称>`：stdio MCP 服务，只暴露该范围；范围可以是一个库、库里的一个模式或专题 | 用户 | M1 |
 | M03 | 检索返回片段（标题路径、片段、块 ID）；读取可按标题或块只取一节 | 补充：避免上下文污染 | M1 |
 | M04 | 全文检索：FTS5 BM25，中文先切词再入索引 | 补充 | M1 |
@@ -170,7 +172,7 @@ scopes:
   segmentation: {include: ["notes/**", "wiki/segmentation/**"]}
 ```
 
-没有清单的库按默认约定读取：`raw/` 只读，`notes/**/note.md` 为论文，`wiki/` 为概念页，带 `^q-` / `^p-` 的块为题目卡片。
+工作区配置、模式和专题的实际语法见 [MCP 与命令行](MCP.md)。没有清单的库按默认约定读取：`raw/` 只读，`notes/**/note.md` 为论文，`wiki/` 为概念页，带 `^q-` / `^p-` 的块为题目卡片。默认跳过两份 `career/*bank-practice.md` 的重复卡片，练习文件照常索引。
 
 ### 3.3 卡片
 
@@ -189,14 +191,14 @@ scopes:
 | `FacetApp`（应用） | SwiftUI + AppKit 卡片式主窗口、Markdown 阅读与编辑组件（D1）、FSEvents 监听、记录定时消化、本机 Agent 调用 |
 
 - 应用和命令行共用一个 SQLite（WAL + busy timeout）。`facet mcp` 启动时按文件修改时间增量更新索引，不依赖应用在运行。
-- 中文全文检索：用 NaturalLanguage 的 `NLTokenizer` 切词，空格连接后写入 FTS5（`unicode61`），查询同样切词。M0 用 20 条真实查询验证。
+- 中文全文检索：中英文先分段，用 NaturalLanguage 的 `NLTokenizer` 切分中文，保留连续英文和数字。用空格连接后写入 FTS5（`unicode61`），查询同样切词。M0 用 20 条真实库查询验证。
 
 ### 4.1 MCP 工具
 
 | 工具 | 作用 | 阶段 |
 |---|---|---|
 | `search(query, limit?, library?, mode?, path?)` | 检索，返回库、标题路径、片段、块 ID、相对路径 | M1 |
-| `read(path, heading? \| block?)` | 读整篇或一节，超长时分页 | M1 |
+| `read(path, heading? \| block?, offset?)` | 读整篇或一节，超长时分页 | M1 |
 | `outline(path)` | 标题树与块 ID | M1 |
 | `links(path)` | 出链与反链 | M1 |
 | `list(library?, mode?, filter?)` | 列出库、论文、卡片、wiki 页 | M1 |
@@ -230,7 +232,7 @@ scopes:
 | 阶段 | 内容 | 验收 |
 |---|---|---|
 | **M0 可行性实测** | ① 只有 Command Line Tools 时构建 SwiftUI 应用（沿用 micod 的 26.5 SDK 做法）；② D1 的两条路线在真实笔记上比较（公式、callout、表格、图片与 PDF 嵌入、wikilink、40 KB 长页的打开与滚动、内存）；③ 中文 FTS5 切词；④ MCP swift-sdk 版本与部署目标；⑤ FSRS 库与参考实现一致；⑥ Claude Code 无头模式在库目录下运行时加载库内 AGENTS.md 与 skills | 每项有结论，写进 OPEN_SOURCE_REFERENCES「M0 实测」；D1 选定组件 |
-| **M1 索引与对外接入**（无界面） | FacetCore、工作区与库清单、增量索引、范围、`facet` 命令行、`facet mcp --scope` 只读工具 | 在 Claude Code 里挂 `facet mcp --scope cv-crack`，问一个裂缝问题，结果只来自该库 |
+| **M1 索引与对外接入**（无界面） | FacetCore、工作区与库清单、增量索引、范围、`facet` 命令行、`facet mcp --scope` 只读工具 | 在 Claude Code 里挂 `facet mcp --scope computer-vision`（拆库后为 `cv-crack`），问一个裂缝问题，结果只来自该库 |
 | **M2 学习工作台** | 卡片式主窗口、阅读与编辑组件、多库、三种模式、卡片与 FSRS、专注区、今日计划、学习日志 | 连续一周用 Facet 完成每日复习，替代 review.md 流程；在 Facet 里改一篇真实笔记，Obsidian 打开无差异 |
 | **M3 内置 AI 与记录消化** | 本机 Agent 对话、专家预设、生成今日计划、面试陪练、记录定时消化、决策复查提醒、`ingest` | 一次完整模拟面试；从 Clewline 投递并约在今晚处理的网址，到点后被消化入库 |
 | **M4 Agent Memory** | 本地 embedding 与混合检索、记忆工具与审阅、情境召回、对话提炼 | 在 Claude Code 里开始调研一个比较过的产品时，Agent 先调出上次的结论 |

@@ -1,6 +1,6 @@
 # Facet 开源参考与依赖 v0.2
 
-> 2026-12-15 调研，同日随 PLAN v0.2 更新。版本号在 M0 实测后定版。三应用联动与产品形态的调研见 [ECOSYSTEM_RESEARCH](ECOSYSTEM_RESEARCH.md)。
+> 2026-12-15 调研，同日随 PLAN v0.2 更新。M0 结果与 M1 定版见 §2、§4。三应用联动与产品形态的调研见 [ECOSYSTEM_RESEARCH](ECOSYSTEM_RESEARCH.md)。
 
 ## 1. 产品与架构参考
 
@@ -21,16 +21,17 @@
 | micod（本机 `~/Projects/micod`） | 技术栈与 SwiftPM 三层结构、`bundle.sh`、Claude Code / Codex 无头调用与输出解析、MCP 服务实测（Codex `experimental` 字段兼容）、GRDB 用法、四家会话解析器（PLAN M12） | 调用树、方案审核 |
 | Caby（本机 `~/Projects/Caby`） | MarkdownUI + Highlightr 原生渲染（本机已编译验证）、AGENTS.md 开发约定 | 划词、OCR |
 
-## 2. 依赖候选
+## 2. 依赖与选型
 
-| 依赖 | 用途 | M0 要确认的 |
+| 依赖 | 用途 | 采用情况 |
 |---|---|---|
-| [GRDB.swift](https://github.com/groue/GRDB.swift) 7.12.1 | SQLite、迁移、WAL、FTS5 | 与 micod 同版本，无需再验 |
-| [swift-argument-parser](https://github.com/apple/swift-argument-parser) 1.8.2 | `facet` 子命令 | 同上 |
-| [Yams](https://github.com/jpsim/Yams) | 解析 frontmatter 与 `facet.yaml` | 能否编译 |
-| [MCP swift-sdk](https://github.com/modelcontextprotocol/swift-sdk) | `facet mcp` 的 stdio 服务端 | 0.12.1（macOS 14，需 micod 的 Codex 兼容处理）还是 1.x（macOS 15）；本机 macOS 27.2，倾向 1.x |
+| [GRDB.swift](https://github.com/groue/GRDB.swift) 7.12.1 | SQLite、迁移、WAL、FTS5 | M1，已编译并实测 |
+| [swift-argument-parser](https://github.com/apple/swift-argument-parser) 1.8.2 | `facet` 子命令 | M1，已编译并实测 |
+| [Yams](https://github.com/jpsim/Yams) 6.3.0 | 解析 frontmatter 与 `facet.yaml` | M1，清单与笔记 fixture 通过 |
+| [MCP swift-sdk](https://github.com/modelcontextprotocol/swift-sdk/tree/1.0.0-rc.2) 1.0.0-rc.2 | stdio 服务端 | M1，macOS 15 起，原生接受嵌套 experimental |
 | [swift-markdown-ui](https://github.com/gonzalezreal/swift-markdown-ui) 2.4.1 + [Highlightr](https://github.com/raspu/Highlightr) 2.3.0 | AI 回复、卡片背面等短内容的渲染 | Caby 已验证。MarkdownUI 已进入维护期，后继是 [Textual](https://github.com/gonzalezreal/textual)；长文档的阅读与编辑用 §2.1 选定的组件 |
-| FSRS：[bitbemol/swift-fsrs](https://awesome.ecosyste.ms/projects/github.com%2Fbitbemol%2Fswift-fsrs)（FSRS-6，与 ts-fsrs 对齐）/ [4rays/swift-fsrs](https://swiftpackageregistry.com/4rays/swift-fsrs) / 自己移植 | 复习排期 | 选能编译且与 ts-fsrs 结果一致的 |
+| [bitbemol/swift-fsrs](https://github.com/bitbemol/swift-fsrs/tree/cfcec4ea380c77c44f654743cc979bcd6b24ed83) | FSRS-6 重放 | 上游无版本标签，按完整 revision 固定。Hard 差异见 §4 |
+| [FloKit](https://github.com/Altimor/flo-state/tree/5e36d50) | 阅读与编辑 | M2 采用 FloCore + FloKit，本轮只实测，未并入产品 |
 
 ### 2.1 阅读与编辑组件（PLAN D1，M0 比较）
 
@@ -38,7 +39,7 @@
 
 | 路线 | 候选 | 要点 |
 |---|---|---|
-| ① 原生 | [Flo State Native](https://github.com/Altimor/flo-state/wiki) 的 FloKit | AppKit + TextKit 2，编辑路径里没有 WebView；表格、KaTeX 公式、Mermaid、图片以小部件形式内联显示，带 wikilink 补全。首选，可直接拆出来复用 |
+| ① 原生 | [Flo State Native](https://github.com/Altimor/flo-state/wiki) 的 FloKit | AppKit + TextKit 2，编辑路径里没有 WebView；表格、KaTeX 公式、Mermaid、图片以小部件形式内联显示，带 wikilink 补全。已验证可单独构建 FloCore + FloKit，详见 §4 |
 | ① 原生 | [Edmund](https://awesome.ecosyste.ms/projects/github.com%2FI7T5%2FEdmund) | AppKit + TextKit 2，行内实时预览，可选开启公式和 Obsidian 语法（含 wikilink） |
 | ① 原生 | [swift-markdown-engine](https://github.com/nodes-app/swift-markdown-engine) | TextKit 2 编辑器包，实时样式、wikilink、公式、嵌入，pre-1.0；源自闭源应用 Nodes |
 | ① 原生 | [Clearly](https://github.com/joshdpowell/clearly)、[Writ](https://ceesaxp.github.io/writ/)、[FSNotes](https://github.com/glushchenko/fsnotes) | 原生 Markdown 编辑器，可参考实现；FSNotes 的公式与 wikilink 支持未确认 |
@@ -64,4 +65,63 @@ M4 再定：
 
 ## 4. M0 实测记录
 
-（待 M0 填写。）
+2026-12-16，Apple Silicon，只有 Command Line Tools。真实笔记本地只读，索引、比较用组件和模拟库均放在库外的临时目录。
+
+### ① 构建与打包通过
+
+Swift 6.4.2、SwiftPM 工具版本 6.3、macOS 26.5 SDK。按 [AGENTS.md §6](../AGENTS.md) 执行 build、test 和 `Scripts/bundle.sh`。SwiftUI 应用壳、FacetCore、CLI、Yams 都能编译，Swift Testing 6 项通过，包内 helper 可直接运行。CLT 会报缺少部分 Developer 搜索目录的 ld 警告，未影响链接。未用 Xcode 或 Metal 编译器。
+
+首次解析依赖时网络慢，复用了 micod 的本机 SwiftPM Git 缓存和 GRDB 的 SQLiteLib 子模块，并从上游按标签浅取 Yams、swift-crypto。项目清单和 Package.resolved 仍指向上游，无本地路径依赖。未单独验证空缓存整套下载。
+
+### ② D1 选择 FloKit
+
+在临时 SwiftPM 工程里单独构建 FloCore 和 FloKit（flo-state 5e36d50，去掉应用和 Sparkle 更新依赖），对照系统 WKWebView 中的 CodeMirror 6 + codemirror-markdown-hybrid 1.2.2 + 本地 KaTeX 样式。两边均载入同一份 Markdown，不访问远程附件。真实全文测打开、滚动和编辑，另用保留原格式的摘段和本地附件查渲染。
+
+| 真实笔记 | 字节 | FloKit 首次显示 / 布局与组件就绪（毫秒） | CodeMirror 首次显示（毫秒） | 21 次滚动总耗时，原生 / 网页（毫秒） | 原生峰值 RSS（MiB） | 网页宿主 + WebContent 采样 RSS（MiB） |
+|---|---:|---:|---:|---:|---:|---:|
+| AI wiki，RLVR | 40,375 | 252 / 2,300 | 44 | 444 / 399 | 217 | 90 + 177 |
+| CV 论文，Topograph | 43,921 | 158 / 4,696 | 62 | 660 / 401 | 437 | 90 + 228 |
+| AI 论文，TimeLens | 16,581 | 99 / 373 | 46 | 400 / 350 | 165 | 90 + 120 |
+
+单次本机观测。960 × 760，计时从已有编辑器或已加载脚本的 WebView 接收文本开始。原生用离屏 AppKit 绘制，再等异步组件和全文布局。网页等两次动画帧，未渲染 Obsidian 附件。滚动从顶到底取 21 个位置，原生每步给 RunLoop 约 1/60 秒，网页每步等待一帧。原生用 `/usr/bin/time -l`，网页用进程启动约 1 秒时的 `ps` 快照，未计 GPU。两者工作量和采样时点不同，不能据此推算实际帧率或整机内存差。
+
+| 内容 | FloKit | CodeMirror 候选扩展 |
+|---|---|---|
+| 公式和表格 | 块公式、表格可显示，表格内行内公式显示源码，宽表需适配 | 块公式和表格内公式可显示 |
+| callout | 显示为引用，标记被当作链接 | 显示为引用，保留标记 |
+| wikilink、PNG | 显示别名及本地图片 | 双链和 Obsidian 图片嵌入显示源码 |
+| PDF 嵌入 | 显示链接，未内联页面 | 显示源码 |
+| 编辑 | 三篇载入文本一致，首位插入 x 后光标位置 1，按键处理约 5–13 毫秒 | 三篇同样通过文本与光标检查，使用编辑器事务插入 |
+
+原生首屏较慢，公式和图片密集页的异步布局尤其耗时。优先采用原生的理由是现成的双链、附件和 AppKit 编辑能力，M2 可共用一套文本模型。M2 需补 PDFKit 页码嵌入、callout、表格内公式，避免在打开时等待全文组件。两种候选都不能直接满足全部 K02/K05。尚未验证中文输入法、连续编辑的光标与布局稳定性、点击跳转和 Obsidian 保存往返。
+
+### ③ 中文检索可用
+
+真实领域库 1,306 篇、39,612 个片段，AI 1,110 篇，CV 196 篇。排除 .zcode、.workbuddy 中的 3 篇隐藏文件。调试版首次索引 7.93 秒，峰值 RSS 约 139 MiB，WAL 生效。再次执行 `index` 更新 0 篇，热启动约 0.10 秒。两份题库的行尾块 ID 分别有 191 和 123 个，练习本复用了这些 ID。
+
+直接把中英文混在一起传给 NLTokenizer，实测“桥梁巡检 20261215-…”漏了“巡检”，“检索增强生成 (Retrieval-Augmented Generation)”漏了“增强”和“生成”。改为中英文分段，中文按词切分，英文和数字保留连续串。索引、查询共用切词。FTS5 unicode61 + BM25，标题、章节、正文权重 3、2、1，正文连续命中加权，关联索引降权。
+
+用包内 CLI 对全库逐条执行 `search --limit 3`，人工按标题和小节检查。20 条前三条内均见相关内容。这个结果只说明这些关键词能定位到材料，同页不同片段会重复出现，未做标注集召回率评估。
+
+| 主题 | 实际查询 | 命中示例 |
+|---|---|---|
+| 裂缝与拓扑 | 裂缝分割、裂缝测宽、骨架化、距离变换、拓扑损失 | MixerCSeg 的裂缝特征、局部测宽估计、临界区域拓扑损失 |
+| 视觉模型 | 高频与低频特征、跳跃连接、视觉 Mamba 扫描策略、快速傅里叶变换、形变不变性 | Skip Connection 核心理解、扫描路径、FFT 机制 |
+| 检索与工具 | 检索增强生成、工具调用、渐进式披露、提示词注入、向量检索 | RAG 查询改写、工具调用流程、OWASP LLM01、向量检索与关键词检索的区别 |
+| Agent 与工程 | 多 Agent 系统、偏好优化、上下文窗口、分布式锁、智能体循环 | 多 Agent 分工、DPO、Redis 实现分布式锁、Agent Loop |
+
+### ④ MCP 采用 1.0.0-rc.2，部署目标 macOS 15
+
+本次获取的 1.x 标签仍是候选版。该版客户端 capabilities 的 experimental 值是 Value，可以接收对象。直接给包内 `facet mcp` 发 stdio JSON-RPC，带嵌套 experimental 的 initialize 能协商 2025-11-25 和 2025-06-18，不需要 micod 的 0.12.1 字段清洗。部署目标来自 SDK 清单，实机系统是 27.2。
+
+六个工具均收到响应。真实 computer-vision 范围检索“裂缝分割”首条为 MixerCSeg，按节读到 clDice 的核心理解。求职范围可读题库块，不能查 wiki。分割专题与记录库用 fixture 验证，范围外的库、目录、绝对路径和 .. 返回 isError，未知范围拒绝启动。Claude Code / Codex 真客户端挂载留给用户。
+
+另用临时工作区组合两个真实领域库、记录库 fixture 1 条、CareerHub prepare 42 篇和 resumes 74 篇，共 1,423 篇。跨库范围 interview 只列出 career 44 篇与 prepare 42 篇。同一索引下，computer-vision 范围查询“裂缝”的前 100 条均来自 computer-vision。真实 Vault 当时尚无 records 目录。
+
+### ⑤ FSRS 默认排期经修正后与参考序列一致
+
+用 Node 调用 ts-fsrs 6.0.1 的 fsrs.next，关闭 fuzz，从 2026-01-01 00:00 UTC 开始，每次到期后按 Again、Hard、Good、Easy、Good、Again、Good、Hard 评分。Swift 移植版会将学习期 Hard 的 5.5 分钟取整为 6 分钟，第二次的累计到期从 390 秒变成 420 秒。FacetCore/Scheduling.swift 在默认学习期按秒求前两个学习步均值，未改第三方源码。SchedulingTests 逐次重放后，八步的到期时间、稳定性、难度都与参考值相等。未验证自定义权重、其他学习步或随机扰动。
+
+### ⑥ Claude Code 无头模式能加载本机规则与 skills
+
+仅调用一次 Claude Code 2.1.346。工作目录是临时 computer-vision 样本库，只有 AGENTS.md 写入虚构校准代号，另放一个项目 skill。未给提示词提供代号。调用使用 `claude -p --verbose --output-format stream-json --no-session-persistence --strict-mcp-config --max-turns 1 --tools Skill`，不加载外部 MCP。结果一轮成功，返回正确代号，初始化事件的 skills 同时列出项目 folio-marker 和全局 cabbage-reader、understand 等。只确认当前安装环境的发现与注入，未执行技能、未给真实库发请求，也未调用 Codex。其他环境的加载设置见 [Claude Code 项目记忆说明](https://code.claude.com/docs/en/memory)。

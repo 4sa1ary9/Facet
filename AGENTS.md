@@ -6,7 +6,7 @@ Facet 是 macOS 原生的个人知识系统，面向本机单用户：读取本�
 
 **功能优先，简单实现，直接开发。不要把本地桌面工具做成企业级平台。**
 
-- 当前处于规划阶段。用户明确要求开始实现某个阶段或功能，即视为授权该范围的开发，不必再问。
+- M0、M1 已实现，工作台从 M2 开始。用户明确要求开始实现某个阶段或功能，即视为授权该范围的开发，不必再问。
 - 常规实现细节自行决定。产品行为、功能范围或重大技术选型变化时，才向用户确认。
 - 不改与当前任务无关的文件，不覆盖用户已有的修改。推送、发布和其他破坏性操作须经用户明确授权。
 
@@ -16,7 +16,8 @@ Facet 是 macOS 原生的个人知识系统，面向本机单用户：读取本�
 - `Docs/OPEN_SOURCE_REFERENCES.md`：参考项目、依赖候选、构建环境、M0 实测记录。
 - `Docs/ECOSYSTEM_RESEARCH.md`：应用联动、产品形态与知识库结构的调研，PLAN 的 D1、D4 出自这里。
 - `~/Projects/Clewline/Docs/PLAN.md` §5：记录库的文件格式，Clewline 与 Facet 共同遵守。
-- 专项文档（界面、MCP 协议等）在对应里程碑开始时新建，并在本节登记。
+- `Docs/MCP.md`：M1 命令行与 stdio MCP 接入、工作区配置、范围和返回值。
+- 其他专项文档在对应里程碑开始时新建，并在本节登记。
 - 新接手项目或开始新阶段时，先读 PLAN 和相关专项文档。普通修改只读相关内容。
 
 ## 3. 用户知识库的读写边界
@@ -39,13 +40,21 @@ Facet 是 macOS 原生的个人知识系统，面向本机单用户：读取本�
 
 ## 5. 依赖
 
-- 只用 `OPEN_SOURCE_REFERENCES.md §2` 里定版的依赖，用 `exact:` 固定版本，其余用 Apple 原生 API。确需新增依赖时，先说明原因。
+- 只用 `Docs/OPEN_SOURCE_REFERENCES.md §2` 里定版的依赖，用 `exact:` 固定版本。仅无标签的 bitbemol/swift-fsrs 用完整 `revision:` 固定，其余用 Apple 原生 API。确需新增依赖时，先说明原因。
 - 优先复用 micod、Caby 的现成代码和成熟开源实现。项目自用，不考虑许可证。
 
 ## 6. 验证政策：最少必要验证
 
 - 纯文档、文案或资源修改，不编译也不测试。普通代码修改，用现有构建命令做一次编译检查。
-- 本机只有 Command Line Tools：默认的 27.2 SDK 加载不了 SwiftUI 宏，构建和测试都指定 26.5 SDK；测试还要关掉沙盒并显式加载 Testing 宏插件。micod 的命令（M0 跑通后按本项目实际路径改写在这里）：编译 `swift build --package-path App --sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`；测试 `swift test --package-path App --disable-sandbox --sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk -Xswiftc -load-plugin-library -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib`；打包 `Scripts/bundle.sh`。
+- 本机只有 Command Line Tools。Facet 部署目标 macOS 15，指定 26.5 SDK，测试显式加载 Testing 宏插件。从仓库根执行对应命令即可，打包会自行构建。
+
+```zsh
+swift build --package-path App --sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
+swift test --package-path App --disable-sandbox --sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk -Xswiftc -load-plugin-library -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib
+Scripts/bundle.sh
+```
+
+- 调试命令行为 `App/.build/debug/facet`，打包产物为 `build/Facet.app`，内含 `Contents/Helpers/facet`。对 fixture 或真实库实测时用 `--database` 指向库外的临时索引。
 - 只为核心规则补测试：Markdown 解析（frontmatter、标题、块 ID、wikilink、嵌入）、范围判定与越界拒绝、卡片识别、FSRS 重放、中文切词检索、Agent 输出解析。用 fixture，不为 getter、样式或简单模型写测试。
 - 测试 Agent 调用时，用输出预录 JSON 流的假 Agent 可执行文件，不调用真实 Agent，不消耗额度。真实 Agent 只在里程碑验收时手动运行。
 - 不写冒烟测试、临时验证脚本或覆盖率工程。不篡改测试，不放宽断言，不声称未执行的测试已通过。

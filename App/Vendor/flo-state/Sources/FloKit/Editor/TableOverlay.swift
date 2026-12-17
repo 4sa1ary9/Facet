@@ -198,9 +198,28 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
         return CGRect(x: f.midX - 9, y: Self.margin.height - 15, width: 18, height: 12)
     }
 
+    private func link(at p: CGPoint) -> EditorController.LinkClick? {
+        guard let (r, c) = cell(at: p) else { return nil }
+        let cell = layout.cells[r][c]
+        let y = p.y - Self.margin.height - cell.contentTop
+        guard let l = cell.lines.first(where: { $0.top <= y && y < $0.bottom }), l.range.length > 0 else { return nil }
+        let x = p.x - cellFrame(r, c).minX - 0.8 * theme.baseSize - l.x
+        guard x >= 0, x < CGFloat(CTLineGetTypographicBounds(l.line, nil, nil, nil)) else { return nil }
+        let i = CTLineGetStringIndexForPosition(l.line, CGPoint(x: x, y: 0))
+        guard i != kCFNotFound else { return nil }
+        let offset = min(l.range.length - 1, max(0, i - CTLineGetStringRange(l.line).location))
+        let attrs = cell.content.attributes(at: l.range.location + offset, effectiveRange: nil)
+        if let wiki = attrs[TableLayout.wikiKey] as? String { return .wiki(wiki) }
+        if let href = attrs[TableLayout.hrefKey] as? String { return .href(href) }
+        return nil
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard overlay?.editor?.textView.isEditable == true, layout != nil, let sup = superview else { return nil }
+        guard layout != nil, let sup = superview else { return nil }
         let p = convert(point, from: sup)
+        if overlay?.editor?.textView.isEditable != true {
+            return NSApp.currentEvent?.type == .leftMouseDown && link(at: p) != nil ? self : nil
+        }
         // right-click / ctrl-click on the cell being edited: the table menu, not the field's Cut/Copy/Paste
         let ev = NSApp.currentEvent
         let menuClick = ev?.type == .rightMouseDown || (ev?.type == .leftMouseDown && ev?.modifierFlags.contains(.control) == true)
@@ -279,6 +298,11 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         if editing != nil, !(editorField?.frame.contains(p) ?? false) { endEditing(commit: true) }
+        if !event.modifierFlags.contains(.shift), let open = overlay?.editor?.onLinkClick, let target = link(at: p) {
+            open(target)
+            return
+        }
+        guard overlay?.editor?.textView.isEditable == true else { return }
         if let c = border(at: p) {
             if event.clickCount == 2 { var g = grid!; g.setWidths(nil, unit: Double(TableLayout.widthUnit(theme))); commit(g); return }
             drag = .resize(col: c, startX: p.x, widths: columnWidths, current: columnWidths[c])

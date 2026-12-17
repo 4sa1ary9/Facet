@@ -2,112 +2,10 @@ import FacetCore
 import FloKit
 import SwiftUI
 
-@Observable @MainActor
-final class BrowserModel {
-    private(set) var libraries: [FacetCore.Library] = []
-    private(set) var library: FacetCore.Library?
-    private(set) var file: URL?
-    private(set) var editable = false
-    private(set) var modified = false
-    var message: String?
-    private let root: URL
-    private var original = Data()
-
-    @ObservationIgnored lazy var editor: EditorController = {
-        let editor = EditorController(theme: EditorTheme(baseSize: 16, fontFamilies: [], foreground: .labelColor,
-            headingColor: .labelColor, subheadingColor: .labelColor, background: .textBackgroundColor))
-        editor.topInset = 24
-        editor.textView.isEditable = false
-        editor.onDocChanged = { [weak self] _ in
-            guard let self, self.editable else { return }
-            self.modified = !self.original.elementsEqual(self.editor.text.utf8)
-        }
-        return editor
-    }()
-
-    init(root: URL) {
-        self.root = root.standardizedFileURL.resolvingSymlinksInPath()
-        do {
-            libraries = try Workspace(root).libraries
-            library = libraries.first
-        } catch { message = error.localizedDescription }
-    }
-
-    func select(_ library: FacetCore.Library) {
-        guard library.id != self.library?.id, canLeave() else { return }
-        self.library = library
-        file = nil
-        editable = false
-        editor.textView.isEditable = false
-        editor.load("")
-        original = Data()
-    }
-
-    /// 记录库归 Clewline 写，raw/ 是证据层，二者只读；目录树已跳过符号链接。
-    private func canEdit(_ url: URL) -> Bool {
-        guard let library, library.root.path != root.appendingPathComponent("records").path else { return false }
-        return url.pathComponents.dropFirst(library.root.pathComponents.count).first?.lowercased() != "raw"
-    }
-
-    func open(_ url: URL?) {
-        guard let url, let library, url != file, url.pathExtension.lowercased() == "md" else { return }
-        do {
-            let data = try Data(contentsOf: url)
-            guard let text = String(data: data, encoding: .utf8) else { throw FacetError("无法按 UTF-8 读取笔记。") }
-            guard canLeave() else { return }
-            editor.scrollView.contentView.scroll(to: .zero)
-            editor.workspaceRoot = library.root.path
-            editor.documentPath = url.path
-            editor.load(text)
-            original = data
-            // FloKit 会归一化换行，只允许原文可逐字节往返的文件进入编辑。
-            editable = canEdit(url) && data.elementsEqual(editor.text.utf8)
-            editor.textView.isEditable = editable
-            file = url
-        } catch { message = error.localizedDescription }
-    }
-
-    func save() {
-        guard let file, editable, modified else { return }
-        do {
-            guard canEdit(file), try Data(contentsOf: file) == original else {
-                throw FacetError("文件或路径已更改，未覆盖原文件。请先复制编辑内容。")
-            }
-            let data = Data(editor.text.utf8)
-            try data.write(to: file, options: .atomic)
-            original = data
-            modified = false
-        } catch { message = error.localizedDescription }
-    }
-
-    func canLeave() -> Bool {
-        guard modified else { return true }
-        let alert = NSAlert()
-        alert.messageText = "要保存对当前笔记的修改吗？"
-        alert.addButton(withTitle: Copy.save)
-        alert.addButton(withTitle: Copy.cancel)
-        alert.addButton(withTitle: "放弃修改")
-        switch alert.runModal() {
-        case .alertFirstButtonReturn: save()
-        case .alertThirdButtonReturn: modified = false
-        default: return false
-        }
-        return !modified
-    }
-
-    func openInObsidian() {
-        guard let file, let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "md.obsidian") else {
-            message = "找不到 Obsidian。"
-            return
-        }
-        NSWorkspace.shared.open([file], withApplicationAt: app, configuration: .init()) { _, error in
-            if let error { Task { @MainActor in self.message = error.localizedDescription } }
-        }
-    }
-}
-
 struct WorkspaceView: View {
     let model: BrowserModel
+    @State private var quickOpen = false
+    @State private var backlinks = false
 
     private var libraryMenu: some View {
         Menu {
@@ -116,17 +14,38 @@ struct WorkspaceView: View {
             }
         } label: {
             Label(model.library?.id ?? "选择库", systemImage: "books.vertical")
-        }.labelStyle(.titleAndIcon)
+                .labelStyle(.titleAndIcon).fixedSize()
+        }
+        .fixedSize()
+        .padding(.trailing, 12)
+    }
+
+    private func togglePicker(_ presented: Binding<Bool>) {
+        if !presented.wrappedValue {
+            model.editor.textView.window?.makeFirstResponder(nil)
+            quickOpen = false
+            backlinks = false
+        }
+        presented.wrappedValue.toggle()
+    }
+
+    @ViewBuilder private var quickOpenBackdrop: some View {
+        if quickOpen {
+            Color.clear.contentShape(Rectangle())
+                .onTapGesture { quickOpen = false }
+        }
     }
 
     var body: some View {
         NavigationSplitView {
-            List(selection: Binding(get: { model.file }, set: model.open)) {
+            List(selection: Binding(get: { model.file }, set: model.openFile)) {
                 if let library = model.library {
-                    FolderContents(folder: library.root).id(library.id)
+                    FolderContents(folder: library.root, model: model).id(library.id)
                 }
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 260)
+            .allowsHitTesting(!quickOpen)
+            .overlay { quickOpenBackdrop }
         } detail: {
             EditorView(editor: model.editor)
                 .background(.background)
@@ -135,13 +54,41 @@ struct WorkspaceView: View {
                         ContentUnavailableView(model.library == nil ? "没有可用的库" : "选择一篇笔记", systemImage: "doc.text")
                     }
                 }
+                .allowsHitTesting(!quickOpen)
+                .overlay { quickOpenBackdrop }
+                .overlay {
+                    if quickOpen {
+                        LinkPicker(model: model, quick: true, isPresented: $quickOpen)
+                            .frame(maxWidth: 560, maxHeight: 432)
+                            .background {
+                                RoundedRectangle(cornerRadius: 14)
+                                    .fill(.regularMaterial)
+                                    .strokeBorder(.separator, lineWidth: 0.5)
+                                    .shadow(color: .black.opacity(0.16), radius: 16, y: 6)
+                            }
+                            .padding(20)
+                    }
+                }
                 .navigationTitle(model.file?.deletingPathExtension().lastPathComponent ?? "Facet")
                 .navigationSubtitle(model.file == nil ? "" : model.editable ? (model.modified ? "已修改" : "") : "只读")
                 .toolbar {
-                    ToolbarItem(placement: .navigation) {
-                        libraryMenu
+                    ToolbarItemGroup(placement: .navigation) {
+                        Button("后退", systemImage: "chevron.left") { model.navigate(backwards: true) }
+                            .keyboardShortcut("[").help("后退 (⌘[)").disabled(!model.canGoBack)
+                        Button("前进", systemImage: "chevron.right") { model.navigate(backwards: false) }
+                            .keyboardShortcut("]").help("前进 (⌘])").disabled(!model.canGoForward)
                     }
+                    ToolbarItem(placement: .navigation) { libraryMenu }
                     ToolbarItemGroup {
+                        Button("快速打开", systemImage: "magnifyingglass") { togglePicker($quickOpen) }
+                            .keyboardShortcut("o").help("快速打开 (⌘O)")
+                        Button("反向链接", systemImage: "link") { togglePicker($backlinks) }
+                            .help("反向链接（\(model.backlinks.count)）").disabled(model.file == nil)
+                            .popover(isPresented: $backlinks) {
+                                LinkPicker(model: model, quick: false, isPresented: $backlinks)
+                            }
+                        Button("刷新", systemImage: "arrow.clockwise", action: model.refresh)
+                            .help("刷新工作区").disabled(model.refreshing)
                         if model.editable {
                             Button(Copy.save, systemImage: "square.and.arrow.down", action: model.save)
                                 .keyboardShortcut("s").disabled(!model.modified)
@@ -152,25 +99,49 @@ struct WorkspaceView: View {
                 }
         }
         .windowDismissBehavior(model.modified ? .disabled : .automatic)
-        .alert(model.message ?? "", isPresented: Binding(get: { model.message != nil }, set: { _ in model.message = nil })) {
-            Button("好") {}
+        .onChange(of: quickOpen || backlinks) { _, presented in
+            guard !presented, model.file != nil else { return }
+            let textView = model.editor.textView
+            textView.window?.makeFirstResponder(textView)
+        }
+        .onAppear(perform: model.start)
+        .onDisappear(perform: model.stop)
+        .overlay(alignment: .bottom) {
+            if let message = model.message {
+                HStack {
+                    Text(message)
+                    Button("关闭", systemImage: "xmark") { model.message = nil }
+                        .buttonStyle(.plain).labelStyle(.iconOnly)
+                }
+                .padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                .shadow(color: .black.opacity(0.12), radius: 6).padding()
+                .task(id: message) {
+                    try? await Task.sleep(for: .seconds(5))
+                    if !Task.isCancelled { model.message = nil }
+                }
+            }
         }
     }
 }
 
 private struct FolderContents: View {
     let folder: URL
-    @State private var entries: [URL]?
+    let model: BrowserModel
+    @State private var expanded = Set<URL>()
+    @State private var loadedRevision: Int?
+    @State private var entries = [URL]()
     @State private var error: String?
 
     var body: some View {
         Group {
             if let error { Text(error).foregroundStyle(.secondary) }
-            if entries == nil && error == nil { ProgressView().onAppear(perform: load) }
-            ForEach(entries ?? [], id: \.self) { url in
+            if loadedRevision != model.revision { ProgressView().onAppear(perform: load) }
+            ForEach(entries, id: \.self) { url in
                 if url.hasDirectoryPath {
-                    DisclosureGroup {
-                        FolderContents(folder: url)
+                    DisclosureGroup(isExpanded: Binding(get: { expanded.contains(url) }, set: { value in
+                        if value { expanded.insert(url) } else { expanded.remove(url) }
+                    })) {
+                        FolderContents(folder: url, model: model)
                     } label: {
                         Label(url.lastPathComponent, systemImage: "folder")
                     }
@@ -180,9 +151,19 @@ private struct FolderContents: View {
                 }
             }
         }
+        .onChange(of: model.file) { revealFile() }
+    }
+
+    private func revealFile() {
+        guard let file = model.file, let child = entries.first(where: {
+            $0.hasDirectoryPath && file.path.hasPrefix($0.path + "/")
+        }) else { return }
+        expanded.insert(child)
     }
 
     private func load() {
+        loadedRevision = model.revision
+        error = nil
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
         do {
             entries = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys),
@@ -194,7 +175,11 @@ private struct FolderContents: View {
                     if $0.hasDirectoryPath != $1.hasDirectoryPath { return $0.hasDirectoryPath }
                     return $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
                 }
-        } catch { self.error = error.localizedDescription }
+            revealFile()
+        } catch {
+            entries = []
+            self.error = error.localizedDescription
+        }
     }
 }
 

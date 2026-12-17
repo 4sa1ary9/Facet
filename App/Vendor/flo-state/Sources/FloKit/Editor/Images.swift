@@ -33,6 +33,7 @@ final class LoadedImage {
 /// with a per-path cache (fold/image.ts + image-src-resolver.ts +
 /// wiki-link-extension.ts resolveEmbed).
 final class ImageStore {
+    var resolvePath: ((EditorController.LinkClick) -> URL?)?
     var documentPath: String?
     var workspaceRoot: String?
     private var cache: [String: LoadedImage?] = [:]
@@ -72,6 +73,7 @@ final class ImageStore {
 
     /// `![alt](src)`
     func resolve(markdownSource src: String) -> LoadedImage? {
+        if let resolvePath { return resolvePath(.href(src)).flatMap { load(absolutePath: $0.path) } }
         guard let doc = documentPath else { return nil }
         if src.hasPrefix("http://") || src.hasPrefix("https://") || src.hasPrefix("data:") { return nil }
         let path = LinkPaths.resolveImagePath(src, markdownDir: LinkPaths.getParentDir(doc))
@@ -80,6 +82,7 @@ final class ImageStore {
 
     /// `![[target]]`
     func resolve(embed target: String) -> LoadedImage? {
+        if let resolvePath { return resolvePath(.wiki(target)).flatMap { load(absolutePath: $0.path) } }
         let fm = FileManager.default
         let path = WikiLinkResolver.resolveImage(target, workspaceRoot: workspaceRoot, currentFilePath: documentPath,
                                                  fileExists: { fm.fileExists(atPath: $0) },

@@ -32,8 +32,10 @@ extension EditorController {
             guard let url = hit.url, url.pathExtension.lowercased() == "pdf",
                   PDFCard.quickLookRect(in: hit.rect).contains(point) else { continue }
             let live = plan.widgets.contains { w in
-                if case .image = w.kind { return w.from == hit.from && w.to == hit.to }
-                return false
+                switch w.kind {
+                case .image, .wikiLink(_, true): return w.from == hit.from && w.to == hit.to
+                default: return false
+                }
             }
             if live { return url }
         }

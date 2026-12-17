@@ -2,7 +2,7 @@ import Foundation
 
 /// Display/parse helpers from src/lib/wiki-links.ts used by the renderer.
 enum WikiLinks {
-    static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "svg"]
+    static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "tif", "tiff", "bmp", "pdf"]
 
     static func unescape(_ s: String) -> String {
         s.replacingOccurrences(of: "\\|", with: "|").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -41,10 +41,8 @@ enum WikiLinks {
 
     static func imageEmbedTarget(_ raw: String) -> String? {
         let (target, _) = splitAlias(raw.trimmingCharacters(in: .whitespacesAndNewlines))
-        var path = unescape(target).replacingOccurrences(of: "\\", with: "/")
-        while path.hasPrefix("/") { path.removeFirst() }
-        guard let dot = path.lastIndex(of: "."), dot != path.startIndex, path.index(after: dot) != path.endIndex else { return nil }
-        let ext = path[path.index(after: dot)...].lowercased()
-        return imageExtensions.contains(ext) ? path : nil
+        let path = unescape(target).prefix { $0 != "#" }
+        let ext = (String(path) as NSString).pathExtension.lowercased()
+        return imageExtensions.contains(ext) ? target : nil
     }
 }

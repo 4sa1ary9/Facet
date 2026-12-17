@@ -472,7 +472,9 @@ struct Planner {
             if insideCode(start) { continue }
             // inside a block widget (rendered table): the widget owns the text
             if widgets.contains(where: { $0.block && $0.replaces && $0.from <= start && end <= $0.to }) { continue }
-            let cursorInside = state.selection.ranges.contains { $0.from >= start && $0.to <= end }
+            let cursorInside = state.selection.ranges.contains {
+                $0.empty ? ($0.head > start && $0.head < end) : ($0.from >= start && $0.to <= end)
+            }
             if cursorInside {
                 apply(start, end) { st in if st.color == .text { st.color = .link } }
             } else if let target = embed {

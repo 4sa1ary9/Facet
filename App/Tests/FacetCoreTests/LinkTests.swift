@@ -123,4 +123,24 @@ extension IndexTests {
             #expect(try renamed.resultPath("[[vision/wiki/segmentation/骨架化#示例]]") == "vision/wiki/segmentation/骨架化.md")
         }
     }
+
+    @Test func navigationTargetsAndAnchorLines() throws {
+        try withWorkspace { root, db in
+            try Data().write(to: root.appendingPathComponent("llm/wiki/图.png"))
+            let index = try Index(workspace: root, databaseURL: db)
+            let items = index.destinations
+            let note = try #require(items.first { $0.path == model })
+            #expect(note.target(from: "llm") == "wiki/模型 A")
+            #expect(note.target(from: "agent") == "@llm/wiki/模型 A")
+            #expect(try index.resolve("[[\(note.target(from: "agent"))#核心理解]]", from: tool).line == 1)
+            #expect(try index.resolve("[资料](@llm/wiki/模型%20A.md#^test)", from: tool).line == 2)
+            #expect(items.first { $0.path == "agent/索引.md" }?.aliases == ["别名"])
+            let image = try #require(items.first { $0.path == "llm/wiki/图.png" })
+            #expect(image.target(from: "agent") == "@llm/wiki/图.png")
+            #expect(try index.fileURL(for: image.path).lastPathComponent == "图.png")
+            let scoped = try Index(workspace: root, scope: "agent", databaseURL: db)
+            #expect(scoped.destinations.allSatisfy { $0.library == "agent" })
+            #expect(throws: FacetError.self) { try scoped.fileURL(for: image.path) }
+        }
+    }
 }

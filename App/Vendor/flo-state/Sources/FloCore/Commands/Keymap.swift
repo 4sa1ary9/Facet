@@ -91,8 +91,7 @@ public enum Keymap {
         bind("Shift-Alt-ArrowDown", CM.copyLineDown)
         bind("Escape", CM.simplifySelection)
         bind("Mod-Enter", CM.insertBlankLine)
-        bind("Mod-[", CM.indentLess)
-        bind("Mod-]", CM.indentMore)
+        // Facet reserves Cmd-[ and Cmd-] for navigation. Tab/Shift-Tab still indent.
         bind("Shift-Mod-k", CM.deleteLine)
         // standardKeymap
         bind("ArrowLeft", CM.cursorCharLeft, shift: CM.selectCharLeft)

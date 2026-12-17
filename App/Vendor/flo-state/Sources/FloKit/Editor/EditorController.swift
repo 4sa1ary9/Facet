@@ -18,6 +18,21 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
     public var onSelectionChanged: ((EditorState) -> Void)?
     /// A click on a rendered link / URL (`href`) or wiki link (`wiki` = inner text).
     public var onLinkClick: ((LinkClick) -> Void)?
+    public var resolveImage: ((LinkClick) -> URL?)? {
+        get { applier.images.resolvePath }
+        set { applier.images.resolvePath = newValue }
+    }
+
+    @MainActor public var editingTableCell: Bool { textView.window?.firstResponder is CellEditor }
+
+    public func revealLine(_ line: Int) {
+        guard state.doc.lineStarts.indices.contains(line) else { return }
+        let pos = state.doc.lineStarts[line]
+        let visible = folds.filter { !(pos > $0.from && pos <= $0.to) }
+        if visible.count != folds.count { setFolds(visible) }
+        textView.setSelectedRange(NSRange(location: pos, length: 0))
+        features.scrollIntoSafeBand(pos)
+    }
     /// Files dropped from Finder onto the text: (paths, UTF-16 offset of the drop point) → handled?
     /// NSTextView otherwise takes file drops itself (inserting a path, or nothing) before the window sees them.
     public var onFileDrop: (([String], Int) -> Bool)?
@@ -286,7 +301,12 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
     /// Launch tracing hook (set by the app when FLO_TRACE_LAUNCH is on).
     public static var launchTrace: ((String, Date) -> Void)?
 
-    public func load(_ text: String, selection: EditorSelection = .cursor(0)) {
+    public func load(_ text: String, selection: EditorSelection = .cursor(0), documentPath: String? = nil) {
+        if let documentPath {
+            applier.images.documentPath = documentPath
+            applier.images.invalidate()
+        }
+        imageRects.removeAll()
         let t = Text(text)
         session.replaceState(EditorState(doc: t, selection: selection))
         suppressSync = true

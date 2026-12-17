@@ -3,13 +3,12 @@ import FloCore
 
 // Wiki-link autocomplete (wiki-link-extension.ts wikiLinkCompletions) on a
 // port of @codemirror/autocomplete 6.20.1's completion state machine:
-// activate on typing (100 ms debounce), results kept while `validFor` holds
-// (later typing only re-filters them with FuzzyMatcher), Backspace past the
+// activate on typing (100 ms debounce), Backspace past the
 // start closes, any other selection change resets.
 
 // MARK: - FuzzyMatcher (verbatim port, including its reused buffers)
 
-final class FuzzyMatcher {
+package final class FuzzyMatcher {
     let pattern: [UInt16]
     var chars: [UInt32] = []
     var folded: [UInt32] = []
@@ -20,7 +19,7 @@ final class FuzzyMatcher {
     var matched: [Int] = []
     let astral: Bool
 
-    init(_ pattern: String) {
+    package init(_ pattern: String) {
         self.pattern = Array(pattern.utf16)
         for sc in pattern.unicodeScalars {
             chars.append(sc.value)
@@ -44,6 +43,11 @@ final class FuzzyMatcher {
 
     private static func setAt(_ a: inout [Int], _ i: Int, _ v: Int) {
         if i < a.count { a[i] = v } else { while a.count < i { a.append(0) }; a.append(v) }
+    }
+
+    package func score(_ text: String) -> Int? {
+        if let result = match(text) { return result.score }
+        return chars.count == 1 && text.localizedCaseInsensitiveContains(String(decoding: pattern, as: UTF16.self)) ? -700 : nil
     }
 
     func match(_ wordStr: String) -> FuzzyMatcher? {
@@ -196,9 +200,6 @@ final class WikiCompletionState {
     var now: () -> Double = { Date().timeIntervalSince1970 * 1000 }
 }
 
-/// `validFor: /^[^\]#^|]*$/`.
-func wikiValidFor(_ s: String) -> Bool { !s.contains(where: { "]#^|".contains($0) }) }
-
 extension EditorFeatures {
     // MARK: source
 
@@ -216,16 +217,8 @@ extension EditorFeatures {
         if Self.isInsideCode(state, matchFrom) { return nil }
         if !state.selection.main.empty { return nil }
         guard editor.workspaceRoot != nil, let search = wikiCompletions else { return nil }
-        let results = search(query, 20)
-        if results.isEmpty { return nil }
-        let options = results.map { r -> WikiCompletion in
-            let insert = WikiLinkResolver.canonicalTarget(r, allFiles: results)
-            let stem = LinkPaths.getFileStem(r.filename)
-            let rel = r.relativePath as NSString, fn = r.filename as NSString
-            var dir = rel.substring(to: max(0, rel.length - fn.length))
-            if dir.hasSuffix("/") { dir.removeLast() }
-            return WikiCompletion(label: stem, detail: dir.isEmpty ? nil : dir, insert: insert)
-        }
+        let options = search(query, 20)
+        guard !options.isEmpty else { return nil }
         return CompletionResultSet(options: options, from: matchFrom + 2)
     }
 
@@ -244,22 +237,10 @@ extension EditorFeatures {
 
     func sortOptions(_ state: EditorState) -> [CompletionOption] {
         guard case let .result(_, _, result, from, to) = completion.active else { return [] }
-        let pattern = state.sliceDoc(from, to)
-        let matcher = FuzzyMatcher(pattern)
-        var opts: [CompletionOption] = []
-        for (i, o) in result.options.enumerated() {
-            if let m = matcher.match(o.label) {
-                opts.append(CompletionOption(completion: o, matched: m.matched, index: i, score: m.score))
-            }
+        let matcher = FuzzyMatcher(state.sliceDoc(from, to))
+        return result.options.enumerated().map { i, option in
+            CompletionOption(completion: option, matched: matcher.match(option.label)?.matched ?? [], index: i, score: -i)
         }
-        opts.sort { a, b in
-            if a.score != b.score { return a.score > b.score }
-            let c = a.completion.label.compare(b.completion.label, locale: Locale.current)
-            if c != .orderedSame { return c == .orderedAscending }
-            return a.index < b.index // Array.sort is stable in JS
-        }
-        // drop duplicates (same label/detail/apply): apply differs per option here, so keep all
-        return opts
     }
 
     // MARK: state updates (CompletionState.update)
@@ -290,17 +271,13 @@ extension EditorFeatures {
                                     from: tr.changes.mapPos(from), to: tr.changes.mapPos(to, assoc: 1))
                 }
             } else {
-                let nf = tr.changes.mapPos(from), nt = tr.changes.mapPos(to, assoc: 1)
+                let nt = tr.changes.mapPos(to, assoc: 1)
                 let pos = cur
                 if pos > nt || (type & 2 != 0 && (tr.startState.selection.main.head == from || pos < limit)) {
                     value = type & 4 != 0 ? .pending(explicit: false) : .inactive
                 } else {
-                    let nl = tr.changes.mapPos(limit)
-                    if wikiValidFor(tr.state.sliceDoc(nf, nt)) {
-                        value = .result(explicit: explicit, limit: nl, result: result, from: nf, to: nt)
-                    } else {
-                        value = .pending(explicit: explicit)
-                    }
+                    // The query can switch libraries or change the top 20.
+                    value = .pending(explicit: explicit)
                 }
             }
         }
@@ -450,12 +427,17 @@ extension EditorFeatures {
     /// The option's `apply`: insert `target]]`, consuming a following `]]`.
     func applyCompletion(_ opt: CompletionOption) {
         guard case let .result(_, _, _, from, to) = completion.active else { return }
+        let prefix = opt.completion.insert.hasSuffix("/")
         editor.run { t in
             let after = t.state.sliceDoc(to, min(t.state.doc.length, to + 2))
             let end = after == "]]" ? to + 2 : to
             let insert = "\(opt.completion.insert)]]"
-            t.dispatch(TransactionSpec(changes: [Change(from: from, to: end, insert: insert)], selection: .cursor(from + insert.utf16.count)))
+            t.dispatch(TransactionSpec(changes: [Change(from: from, to: end, insert: insert)], selection: .cursor(from + insert.utf16.count - (prefix ? 2 : 0))))
             return true
+        }
+        if prefix {
+            completionUpdate(tr: nil, didSetActive: nil, start: true)
+            runPendingQuery()
         }
     }
 

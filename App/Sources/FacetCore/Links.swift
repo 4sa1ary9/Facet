@@ -9,6 +9,7 @@ public struct ResolvedLink: Encodable, Sendable {
     public let anchor: String?
     public let embed: Bool
     public let status: LinkStatus
+    public let line: Int?
     public var library: String? { path.map { String($0.prefix { $0 != "/" }) } }
     public var relative: String? { path.map { String($0.drop { $0 != "/" }.dropFirst()) } }
 }
@@ -73,21 +74,25 @@ struct LinkGraph: Sendable {
     }
 
     func resolve(_ link: Link, from source: String?) -> ResolvedLink {
-        func result(_ status: LinkStatus, _ path: String? = nil) -> ResolvedLink {
-            ResolvedLink(path: path, anchor: link.anchor, embed: link.embed, status: status)
+        func result(_ status: LinkStatus, _ path: String? = nil, line: Int? = nil) -> ResolvedLink {
+            ResolvedLink(path: path, anchor: link.anchor, embed: link.embed, status: status, line: line)
         }
         func found(_ path: String) -> ResolvedLink {
-            if let anchor = link.anchor, !anchor.isEmpty, let note = notes[path] {
-                let valid = anchor.hasPrefix("^") ? note.blocks.contains { $0.id == anchor.dropFirst() }
-                    : note.anchors.contains(anchor) || note.headings.contains {
-                        let title = $0.path.last!.lowercased()
-                        if title == anchor.lowercased() { return true }
-                        return link.markdown && title.filter { $0.isLetter || $0.isNumber || " -_".contains($0) }
-                            .replacing(" ", with: "-") == anchor.lowercased()
-                    }
-                if !valid { return result(.missingAnchor, path) }
+            guard let anchor = link.anchor, !anchor.isEmpty, let note = notes[path] else { return result(.ok, path) }
+            let line: Int?
+            if anchor.hasPrefix("^") {
+                line = note.blocks.first { $0.id == anchor.dropFirst() }?.line
+            } else {
+                let name = anchor.lowercased()
+                line = note.headings.first {
+                    let title = $0.path.last!.lowercased()
+                    if title == name { return true }
+                    return link.markdown && title.filter { $0.isLetter || $0.isNumber || " -_".contains($0) }
+                        .replacing(" ", with: "-") == name
+                }?.line
+                if line == nil && note.anchors.contains(anchor) { return result(.ok, path) }
             }
-            return result(.ok, path)
+            return result(line == nil ? .missingAnchor : .ok, path, line: line)
         }
         func unique(_ matches: Set<String>) -> ResolvedLink {
             matches.count == 1 ? found(matches.first!) : result(.ambiguous)
@@ -198,5 +203,43 @@ extension Index {
         }
         guard let path = graph.recordTarget(link) else { throw FacetError.denied }
         return graph.physical(path)
+    }
+}
+
+package struct LinkDestination: Sendable {
+    package let library: String
+    package let relative: String
+    package let title: String
+    package let aliases: [String]
+    package var path: String { library + "/" + relative }
+    package var isNote: Bool { relative.lowercased().hasSuffix(".md") }
+
+    package func target(from source: String) -> String {
+        let name = isNote ? String(relative.dropLast(3)) : relative
+        return source == library ? name : "@\(library)/\(name)"
+    }
+}
+
+extension Index {
+    package var destinations: [LinkDestination] {
+        var items = documents.values.map {
+            LinkDestination(library: $0.library.id, relative: $0.relative, title: $0.note.title, aliases: $0.note.aliases)
+        }
+        for (key, path) in graph.assets where key == path {
+            let parts = path.split(separator: "/", maxSplits: 1)
+            items.append(LinkDestination(library: String(parts[0]), relative: String(parts[1]),
+                                         title: (path as NSString).lastPathComponent, aliases: []))
+        }
+        return items.sorted { $0.path < $1.path }
+    }
+
+    package func fileURL(for path: String) throws -> URL {
+        if let target = graph.assets[path], let library = libraries.first(where: { target.hasPrefix($0.id + "/") }) {
+            let url = library.root.appendingPathComponent(String(target.dropFirst(library.id.count + 1)))
+            guard url.resolvingSymlinksInPath().path == url.path,
+                  try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw FacetError.denied }
+            return url
+        }
+        return try document(path).url
     }
 }

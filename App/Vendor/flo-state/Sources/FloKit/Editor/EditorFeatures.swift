@@ -53,8 +53,8 @@ public final class EditorFeatures {
     /// Frontmatter paste hook: the clipboard's frontmatter; return true when the
     /// file had none and the app set it (then only the body is inserted).
     public var frontmatterPaste: ((String) -> Bool)?
-    /// Wiki-link completion source (`tauri.fuzzySearch(query, 20)`).
-    public var wikiCompletions: ((String, Int) -> [SearchResult])?
+    /// Host-ranked options, including library prefixes.
+    public var wikiCompletions: ((String, Int) -> [WikiCompletion])?
     let menuTarget = MenuTarget()
 
     // MARK: find state (CM searchState of this view)

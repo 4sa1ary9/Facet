@@ -373,7 +373,9 @@ final class AttributeApplier {
             case .wikiLink(let display, true) where w.to > w.from:
                 let box: WidgetBox
                 if let img = images.resolve(embed: display) {
-                    let size = WidgetBox.imageSize(img, explicitWidth: nil, block: false, columnWidth: columnWidth)
+                    let raw = String(decoding: state_units[w.from..<(w.to - 2)], as: UTF16.self)
+                    let width = raw.lastIndex(of: "|").flatMap { Int(raw[raw.index(after: $0)...]) }
+                    let size = WidgetBox.imageSize(img, explicitWidth: width.flatMap { (1...99999).contains($0) ? $0 : nil }, block: false, columnWidth: columnWidth)
                     box = WidgetBox(w, width: size.width)
                     box.image = img; box.size = size
                     inlineImages.append(box)

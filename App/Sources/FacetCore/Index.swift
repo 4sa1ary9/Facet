@@ -47,7 +47,7 @@ struct Tokenizer {
 public struct Index: Sendable {
     let database: DatabasePool
     private(set) var documents: [String: Document] = [:]
-    let libraries: [Library]
+    package let libraries: [Library]
     let rules: [String: [Rule]]
     let workspace: Workspace
     var graph = LinkGraph()

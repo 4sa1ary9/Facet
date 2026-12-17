@@ -61,14 +61,14 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 
 ### 1.4 按推荐执行的决定
 
-2026-12-16 用户同意按计划推进。D1 已在 M0 选定。D4 是库的维护任务，另外单独做，Facet 先按库的现有结构读取（两个领域库，见 §1.2），拆库以后只改清单。
+2026-12-16 用户同意按计划推进。D1 已在 M0 选定。2026-12-17 用户决定把领域库拆成多个独立的小库，跨库链接由 Facet 负责，不再迁就 Obsidian 的单库解析。Facet 先在 M2a 补齐跨库链接（K07）和移动改名（K06），再用它迁移；拆库要在 M2b 积累学习记录之前完成，因为卡片 ID 含库 ID。
 
 | # | 决定 | 推荐 | 理由 |
 |---|---|---|---|
 | D1 | 阅读与编辑组件 | M2 共用原生 FloKit（FloCore + FloKit）。补 Obsidian callout、PDFKit 页码嵌入和表格内公式，实测长文异步布局和输入法 | 真实笔记上已能渲染 PNG、块公式、表格、双链别名，原文往返通过。CodeMirror 6 打开快，候选扩展尚缺双链和附件。数据见 [M0 实测](OPEN_SOURCE_REFERENCES.md#4-m0-实测记录) |
-| D4 | 知识库结构 | 小改：按领域拆库、库根加清单、补 `type` / `description` / `id`、拆超长 wiki 页、记录库与记忆层单独放。作为库的维护任务单独执行 | 分层本身与 LLM Wiki、OKF 一致；改动点集中在让应用和 Agent 认得库 |
+| D4 | 知识库结构 | 按领域拆成工作区下的一级目录库（§3.1），专题在库内分目录，仍共用一个 Git。迁移用 `facet mv`，同时更新 raw 和记录里指向被移动文件的链接路径，正文不动。作为库的维护任务单独执行 | 新增领域只需新建目录，不维护文件清单。约一半链接会跨库，所以跨库阅读、检查和移动都由 Facet 承担，Obsidian 只用来单库查看 |
 
-明确不做：账号、云同步、多用户、移动端；自建模型调用层或 API Key 管理；软件间中转服务；与滴答清单同步（第一版）；改写 `raw/` 中已有的证据。
+明确不做：账号、云同步、多用户、移动端；自建模型调用层或 API Key 管理；软件间中转服务；与滴答清单同步（第一版）；改写 `raw/` 中已有的证据（迁移时更新链接路径不算）。
 
 ## 2. 需求清单
 
@@ -83,7 +83,8 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 | K03 | 反向链接、大纲、快速打开（文件名、title、aliases）、全文搜索 | 补充 | M2a |
 | K04 | 外部改动后界面自动刷新；「在 Obsidian 中打开」 | 补充 | M2a |
 | K05 | 编辑：实时预览、双链补全、嵌入，对标 Typora / Obsidian；与阅读共用 D1 选定的组件 | 用户 | M2a / M2c（D1 已选定） |
-| K06 | 改名或移动文件时同步更新指向它的 wikilink | 补充 | 以后 |
+| K06 | 改名或移动文件、目录时同步更新整个工作区里指向它们的链接；先做命令行 `facet mv`，也用于拆库迁移 | 补充 | M2a |
+| K07 | 跨库链接：`[[@库ID/路径]]` 解析、点击跳转与返回、图片嵌入、反链、断链与歧义检查；MCP 仍按目标库的范围判定 | 用户（拆库） | M2a |
 
 ### 2.2 学习工作台
 
@@ -144,15 +145,18 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 │   ├── log/YYYY-MM/<设备>.jsonl    只追加的决策复查、阅读、复习评分与计划勾选日志
 │   └── memory/                     待审记忆（M1.5），记忆工具与审阅（M4）
 ├── records/YYYY/MM/*.md            记录库：Clewline 写入的速记与投递，Facet 只回写处理字段
-├── cv-crack/                       一个库（拆库后，D4）
+├── AGENTS.md                       各库共用的规则：收纳边界、链接写法、移动走 Facet
+├── agent/                          一个库：一级目录名就是库 ID（D4 拆库后）
 │   ├── facet.yaml                  库清单（可选）
-│   ├── AGENTS.md  README.md  log.md
-│   └── raw/  notes/  wiki/  outputs/  assets/
-└── llm/  agent/  backend/  career/ …
+│   ├── AGENTS.md  README.md
+│   └── wiki/{core,memory,context,harness,…}/  notes/  assets/
+├── llm/  backend/  career/  computer-vision/
+└── sources/                        各库共用的原始资料（原 AI 库的 raw 和附件）
 
 ~/Library/Application Support/Facet/index.sqlite   索引（GRDB，WAL），可以删掉重建
 ```
 
+- 链接写法：同库写库根路径 `[[wiki/memory/用户记忆系统]]`，也兼容 `./`、`../` 相对路径和库内唯一的文件名；跨库写 `[[@llm/wiki/training/LoRA#核心理解|LoRA]]`。`@` 链接只在指定库里找，找不到就报断链，不回退到同名文件。frontmatter 里的链接（如 `source`）同样解析。
 - 卡片 ID 是「库 ID : 相对路径 # 锚点」；页面有 frontmatter `id` 时用 `id` 代替路径，改名后学习记录不断。
 - 学习日志只追加，按月份和设备分文件（`.facet/log/YYYY-MM/<设备>.jsonl`）。读取时合并各设备的事件，按时间顺序重放复习日志得到 FSRS 状态，索引里只缓存结果。
 - 今日计划一天一个文件，避开多个会话共写一个文件的冲突。`review.md` 保留原样，作为历史。
@@ -272,7 +276,7 @@ M2a 将「今天」接入卡片式工作台，顶部切换库，左侧为目录�
 | **M0 可行性实测** | ① 只有 Command Line Tools 时构建 SwiftUI 应用（沿用 micod 的 26.5 SDK 做法）；② D1 的两条路线在真实笔记上比较（公式、callout、表格、图片与 PDF 嵌入、wikilink、40 KB 长页的打开与滚动、内存）；③ 中文 FTS5 切词；④ MCP swift-sdk 版本与部署目标；⑤ FSRS 库与参考实现一致；⑥ Claude Code 无头模式在库目录下运行时加载库内 AGENTS.md 与 skills | 每项有结论，写进 OPEN_SOURCE_REFERENCES「M0 实测」；D1 选定组件 |
 | **M1 索引与对外接入**（无界面） | FacetCore、工作区与库清单、增量索引、范围、`facet` 命令行、`facet mcp --scope` 只读工具 | `computer-vision` 范围内问 clDice，按节读取且拒绝跨库访问。OpenCode 2.5.1 已通过（见[实测记录](OPEN_SOURCE_REFERENCES.md)），Claude Code 待单独验收 |
 | **M1.5 今天与记录消化** | 最小「今天」窗口、按时逐条消化与 `facet process`（M06）、决策复查（M07）、`facet recall` 和 MCP `recall` 全文召回（M08 第一版） | 从 Clewline 定时投递网址，处理后能从记录跳到笔记，失败项可见且不自动重试。假 Agent 验证撤回、改期、回写失败不重复产出。到期决策可复查，CLI 与 MCP 能按理由、候选项召回 |
-| **M2a 基础工作台** | 多库浏览、搜索、FloKit 阅读与基本编辑、外部刷新、在 Obsidian 中打开 | 开工先在真实主窗口测 FloKit 长文懒布局耗时、峰值内存、中文输入法连续输入。若不达标，带实测数据请用户决定是否改用 CodeMirror 6。通过后验收普通笔记编辑、保存、重开和 Obsidian 跳转 |
+| **M2a 基础工作台** | 多库浏览、搜索、FloKit 阅读与基本编辑、外部刷新、在 Obsidian 中打开；跨库链接（K07）、快速打开、`facet check` 与 `facet mv`（K06） | 开工先在真实主窗口测 FloKit 长文懒布局耗时、峰值内存、中文输入法连续输入（已通过）。验收普通笔记编辑、保存、重开和 Obsidian 跳转；在 `~/Documents/Knowledge` 副本上用 `facet mv` 完成拆库，迁移前能解析的链接迁移后仍指向同一文件，主窗口能跨库跳转和显示图片 |
 | **M2b 学习工作台** | 专注区、题库与卡片（求职模式优先）、今日计划、FSRS、按月和设备分文件的学习日志 | 连续一周用 Facet 完成每日复习，替代 review.md 流程。项目题可分两层展开，合并多设备日志后能重放评分和排期 |
 | **M2c 论文与复杂编辑** | 论文阅读、callout、PDF 页码嵌入、表格内公式、复杂编辑补完 | 可切换论文笔记和原文，复杂笔记与 Obsidian 往返无差异 |
 | **M3 内置 AI** | 先做模拟面试（A05）和生成今日计划（A04），再做通用对话、专家预设与 `ingest` | 完成一次模拟面试并确认评分，生成并确认写入今日计划，随后验证文档对话可续接 |

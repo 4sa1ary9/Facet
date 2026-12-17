@@ -129,15 +129,7 @@ RLVR 同时是 AI wiki 按字节排序的第一篇，另取第二至第四篇。
 
 **临时副本保存**。调用同一文件打开、FloTextView 插入和保存路径，在 Topograph 第 203 行「两个拓扑完全一致」前插入「临时副本保存验证。」后原子保存并重新载入。与原文件的 `diff -U0` 仅第 203 行变化，与只含该插入的预期文件 `diff -u` 无输出，重载文本与保存字节一致。另一次把程序光标设在「## 实验分析」行首时，插入点落在「## 」之后，手测时需复核标题边界。上述验证未覆盖窗口快捷键或拼音组合输入。
 
-**中文输入法手测**。在仓库根运行以下命令。只在临时目录下、属于当前工作区的可往返 UTF-8 Markdown 副本上开放编辑。`raw/`、`records/` 和外部库仍只读。
-
-```zsh
-FACET_WORKSPACE=/private/tmp/Facet-M2a.obBrwM build/Facet.app/Contents/MacOS/FacetApp -automatic NO
-```
-
-1. 在 computer-vision 中展开 notes → topograph → note，确认窗口显示「临时副本」。在「实验分析」前一段正文中间单击。
-2. 切到系统简体拼音，连续键入「这次实验需要连续输入中文，观察候选框能否一直跟随光标。」重复几次，中途翻页选词、退格改词并换行。分别在公式加载中和布局稳定后试一次。
-3. 记录候选框偏离插入点、光标或页面跳动、拼音滞后、漏字和重复上屏的情况。再点标题开头确认插入位置。按 ⌘S，切换后重开并检查 `diff -u ~/Documents/Vault/computer-vision/notes/topograph/note.md /private/tmp/Facet-M2a.obBrwM/computer-vision/notes/topograph/note.md`。只应出现主动编辑的内容。
+**中文输入法手测**。2026-12-17 用户在临时工作区副本里用系统简体拼音连续输入，未反馈候选框偏离、光标跳动、漏字或重复上屏。标题行首的插入位置未单独确认。
 
 ### ③ 中文检索可用
 

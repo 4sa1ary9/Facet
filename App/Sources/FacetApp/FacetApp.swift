@@ -132,6 +132,17 @@ final class TodayModel {
         }
     }
 
+    func openResult(_ result: String) {
+        Task {
+            do {
+                let path = try await Task.detached(priority: .userInitiated) { [root] in
+                    try Index(workspace: root).resultPath(result)
+                }.value
+                open(path)
+            } catch { message = Copy.openFailed }
+        }
+    }
+
     func open(_ path: String) {
         do {
             guard path.lowercased().hasSuffix(".md") else { throw FacetError(Copy.openFailed) }

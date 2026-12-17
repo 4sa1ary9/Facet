@@ -14,7 +14,7 @@ public struct Entry: Encodable {
 extension Document {
     var cards: [Entry] {
         let rules = library.manifest.cards
-        if rules == nil && ["career/qbank-practice.md", "career/pbank-practice.md"].contains(relative) { return [] }
+        if rules == nil && [library.careerPrefix + "qbank-practice.md", library.careerPrefix + "pbank-practice.md"].contains(relative) { return [] }
         let key = library.id + ":" + (note.id ?? relative)
         var result: [Entry] = []
         let applicable = rules?.filter { rule in
@@ -38,14 +38,14 @@ extension Document {
     }
 }
 
-public struct Connections: Encodable {
-    struct Edge: Encodable {
-        let path: String
-        let anchor: String?
-        let embed: Bool
+public struct Connections: Encodable, Sendable {
+    public struct Edge: Encodable, Sendable {
+        public let path: String
+        public let anchor: String?
+        public let embed: Bool
     }
-    var outgoing: [Edge] = []
-    var incoming: [Edge] = []
+    public internal(set) var outgoing: [Edge] = []
+    public internal(set) var incoming: [Edge] = []
 }
 
 public struct Plan: Encodable {
@@ -77,62 +77,8 @@ extension Index {
         }
     }
 
-    private var foldedPaths: [String: [String]] {
-        Dictionary(grouping: documents.keys, by: { $0.lowercased() })
-    }
-
     public func links(_ path: String) throws -> Connections {
-        let current = try document(path)
-        let paths = foldedPaths
-        var names: [String: Set<String>] = [:]
-        for doc in documents.values {
-            for name in [doc.url.deletingPathExtension().lastPathComponent, doc.note.title] + doc.note.aliases {
-                names[(doc.library.id + "/" + name).lowercased(), default: []].insert(doc.path)
-            }
-        }
-        func resolve(_ target: String, from doc: Document) -> String? {
-            if target.isEmpty { return doc.path }
-            guard !target.hasPrefix("/"), !target.contains("\0") else { return nil }
-            let library = doc.library
-            let name = target.lowercased().hasSuffix(".md") ? String(target.dropLast(3)) : target
-            let local = library.id + "/" + name
-            let relative = target.hasPrefix("../") || target.hasPrefix("./")
-            let folder = (doc.path as NSString).deletingLastPathComponent
-            let sibling = ("/" + folder + "/" + name + ".md" as NSString).standardizingPath
-            let nearby = String(sibling.dropFirst())
-            let candidates = relative ? [nearby] : [local + ".md", nearby, name + ".md"]
-            for candidate in candidates {
-                if candidate == nearby && !candidate.hasPrefix(library.id + "/") { continue }
-                if documents[candidate] != nil { return candidate }
-                if let matches = paths[candidate.lowercased()], matches.count == 1 { return matches.first }
-            }
-            if !relative, let matches = names[local.lowercased()], matches.count == 1 { return matches.first }
-            guard doc.path == current.path, !(target as NSString).pathExtension.isEmpty,
-                  !target.lowercased().hasSuffix(".md") else { return nil }
-            let base = relative ? doc.url.deletingLastPathComponent() : library.root
-            let asset = base.appendingPathComponent(target).resolvingSymlinksInPath().standardizedFileURL
-            let root = library.root.path + "/"
-            guard asset.path.hasPrefix(root) else { return nil }
-            let file = String(asset.path.dropFirst(root.count))
-            guard !file.split(separator: "/").contains(where: { $0.hasPrefix(".") }),
-                  rules[library.id]?.contains(where: { $0.matches(file) }) == true,
-                  (try? asset.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return nil }
-            return library.id + "/" + file
-        }
-        var result = Connections()
-        for doc in documents.values {
-            for link in doc.note.links {
-                guard let other = resolve(link.target, from: doc) else { continue }
-                if doc.path == current.path {
-                    result.outgoing.append(.init(path: other, anchor: link.anchor, embed: link.embed))
-                }
-                if other == current.path {
-                    result.incoming.append(.init(path: doc.path, anchor: link.anchor, embed: link.embed))
-                }
-            }
-        }
-        result.incoming.sort { $0.path < $1.path }
-        return result
+        connections[try document(path).path] ?? Connections()
     }
 
     public func today(at date: Date = Date()) throws -> Plan {
@@ -145,7 +91,6 @@ extension Index {
         guard file.resolvingSymlinksInPath().path == file.path else { throw FacetError.denied }
         let lines = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "\r\n", with: "\n")
             .components(separatedBy: "\n")
-        let paths = foldedPaths
         var i = 0
         while i < lines.count {
             let line = lines[i]
@@ -162,9 +107,8 @@ extension Index {
                 i += 1
             }
             let links = Markdown.links(in: ([text] + notes).joined(separator: "\n"), line: 0)
-            guard !links.isEmpty, links.allSatisfy({ link in
-                let path = link.target.lowercased().hasSuffix(".md") ? link.target : link.target + ".md"
-                return documents[path] != nil || paths[path.lowercased()]?.count == 1
+            guard links.contains(where: { !$0.markdown }), links.allSatisfy({
+                graph.resolve($0, from: nil).path != nil
             }) else { continue }
             result.items.append(.init(done: task.2 != " ", text: text, notes: notes))
         }

@@ -1,0 +1,126 @@
+import Foundation
+import Testing
+@testable import FacetCore
+
+private let tool = "agent/wiki/工具.md"
+private let model = "llm/wiki/模型 A.md"
+
+extension IndexTests {
+    @Test func crossLibraryLinks() throws {
+        try withWorkspace { root, db in
+            for path in ["agent/专题/同名.md", "agent/其他/同名.md", "llm/wiki/结构 图.png"] {
+                let file = root.appendingPathComponent(path)
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data().write(to: file)
+            }
+            let index = try Index(workspace: root, databaseURL: db)
+            let outgoing = try index.links(tool).outgoing
+            #expect(outgoing.prefix(3).map(\.path) == [model, model, model])
+            #expect(outgoing[1].anchor == "^test" && outgoing[1].embed)
+            #expect(try index.links(model).incoming.count == 3)
+            #expect(try index.resolve("![[ @llm/wiki/结构 图.png|400]]", from: tool).relative == "wiki/结构 图.png")
+            #expect(try index.resolve("[图](结构%20图.png)", from: model).path == "llm/wiki/结构 图.png")
+            #expect(try index.resolve("[[@llm/wiki/索引]]", from: tool).status == .broken)
+            #expect(try index.resolve("[[@llm/模型 A]]", from: tool).status == .broken)
+            #expect(try index.resolve("[[../../agent/索引]]", from: tool).status == .broken)
+            #expect(index.check().issues.filter { $0.path == tool }.map(\.status) ==
+                [.ambiguous, .broken, .broken, .missingAnchor, .missingAnchor])
+            let scoped = try Index(workspace: root, scope: "agent", databaseURL: db)
+            #expect(try scoped.resolve("[[@llm/wiki/模型 A]]", from: tool).status == .outOfScope)
+            #expect(try scoped.resolve("![[@llm/wiki/结构 图.png]]", from: tool).path == nil)
+            #expect(try scoped.links(tool).outgoing.allSatisfy { $0.path.hasPrefix("agent/") })
+            #expect(try scoped.links("agent/索引.md").incoming.allSatisfy { $0.path.hasPrefix("agent/") })
+            #expect(throws: FacetError.self) { try scoped.read(model) }
+        }
+    }
+
+    @Test func movingLinksAndRecords() throws {
+        try withWorkspace { root, db in
+            func read(_ path: String) throws -> String { try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8) }
+            let result = "[[llm/wiki/模型 A#核心理解]]"
+            let record = "records/entry.md"
+            let state = ".facet/processing.json"
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(".facet"), withIntermediateDirectories: true)
+            try "---\nresult: \"\(result)\"\n---\n".write(to: root.appendingPathComponent(record), atomically: true, encoding: .utf8)
+            let json = """
+            [{ "delivery":{"path":"records/entry.md","processAt":"now","slot":"knowledge"}, "finished":true, "result": "\(result)" }]
+            """
+            try json.write(to: root.appendingPathComponent(state), atomically: true, encoding: .utf8)
+            let original = try read(tool).replacing("\n", with: "\r\n")
+            try original.write(to: root.appendingPathComponent(tool), atomically: true, encoding: .utf8)
+            let index = try Index(workspace: root, databaseURL: db)
+            #expect(try index.resultPath(result) == model)
+            let plan = [("llm/wiki", "agent/模型"), ("llm/notes", "agent/资料")]
+            let preview = try index.move(plan)
+            #expect(preview.total.movedFiles == 2 && preview.verifiedLinks > 0)
+            #expect(try read(tool) == original)
+            let applied = try index.move(plan, apply: true)
+            #expect(applied.total.rewrittenLinks == preview.total.rewrittenLinks)
+            let expected = original.replacing("@llm/wiki/模型 A", with: "模型/模型 A")
+                .replacing("@llm/wiki/模型%20A.md", with: "%E6%A8%A1%E5%9E%8B/%E6%A8%A1%E5%9E%8B%20A.md")
+            let actual = try read(tool)
+            #expect(actual == expected)
+            #expect(preview.total.rewrittenFiles == 4)
+            #expect(preview.total.rewrittenLinks == 7)
+            #expect(try read("agent/模型/模型 A.md").contains("[[资料/资料]] [[索引]]"))
+            for path in [record, state] {
+                #expect(try read(path).contains("[[agent/模型/模型 A#核心理解]]"))
+            }
+            #expect(try read(state) == json.replacing("llm/wiki/", with: "agent/模型/"))
+            let next = try Index(workspace: root, databaseURL: db)
+            _ = try next.move([("agent", "tools")], apply: true)
+            #expect(try read(record).contains("[[tools/模型/模型 A#核心理解]]"))
+            let renamed = try Index(workspace: root, databaseURL: db)
+            _ = try renamed.move([("tools/模型/模型 A.md", "new/wiki/B.md")], apply: true)
+            #expect(try read("tools/wiki/工具.md").contains("![[@new/wiki/B#^test\\|表格]]"))
+            #expect(try read("new/wiki/B.md").contains("[[@tools/资料/资料]] [[@tools/索引]]"))
+        }
+    }
+
+    @Test func moveRefusesShadowingAndUnsafePaths() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("agent/link"), withDestinationURL: root)
+            for target in ["agent/wiki/索引页.md", "agent/索引.md", "agent/link/file.md", ".facet/file.md", "../outside.md"] {
+                #expect(throws: FacetError.self) { try index.move([(model, target)], apply: true) }
+                #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent(model).path))
+            }
+        }
+    }
+
+    @Test func careerAsLibrary() throws {
+        try withWorkspace { root, db in
+            let before = try Index(workspace: root, databaseURL: db)
+            _ = try before.move([("artificial-intelligence/career", "career")], apply: true)
+            let career = try Index(workspace: root, scope: "career:career", databaseURL: db)
+            #expect(try career.list(filter: "cards").map(\.block) == ["p-speed", "q-cache", "q-prefill"])
+            #expect(try career.list(mode: "knowledge", filter: "documents").map(\.path) == ["career/pbank.md", "career/qbank.md"])
+            #expect(try career.resolve("[[pbank]]", from: "qbank.md").path == "career/pbank.md")
+        }
+    }
+
+    @Test func movingAssetsAndLibraryID() throws {
+        try withWorkspace { root, db in
+            let file = root.appendingPathComponent("agent/索引.md")
+            let asset = root.appendingPathComponent("agent/结构 图.png")
+            try Data([1, 2]).write(to: asset)
+            try """
+            ![[结构 图.png|400]] ![图](结构%20图.png)
+            [页内](#E001) <a id="E001"></a>
+            题目 ^q-first ^q-second
+            [[#^q-first]]
+            """.write(to: file, atomically: true, encoding: .utf8)
+            let index = try Index(workspace: root, databaseURL: db)
+            #expect(index.check().issues.allSatisfy { $0.path != "agent/索引.md" })
+            _ = try index.move([("agent/结构 图.png", "computer-vision/raw/图.png")], apply: true)
+            let updated = try Index(workspace: root, databaseURL: db)
+            #expect(try updated.links("agent/索引.md").outgoing.prefix(2).map(\.path) ==
+                ["cv-crack/raw/图.png", "cv-crack/raw/图.png"])
+            #expect(try String(contentsOf: file, encoding: .utf8).hasPrefix("![[@cv-crack/raw/图.png|400]]"))
+            _ = try updated.move([("computer-vision", "vision")], apply: true)
+            let renamed = try Index(workspace: root, databaseURL: db)
+            #expect(try renamed.resolve("[[@cv-crack/raw/图.png]]", from: tool).status == .ok)
+            #expect(try renamed.resultPath("[[vision/wiki/segmentation/骨架化#示例]]") == "vision/wiki/segmentation/骨架化.md")
+        }
+    }
+}

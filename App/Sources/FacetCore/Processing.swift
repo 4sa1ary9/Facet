@@ -240,12 +240,15 @@ extension ProcessingRun {
                 "\($0.id) | \($0.root.path.dropFirst(workspace.root.path.count + 1)) | \($0.manifest.description ?? "")"
             }
             guard !targets.isEmpty else { throw FacetError("工作区内没有可写入的知识库，请先配置知识库后再重新投递。") }
+            let recordPath = record.path.dropFirst("records/".count).dropLast(3)
             instructions = """
-            选择合适的库，先读目标库的 AGENTS.md，按库内规则向 notes 或 wiki 写入笔记。
+            依据库描述选择合适的库。只存放原始资料的库（如 sources）不能作为笔记目标。
+            先读目标库的 AGENTS.md，按库内规则向 notes 或 wiki 写入笔记。
             库规则要求先归档网页等原始资料时，只能在 raw/ 新建文件并更新所在目录的 README.md；抓取网页优先用 defuddle 命令，失败时按库规则写明缺口和改用的方式。
-            笔记必须链回 \(record.link)。禁止修改或删除 raw/ 中已有的其他文件，禁止修改 records/ 和 .facet/。
+            同库写 [[库内路径]]，跨库写 [[@库ID/库内路径]]。笔记必须链回 [[@\(workspace.records!.id)/\(recordPath)]]。
+            禁止修改或删除 raw/ 中已有的其他文件，禁止修改 records/ 和 .facet/。
             最终只返回 {"path":"相对工作区根的真实路径.md"}，没有合适的库时只返回 {"reason":"简短中文原因"}。仅输出纯 JSON，不要包含 Markdown 代码块标记或其他文字。
-            可写库（ID | 目录 | 描述）：
+            库列表（ID | 目录 | 描述）：
             \(targets.joined(separator: "\n"))
             """
         } else {

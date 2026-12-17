@@ -6,7 +6,7 @@ import FacetCore
 struct Facet: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "facet", abstract: "按范围索引与检索本机 Markdown 知识库，并处理记录库中的到期投递。",
-        subcommands: [BuildIndex.self, Search.self, Read.self, Outline.self, Links.self, List.self, Today.self, Recall.self, ProcessRecords.self, MCPCommand.self]
+        subcommands: [BuildIndex.self, Search.self, Read.self, Outline.self, Links.self, Check.self, Move.self, List.self, Today.self, Recall.self, ProcessRecords.self, MCPCommand.self]
     )
 }
 
@@ -80,6 +80,12 @@ struct Links: ParsableCommand {
     func run() throws { print(try json(source.open().links(path))) }
 }
 
+struct Check: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "检查断链、歧义和缺失的标题或块。")
+    @OptionGroup var source: Source
+    func run() throws { print(try json(source.open().check())) }
+}
+
 struct List: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "列出库、文档、论文、概念页或卡片。")
     @OptionGroup var source: Source
@@ -126,5 +132,30 @@ struct ProcessRecords: ParsableCommand {
             try FileHandle.standardOutput.write(contentsOf: Data((try json(result) + "\n").utf8))
         }
         for hint in hints { try FileHandle.standardError.write(contentsOf: Data((hint + "\n").utf8)) }
+    }
+}
+
+struct Move: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "mv", abstract: "预演移动和链接改写，指定 --apply 才执行。")
+    @OptionGroup var location: Location
+    @Argument(help: "工作区相对路径：源 目标") var paths: [String] = []
+    @Option(help: "每行一对以制表符分隔的源和目标路径") var plan: String?
+    @Flag(help: "自检通过后执行移动和改写") var apply = false
+
+    func run() throws {
+        let moves: [(String, String)]
+        if let plan, paths.isEmpty {
+            let text = try String(contentsOfFile: (plan as NSString).expandingTildeInPath, encoding: .utf8)
+            moves = try text.split(whereSeparator: \.isNewline).map { row in
+                let fields = row.components(separatedBy: "\t")
+                guard fields.count == 2 else { throw ValidationError("需要以制表符分隔源和目标：\(row)") }
+                return (fields[0], fields[1])
+            }
+        } else if plan == nil, paths.count == 2 {
+            moves = [(paths[0], paths[1])]
+        } else {
+            throw ValidationError("请指定源和目标，或单独使用 --plan 文件。")
+        }
+        print(try json(location.open().move(moves, apply: apply)))
     }
 }

@@ -7,7 +7,7 @@ public struct FacetError: LocalizedError {
     static let denied = FacetError("路径不存在，或超出当前服务的允许范围。请用 list 或 search 确认库 ID 和路径。")
 }
 
-struct Rule: Decodable, Sendable {
+struct Rule: Decodable, Sendable, Equatable {
     let include: [String]
 
     func matches(_ path: String) -> Bool {
@@ -46,11 +46,13 @@ package struct Library: Sendable {
 
     func layer(_ name: String) -> String { manifest.layers?[name]?.path ?? name }
 
+    var careerPrefix: String { id == "career" || root.lastPathComponent == "career" ? "" : "career/" }
+
     var modes: [String: Rule] {
         var rules = [
-            "knowledge": Rule(include: [layer("wiki") + "/**", "career/qbank.md", "career/pbank.md"]),
+            "knowledge": Rule(include: [layer("wiki") + "/**", careerPrefix + "qbank.md", careerPrefix + "pbank.md"]),
             "paper": Rule(include: [layer("notes") + "/**"]),
-            "career": Rule(include: ["career/**"]),
+            "career": Rule(include: [careerPrefix + "**"]),
         ]
         rules.merge(manifest.modes ?? [:]) { _, new in new }
         return rules

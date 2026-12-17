@@ -178,7 +178,7 @@ scopes:
   segmentation: {include: ["notes/**", "wiki/segmentation/**"]}
 ```
 
-工作区配置、模式和专题的实际语法见 [MCP 与命令行](MCP.md)。没有清单的库按默认约定读取：`raw/` 只读，`notes/**/note.md` 为论文，`wiki/` 为概念页，带 `^q-` / `^p-` 的块为题目卡片。默认跳过两份 `career/*bank-practice.md` 的重复卡片，练习文件照常索引。
+工作区配置、模式和专题的实际语法见 [MCP 与命令行](MCP.md)。没有清单的库按默认约定读取：`raw/` 只读，`notes/**/note.md` 为论文，`wiki/` 为概念页，带 `^q-` / `^p-` 的块为题目卡片。默认题库位于 `career/`，库 ID 或目录名为 `career` 时直接在库根读取 `qbank.md` 和 `pbank.md`，career 模式覆盖全库。两种布局都跳过对应的 `qbank-practice.md` 和 `pbank-practice.md` 重复卡片，练习文件照常索引。
 
 ### 3.3 卡片
 

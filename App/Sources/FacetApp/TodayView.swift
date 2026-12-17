@@ -99,9 +99,8 @@ struct TodayView: View {
                 failed: true, actions: [open(item.path)])
         }
         let check = inbox.check.enumerated().map { index, item in
-            let path = String(item.result.dropFirst(2).dropLast(2)) + ".md"
-            return Row(id: "check/\(index)", title: item.path, subtitle: "\(Copy.generated)：\(path)（\(Copy.changed)）", symbol: "doc.badge.clock",
-                       actions: [Action(Copy.output, "arrow.up.right.square") { model.open(path) }, open(item.path),
+            return Row(id: "check/\(index)", title: item.path, subtitle: "\(Copy.generated)：\(item.result)（\(Copy.changed)）", symbol: "doc.badge.clock",
+                       actions: [Action(Copy.output, "arrow.up.right.square") { model.openResult(item.result) }, open(item.path),
                                  Action(Copy.resolved, "checkmark.circle") { model.resolve(item.path, result: item.result) }])
         }
         let reading = inbox.reading.enumerated().map { index, item in

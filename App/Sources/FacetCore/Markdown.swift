@@ -15,10 +15,12 @@ struct Block: Codable, Sendable {
     let question: String
 }
 
-struct Link: Codable, Sendable {
+struct Link: Codable, Sendable, Equatable {
     let target: String
     let anchor: String?
     let alias: String?
+    let markdown: Bool
+    let range: NSRange // 原行内目标的 UTF-16 区间，不含锚点和别名
     let embed: Bool
     let line: Int
 }
@@ -31,6 +33,7 @@ struct Note: Codable, Sendable {
     let headings: [Heading]
     let blocks: [Block]
     let links: [Link]
+    let anchors: Set<String>
 }
 
 struct Markdown {
@@ -56,7 +59,8 @@ struct Markdown {
         bodyStart = start
         var headings = [Heading]()
         var stack = [Int]()
-        var links = [Link]()
+        var links = (0..<start).flatMap { Self.links(in: lines[$0], line: $0) }
+        var anchors = Set<String>()
         var blocks = [Block]()
         var fence: String?
         var inComment = false
@@ -74,9 +78,11 @@ struct Markdown {
                 fence = String(text.prefix { $0 == text.first })
                 continue
             }
+            var linkLine = lines[i]
             if inComment || text.contains("%%") {
                 let line = lines[i]
                 var visible = ""
+                let masked = NSMutableString(string: line)
                 var cursor = line.startIndex
                 for token in line.matches(of: /(`+).*?\1|%%/) {
                     if token.0 != "%%" { continue }
@@ -84,10 +90,15 @@ struct Markdown {
                         visible += line[cursor..<token.range.lowerBound]
                         if !visible.isEmpty { visible += " " }
                     }
+                    if inComment {
+                        let range = NSRange(cursor..<token.range.upperBound, in: line)
+                        masked.replaceCharacters(in: range, with: String(repeating: " ", count: range.length))
+                    }
                     inComment.toggle()
-                    cursor = token.range.upperBound
+                    cursor = inComment ? token.range.lowerBound : token.range.upperBound
                 }
                 if !inComment { visible += line[cursor...] }
+                linkLine = inComment ? masked.substring(to: cursor.utf16Offset(in: line)) : masked as String
                 lines[i] = visible
                 text = visible.trimmingCharacters(in: .whitespaces)
             }
@@ -104,14 +115,18 @@ struct Markdown {
                 headings.append(Heading(level: level, path: path, line: i, end: lines.count))
                 paragraph = i + 1
             }
-            if visible.contains("[[") {
-                links += Self.links(in: visible, line: i)
+            links += Self.links(in: linkLine, line: i)
+            if visible.contains("<a ") {
+                for tag in visible.matches(of: /<a\s+(?:id|name)=["']([^"']+)["']/) {
+                    anchors.insert(String(tag.1))
+                }
             }
-            if visible.contains("^"), let m = visible.firstMatch(of: /(?:^|\s)\^([A-Za-z0-9-]+)$/) {
-                let id = String(m.1)
+            if visible.contains("^"), let m = visible.firstMatch(of: /(?:^|\s)(\^[A-Za-z0-9-]+(?:\s+\^[A-Za-z0-9-]+)*)$/) {
+                let ids = m.1.split(whereSeparator: \.isWhitespace).map { String($0.dropFirst()) }
+                let id = ids.last!
                 var first = min(i, paragraph)
                 var end = i + 1
-                var question = String(text.dropLast(id.count + 1)).trimmingCharacters(in: .whitespaces)
+                var question = String(text.dropLast(m.1.count)).trimmingCharacters(in: .whitespaces)
                 if id.hasPrefix("p-"), let index = stack.last, headings[index].level >= 3 {
                     question = headings[index].path.last ?? question
                     first = i
@@ -124,7 +139,9 @@ struct Markdown {
                     while end < lines.count, lines[end].first?.isWhitespace == true { end += 1 }
                     question = question.replacing(/^\d+\.\s+/, with: "")
                 }
-                blocks.append(Block(id: id, line: first, end: end, question: question))
+                for blockID in ids {
+                    blocks.append(Block(id: blockID, line: first, end: end, question: question))
+                }
                 paragraph = i + 1
             }
         }
@@ -134,18 +151,31 @@ struct Markdown {
             title: metadata["title"] as? String ?? headings.first(where: { $0.level == 1 })?.path.last ?? filename,
             aliases: aliases as? [String] ?? (aliases as? String).map { [$0] } ?? [],
             id: metadata["id"] as? String, type: metadata["type"] as? String,
-            headings: headings, blocks: blocks, links: links
+            headings: headings, blocks: blocks, links: links, anchors: anchors
         )
     }
 
+    private static let linkPattern = try! NSRegularExpression(pattern:
+        #"(`+).*?\1|(?<!\\)(!?)\[\[([^\]\n]+)\]\]|(?<!\\)(!?)\[[^\]\n]*\]\(\s*(?:<([^>\n]+)>|((?:[^()\s]|\([^()\n]*\))+))(?:\s+["'][^\n]*?["'])?\s*\)"#)
+
     static func links(in text: String, line: Int) -> [Link] {
-        text.matches(of: /(!?)\[\[([^\]\n]+)\]\]/).compactMap { match in
-            if text[..<match.range.lowerBound].last == "\\" { return nil }
-            let parts = match.2.replacing("\\|", with: "|").split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
-            let target = parts[0].split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
-            return Link(target: target[0].trimmingCharacters(in: .whitespaces),
-                        anchor: target.count > 1 ? String(target[1]) : nil,
-                        alias: parts.count > 1 ? String(parts[1]) : nil, embed: !match.1.isEmpty, line: line)
+        guard text.contains("[") else { return [] }
+        let source = text as NSString
+        return linkPattern.matches(in: text, range: NSRange(location: 0, length: source.length)).compactMap { match in
+            guard match.range(at: 1).location == NSNotFound else { return nil }
+            let markdown = match.range(at: 3).location == NSNotFound
+            let range = match.range(at: markdown ? (match.range(at: 5).location == NSNotFound ? 6 : 5) : 3)
+            let raw = source.substring(with: range)
+            if markdown && (raw.hasPrefix("//") || raw.firstMatch(of: /^[a-zA-Z][a-zA-Z0-9+.\-]*:/) != nil) { return nil }
+            let parts = markdown ? [raw[...]] : raw.replacing("\\|", with: "|").split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+            let path = parts[0].split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+            let value = path[0].trimmingCharacters(in: .whitespaces)
+            let offset = path[0].prefix(while: \.isWhitespace).utf16.count
+            func decode(_ s: String) -> String { markdown ? s.removingPercentEncoding ?? s : s }
+            return Link(target: decode(value), anchor: path.count > 1 ? decode(String(path[1])) : nil,
+                        alias: parts.count > 1 ? String(parts[1]) : nil, markdown: markdown,
+                        range: NSRange(location: range.location + offset, length: value.utf16.count),
+                        embed: match.range(at: markdown ? 4 : 2).length > 0, line: line)
         }
     }
 
@@ -197,7 +227,7 @@ struct Markdown {
                 bytes = 0
                 if heading { section = headings.removeFirst(); block = nil }
                 if endBlock { block = nil }
-                if anchor { block = blocks.removeFirst() }
+                while blocks.first?.line == i { block = blocks.removeFirst() }
             }
             if !heading && lines[i] != "---" { bytes += lines[i].utf8.count }
         }

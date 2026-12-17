@@ -50,6 +50,9 @@ public struct Index: Sendable {
     let libraries: [Library]
     let rules: [String: [Rule]]
     let workspace: Workspace
+    var graph = LinkGraph()
+    var connections = [String: Connections]()
+    var diagnostics = LinkCheck()
     var planDirectory: URL { workspace.planDirectory }
     public private(set) var stats = IndexStats()
 
@@ -80,6 +83,10 @@ public struct Index: Sendable {
                   DELETE FROM search WHERE rowid = old.id;
                 END;
                 """)
+            if try Int.fetchOne(db, sql: "PRAGMA user_version") != 2 {
+                // 旧版链接没有原文位置，且缺少 frontmatter 与 Markdown 链接。
+                try db.execute(sql: "DELETE FROM document; PRAGMA user_version = 2")
+            }
             if try !db.columns(in: "chunk").contains(where: { $0.name == "line" }) {
                 // 旧分块没有小节位置，也未索引决策字段，按文件重建。
                 try db.execute(sql: "ALTER TABLE chunk ADD COLUMN line INTEGER; DELETE FROM document")
@@ -89,6 +96,7 @@ public struct Index: Sendable {
     }
 
     public mutating func refresh() throws {
+        var assets = [String: String]()
         var docs = [String: Document]()
         var stats = IndexStats()
         try database.write { db in
@@ -108,11 +116,28 @@ public struct Index: Sendable {
                         failure = error
                         return false
                     }) else { throw FacetError("无法读取库“\(library.id)”的目录，请检查文件夹是否存在及访问权限。") }
-                for case let url as URL in files where url.pathExtension.lowercased() == "md" {
+                for case let url as URL in files {
+                    let relative = url.pathComponents.suffix(files.level).joined(separator: "/")
+                    if url.pathExtension.lowercased() != "md" {
+                        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                        guard info.isRegularFile == true || info.isSymbolicLink == true,
+                              rules[library.id]!.contains(where: { $0.matches(relative) }) else { continue }
+                        var actual = relative
+                        if info.isSymbolicLink == true {
+                            let asset = url.resolvingSymlinksInPath()
+                            guard asset.path.hasPrefix(root + "/"),
+                                  (try? asset.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+                                  asset.pathExtension.lowercased() != "md" else { continue }
+                            actual = String(asset.path.dropFirst(root.count + 1))
+                            guard !actual.split(separator: "/").contains(where: { $0.hasPrefix(".") }),
+                                  rules[library.id]!.contains(where: { $0.matches(actual) }) else { continue }
+                        }
+                        assets[library.id + "/" + relative] = library.id + "/" + actual
+                        continue
+                    }
                     let info = try url.resourceValues(forKeys: keys)
                     guard info.isRegularFile == true, info.isSymbolicLink != true,
                           let date = info.contentModificationDate?.timeIntervalSince1970, let size = info.fileSize else { continue }
-                    let relative = url.pathComponents.suffix(files.level).joined(separator: "/")
                     let old = existing.removeValue(forKey: relative)
                     guard rules[library.id]!.contains(where: { $0.matches(relative) }) else { continue }
                     let note: Note
@@ -152,5 +177,13 @@ public struct Index: Sendable {
         stats.files = docs.count
         self.stats = stats
         documents = docs
+        graph.rules = rules
+        graph.notes = docs.mapValues(\.note)
+        graph.assets = assets
+        for library in workspace.libraries {
+            graph.folders[library.id] = library.root.path.hasPrefix(workspace.root.path + "/")
+                ? String(library.root.path.dropFirst(workspace.root.path.count + 1)) : library.root.path
+        }
+        rebuildLinks()
     }
 }

@@ -17,6 +17,35 @@ facet="$PWD/build/Facet.app/Contents/Helpers/facet"
 "$facet" mcp --scope computer-vision
 ```
 
+## 链接与检查
+
+- 跨库写 `[[@llm/wiki/training/LoRA#核心理解|LoRA]]`。只按库 ID 和该库根下的路径查找，不匹配其他目录的同名文件或别名。嵌入可写 `![[@sources/assets/x.png|600]]` 或 `![[@sources/papers/a.pdf#page=3]]`。附件保留扩展名，页码等附件片段原样传递，不检查 PDF 内容。
+- 同库推荐 `[[wiki/memory/用户记忆系统]]`。明确的 `./`、`../` 相对当前笔记，越出库根即断链。普通 wikilink 先查库根，再查当前目录。短名称还可匹配库内唯一的文件名、title 或 aliases，多项匹配报歧义。兼容老笔记中同库未命中时的 `[[库ID/路径]]`。新跨库链接统一加 `@`。
+- Markdown 行内链接如 `[资料](../notes/模型%20A.md)` 先按当前目录解析，支持 URL 编码和跨库 `@`。外部 URL 跳过。正文、frontmatter、表格里的 wikilink 都参与检查，忽略围栏代码、行内代码和正文的 `%%` 注释。标题、`#^块ID`、同页锚点和 HTML 的 `<a id="…">` 可定位。
+- `records/` 的产出链接沿用 Clewline 协议，用相对工作区根的真实路径，如 `[[llm/wiki/training/某概念#核心理解]]`。笔记链回记录用 `[[@records/2026/12/文件名]]`。只存放原始资料的库可在 `facet.yaml` 的 `description` 写明“仅归档原始资料，不写知识笔记”，消化提示会传给 Agent。
+
+```zsh
+"$facet" check
+"$facet" check --scope agent
+```
+
+每次索引刷新后重建范围内的双向链接表。`check` 返回 JSON，含总数 `total`、断链 `broken`、歧义 `ambiguous`、缺少锚点 `missingAnchor` 和逐条的 `issues`。按出现次数计，`line` 从 0 开始。缺少锚点时文件仍可定位。`links`、`today` 和 `check` 都遵守目标库的范围限制，越界链接不会返回目标或反链，也不计为断链。
+
+## 移动与改名
+
+```zsh
+"$facet" mv artificial-intelligence/wiki/agent agent/wiki
+"$facet" mv agent agent-systems
+"$facet" mv --plan /path/to/moves.tsv
+"$facet" mv --plan /path/to/moves.tsv --apply
+```
+
+路径相对工作区根，使用真实目录名。目标是完整新路径，不能已存在。计划每行是源路径、一个制表符、目标路径。各行指向移动前的位置，不能有重复或相互包含的源、目标。支持文件、目录和整库改名，自动发现库时可创建新一级目录。显式清单下只能在已列出的一级库内或库之间移动。拒绝隐藏路径、符号链接、单独移动库清单和改变 Markdown 文件类型。
+
+默认只预演。JSON 的 `total` 和 `byLibrary` 按原库统计移动文件数、改写文件数、改写链接数，处理进度单列为 `.facet`。`existing` 列出现有问题，`verifiedLinks` 为逐条核对的原有可定位链接数。预演会重新解析改写后的文本，原目标变错、丢失或原本有效的锚点失效都会拒绝执行。
+
+加 `--apply` 后重新预演，通过才执行。改写范围包括 raw、frontmatter、移入文件的出链、其他笔记的入链、记录的 `result` 及 `.facet/processing.json`，不迁移其他 `.facet` 数据。改写为同库库根路径或跨库 `@库ID/路径`，保留仍唯一的同库短名称、别名、锚点、嵌入标记和表格转义。改写按文件原子替换，整批移动没有事务回滚，执行时应暂停编辑和记录处理。迁移后重启已运行的 MCP，以重新发现库和范围。
+
 ## 处理记录
 
 ```zsh
@@ -87,8 +116,8 @@ scopes:
 ```
 
 - `库ID` 选整个库，`库ID:模式` 或 `库ID:专题` 选库内子集，例如 `cv-crack:segmentation`。工作区命名范围取所列选择的并集。MCP 必须指定范围，普通命令省略时可查询全部库。
-- 路径匹配相对于库根，`*` 匹配单个路径分量内的字符，独立的 `**` 匹配零层或多层目录，例如 `notes/**/note.md` 同时匹配 `notes/note.md` 和 `notes/a/b/note.md`。默认 `knowledge` 取 wiki 和两份正式题库，`paper` 取 notes，`career` 取 career。清单可覆盖同名模式。声明 `cards` 后只按所列规则生成卡片。
-- 只索引可见 Markdown 文件，跳过符号链接和包目录。请求路径用返回的 `库ID/相对路径.md`，单库范围也接受库内相对路径。绝对路径、点目录、越界路径和未索引文档会被拒绝。正文里的链接保留原文，不能借此读取范围外的文件。范围只约束 Facet 工具，客户端自身的其他文件工具独立工作。
+- 路径匹配相对于库根，`*` 匹配单个路径分量内的字符，独立的 `**` 匹配零层或多层目录，例如 `notes/**/note.md` 同时匹配 `notes/note.md` 和 `notes/a/b/note.md`。默认 `knowledge` 取 wiki 和两份正式题库，`paper` 取 notes，`career` 取 career 目录。独立 career 库直接从库根取题库，career 模式覆盖全库。清单可覆盖同名模式。声明 `cards` 后只按所列规则生成卡片。
+- 全文索引只收录可见 Markdown 文件，跳过符号链接和包目录，链接表另收录可见附件路径。请求路径用返回的 `库ID/相对路径.md`，单库范围也接受库内相对路径。绝对路径、点目录、越界路径和未索引文档会被拒绝。正文里的链接保留原文，不能借此读取范围外的文件。范围只约束 Facet 工具，客户端自身的其他文件工具独立工作。
 
 ## 只读工具
 
@@ -100,10 +129,10 @@ CLI 输出 JSON，MCP 返回含 JSON 的文本，调用失败时标记 `isError`
 | `search` | 必填 `query`，可传 `library`、`mode`、`path` 和 `limit`（默认 10，1–100）。返回库、路径、标题、层级标题、所在小节起始行 `line`（如有）、块 ID 和片段。多词先匹配全部词，不足时补入匹配任一词的结果。每轮按 BM25 排序，每篇优先取前两条，再补足条数。指定单篇时仍按任一词匹配，不限制同页片段。 |
 | `read` | 必填 `path`。按 `heading`、`line` 或两者一起定位小节，不能同时传 `block`。标题可用完整的 ` › ` 或 ` > ` 路径，同名时默认取第一处。`line` 须为标题起始行，从 0 开始。块 ID 可带 `^`。每页最多 8,000 个字符，保留原参数并把 `nextOffset` 作为下一次的 `offset`，字段消失即读完。 |
 | `outline` | 必填 `path`。返回标题层级与块，行号从 0 开始，结束行不包含在区间内。 |
-| `links` | 必填 `path`。返回范围内可解析的出链、反链及锚点。wikilink 忽略大小写。附件默认相对库根，`../` 或 `./` 开头时相对当前文档目录。解析软链接后必须仍在所属库且符合范围规则。`read` 只读取 Markdown。 |
+| `links` | 必填 `path`。返回范围内可解析的出链、反链及锚点。wikilink 忽略大小写。路径规则见上文。解析软链接后必须仍在所属库且符合范围规则。`read` 只读取 Markdown。 |
 | `list` | 可传 `library`、`mode`，`filter` 默认 `libraries`，也支持 `papers`、`cards`、`wiki`、`documents`。项目题卡片用 `block` 读取结论，`answer` 给出所属三级标题和行号区间，将 `answer.line` 传给 `read` 可展开完整答案。 |
 | `today` | 按本机日期读取 `.facet/plans/YYYY-MM-DD.md`。`text` 为勾选项，`notes` 为缩进子行。整项至少含一个 wikilink，所有链接都须带库 ID 且在范围内，例如 `- [x] [[computer-vision/wiki/topology-metrics/clDice#核心理解]]`。没有计划时返回空列表。 |
 
 `records/` 的 `title`、`conclusion`、`reason`、`options`、`source`、`url` 参与全文检索，正文为空也能搜到。解析失败的 YAML 仍按成对的 `---` 跳过。Obsidian `%% … %%` 注释不参与分块和链接解析，`read` 保留原文。
 
-`index` 与 `process` 只在 CLI 提供。学习状态查询在 M2b，`ingest` 在 M3。
+`index`、`check`、`mv` 与 `process` 只在 CLI 提供。学习状态查询在 M2b，`ingest` 在 M3。

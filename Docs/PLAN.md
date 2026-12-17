@@ -1,6 +1,6 @@
 # Facet — 主计划 v0.3
 
-> 2026-12-15 初稿，同日按用户反馈和[三应用联动调研](ECOSYSTEM_RESEARCH.md)更新为 v0.2；再按第二轮反馈改为：Clewline 做枢纽，渲染可用轻量非原生组件，编辑器不再推到最后；第三轮：速记应用并入 Clewline，收件箱改为 Vault 里的记录库。v0.3 按联合评审调整记录消化与学习工作台的交付顺序。本文件是产品范围、需求和里程碑的唯一主入口。依赖候选与实测记录见[开源参考](OPEN_SOURCE_REFERENCES.md)。命令行和 MCP 接入见 [MCP.md](MCP.md)，界面专项文档在 M2a 开始时再写。
+> 2026-12-15 初稿，同日按用户反馈和[三应用联动调研](ECOSYSTEM_RESEARCH.md)更新为 v0.2；再按第二轮反馈改为：Clewline 做枢纽，渲染可用轻量非原生组件，编辑器不再推到最后；第三轮：速记应用并入 Clewline，收件箱改为知识库里的记录库。v0.3 按联合评审调整记录消化与学习工作台的交付顺序。本文件是产品范围、需求和里程碑的唯一主入口。依赖候选与实测记录见[开源参考](OPEN_SOURCE_REFERENCES.md)。命令行和 MCP 接入见 [MCP.md](MCP.md)，界面专项文档在 M2a 开始时再写。
 >
 > 需求来源标注：**用户** = 用户明确提出；**现状** = 由现有知识库和工作流推出；**补充** = 为让需求成立而补充，用户可调整或删除。
 
@@ -26,23 +26,24 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 
 | 应用 | 职责 | 接口 |
 |---|---|---|
-| Clewline（`~/Projects/Clewline`） | 菜单栏小工具：速记、中转槽、Skills 管理、调用链路 | 每条速记或拖进来的内容写成 Vault `records/` 里的一个 Markdown 文件；投递就是给它加 `slot` 和 `process_at`（见 §3.4 和 Clewline PLAN §5） |
+| Clewline（`~/Projects/Clewline`） | 菜单栏小工具：速记、中转槽、Skills 管理、调用链路 | 每条速记或拖进来的内容写成知识库 `records/` 里的一个 Markdown 文件；投递就是给它加 `slot` 和 `process_at`（见 §3.4 和 Clewline PLAN §5） |
 | Facet | 知识库、学习、AI、对外检索与记忆 | 索引记录库、按时消化投递的记录、`facet` CLI、`facet mcp` |
 
 ### 1.2 现有资产
 
-| 资产 | 位置与规模（2026-12-15） | Facet 怎么用 |
+| 资产 | 位置与规模（2026-12-17） | Facet 怎么用 |
 |---|---|---|
-| AI 领域库 | `~/Documents/Vault/artificial-intelligence/`，1111 篇 md：raw 823、notes 69、wiki 137（其中 90 页超过 15 KB）、career 44 | 计划拆成大模型、Agent、后端、求职等多个库 |
-| CV 领域库 | `~/Documents/Vault/computer-vision/`，198 篇 md：notes 80、wiki 76，全部是裂缝方向 | 裂缝论文库 |
+| 领域库 | `~/Documents/Knowledge/` 下的 `agent/`（129 篇 md）、`llm/`（185）、`backend/`（38）、`career/`（46） | 2026-12-17 由原 AI 领域库拆成，各自独立成库 |
+| 原始资料库 | `sources/`，720 篇 md，其中 raw 692 | 各库共用的原始资料和附件，不写笔记 |
+| CV 领域库 | `computer-vision/`，198 篇 md：notes 80、wiki 76，全部是裂缝方向 | 裂缝论文库 |
 | 题库与项目题库 | `career/qbank.md` 191 个行尾块（块 ID `^q-…`），`pbank.md` 123 个行尾块（`^p-…`） | 现成的复习卡片，求职模式的主体 |
 | 复习排期与记录 | `career/复习排期.md`（生成规则），`career/review.md`（每日清单） | 今日计划的格式与规则来源 |
 | 求职素材 | `~/CareerHub/prepare/` 42 篇、`resumes/` 74 篇 md | 只读接入，供模拟面试取材 |
 | 本机 Harness | `~/.claude/skills`（cabbage-reader、understand 等）、各库 `AGENTS.md`、委派 worker | 内置 AI 原样复用 |
 
-上表的领域库总数包含 `.zcode` 和 `.workbuddy` 下的 3 篇隐藏文件，M1 索引跳过这 3 篇。题库块数按 2026-12-16 的当前文件统计。
+领域库篇数按 2026-12-17 的 Git 跟踪文件统计，题库块数按 2026-12-16 的当前文件统计。
 
-两个领域各有自己的 `.obsidian`，本来就是两个 Obsidian 库；跨领域 wikilink 只有 15 处。Vault 整体是一个 Git 私有仓库，在多台电脑间同步；Facet 做好之前，学习照常用 Obsidian。
+整个 `~/Documents/Knowledge` 是一个 Git 私有仓库，在多台电脑间同步；Facet 做好之前，学习照常用 Obsidian。
 
 ### 1.3 已确认的决定
 
@@ -52,7 +53,7 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 | 学习状态存在 `.facet/` 目录 | 用户 |
 | 渲染优先原生，也可以用轻量的非原生组件；体验对标 Typora / Obsidian | 用户 |
 | 速记应用并入 Clewline；内容拖进 Clewline 的槽并选处理时间，Facet 打开时按时逐条处理 | 用户 |
-| 速记记录放在 Vault 下可见的 `records/`，独立成库，Obsidian 里也能看；投递状态写在记录的 frontmatter 里，文件不移动 | 用户（与 Gemini 讨论后） |
+| 速记记录放在知识库下可见的 `records/`，独立成库，Obsidian 里也能看；投递状态写在记录的 frontmatter 里，文件不移动 | 用户（与 Gemini 讨论后） |
 | CV 库就是裂缝论文库，以后再调整 | 用户 |
 | 不考虑许可证问题（自用） | 用户 |
 | 内置 AI 带专家身份预设；界面是卡片式拼装（§5） | 用户 |
@@ -61,7 +62,7 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 
 ### 1.4 按推荐执行的决定
 
-2026-12-16 用户同意按计划推进。D1 已在 M0 选定。2026-12-17 用户决定把领域库拆成多个独立的小库，跨库链接由 Facet 负责，不再迁就 Obsidian 的单库解析。Facet 先在 M2a 补齐跨库链接（K07）和移动改名（K06），再用它迁移；拆库要在 M2b 积累学习记录之前完成，因为卡片 ID 含库 ID。
+2026-12-16 用户同意按计划推进。D1 已在 M0 选定。2026-12-17 用户决定把领域库拆成多个独立的小库，跨库链接由 Facet 负责，不再迁就 Obsidian 的单库解析。Facet 先在 M2a 补齐跨库链接（K07）和移动改名（K06），再用它迁移。拆库已于同日在 `~/Documents/Knowledge` 完成，它就是正式知识库，原来的 `~/Documents/Vault` 停用。
 
 | # | 决定 | 推荐 | 理由 |
 |---|---|---|---|
@@ -134,7 +135,7 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 ### 3.1 工作区与库
 
 ```
-~/Documents/Vault/                 工作区（可以换成任意目录）
+~/Documents/Knowledge/             工作区（可以换成任意目录）
 ├── .facet/                         工作区数据，随 git
 │   ├── workspace.json              有哪些库、只读来源、跨库范围
 │   ├── presets/*.md                专家预设
@@ -195,12 +196,12 @@ Clewline 将速记和投递写入 `records/YYYY/MM/*.md`，原记录留在原处
 
 - 决策记录用 `type: decision`，包含 `options`、`conclusion`、`reason`。`review_at` 只写日期 `YYYY-MM-DD`，读取兼容旧的带时间格式。
 - `slot` 和 `process_at` 表示投递。只有未处理记录可以改期或撤回，撤回由 Clewline 同时删除这两个字段。
-- 成功写 `processed_at` 和 `result`。`result` 是产出笔记的 wikilink，使用相对 Vault 根的真实目录名（不用库 ID），可带 `#标题`，如 `"[[artificial-intelligence/wiki/llm/某概念]]"`。成功后不能再改投递。
+- 成功写 `processed_at` 和 `result`。`result` 是产出笔记的 wikilink，使用相对工作区根的真实目录名（不用 `@库ID`），可带 `#标题`，如 `"[[llm/wiki/training/某概念]]"`。成功后不能再改投递。
 - 失败写 `processed_at` 和 `error`，Facet 从不自动重试。只有用户在 Clewline 手动选择「重新投递」时，Clewline 才重新读取并确认仍为失败状态，删除 `processed_at`、`error`、`result`，再写入新的 `slot`、`process_at`。
 
 ### 3.5 M1.5 消化流程
 
-应用默认打开 `~/Documents/Vault`，可用环境变量 `FACET_WORKSPACE` 指定其他工作区。自动处理默认关闭，建议只在一台 Mac 上开启。开启后启动时检查一次，运行期间约每分钟检查。关闭窗口继续运行，退出应用即停止。「立即处理」（⌘R）和 `facet process` 共用 FacetCore。扫描工作区根的 `records/**/*.md`，按 `process_at` 升序逐条处理已到期、有 `slot` 且没有 `processed_at` 的记录。
+应用默认打开 `~/Documents/Knowledge`，可用环境变量 `FACET_WORKSPACE` 指定其他工作区。自动处理默认关闭，建议只在一台 Mac 上开启。开启后启动时检查一次，运行期间约每分钟检查。关闭窗口继续运行，退出应用即停止。「立即处理」（⌘R）和 `facet process` 共用 FacetCore。扫描工作区根的 `records/**/*.md`，按 `process_at` 升序逐条处理已到期、有 `slot` 且没有 `processed_at` 的记录。
 
 | 情况 | 实际行为 |
 |---|---|

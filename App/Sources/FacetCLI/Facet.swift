@@ -11,7 +11,7 @@ struct Facet: AsyncParsableCommand {
 }
 
 struct Location: ParsableArguments {
-    @Option(help: "工作区根目录") var workspace = "~/Documents/Vault"
+    @Option(help: "工作区根目录") var workspace = "~/Documents/Knowledge"
     @Option(help: "自定义 SQLite 索引文件路径（默认位于 Application Support）") var database: String?
 
     func open(scope: String? = nil) throws -> Index {
@@ -112,7 +112,7 @@ struct Recall: ParsableCommand {
 
 struct ProcessRecords: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "process", abstract: "按计划时间逐条处理记录库中的到期投递。")
-    @Option(help: "工作区根目录") var workspace = "~/Documents/Vault"
+    @Option(help: "工作区根目录") var workspace = "~/Documents/Knowledge"
     @Option(help: "本机 Agent（claude 或 codex）") var agent = "claude"
     @Flag(help: "仅列出待处理记录（含未到期），不实际执行") var list = false
 

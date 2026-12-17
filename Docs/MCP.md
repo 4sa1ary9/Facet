@@ -49,15 +49,15 @@ facet="$PWD/build/Facet.app/Contents/Helpers/facet"
 ## 处理记录
 
 ```zsh
-"$facet" process --workspace /path/to/Vault --list
-"$facet" process --workspace /path/to/Vault --agent claude
-"$facet" process --workspace /path/to/Vault --agent codex
+"$facet" process --workspace /path/to/Knowledge --list
+"$facet" process --workspace /path/to/Knowledge --agent claude
+"$facet" process --workspace /path/to/Knowledge --agent codex
 "$facet" recall '原生双链 CodeMirror' --scope records --limit 5
 ```
 
 `process --list` 只列出所有待处理投递（含未来投递），不启动 Agent 或写文件。去掉 `--list` 即执行一轮，默认 Claude Code。按预定时间从早到晚处理到期投递，每条向标准输出写一行 JSON，`status` 为 `pending`、`processed`、`failed` 或 `check`，附路径、适用的结果链接或错误。提示写到标准错误。应用和命令行共用处理锁。若另一进程持锁、找不到指定 Agent 或清单遗漏记录库，则跳过本轮。
 
-内置队列 `knowledge` 让 Agent 写知识笔记，`memory` 由 Facet 保存只读 Agent 提炼的记忆草稿，`later` 只追加稍后读清单。未映射队列保留待处理。失败项需在 Clewline 中重新投递。中断后只补回写或提示核对已有产出，详见 [PLAN §3.5](PLAN.md)。应用的自动处理默认关闭，可用 `FACET_WORKSPACE=/path/to/Vault build/Facet.app/Contents/MacOS/FacetApp` 指定工作区。
+内置队列 `knowledge` 让 Agent 写知识笔记，`memory` 由 Facet 保存只读 Agent 提炼的记忆草稿，`later` 只追加稍后读清单。未映射队列保留待处理。失败项需在 Clewline 中重新投递。中断后只补回写或提示核对已有产出，详见 [PLAN §3.5](PLAN.md)。应用的自动处理默认关闭，可用 `FACET_WORKSPACE=/path/to/Knowledge build/Facet.app/Contents/MacOS/FacetApp` 指定工作区。
 
 ## 接入客户端
 
@@ -74,7 +74,7 @@ facet="$PWD/build/Facet.app/Contents/Helpers/facet"
 }
 ```
 
-所有子命令支持 `--workspace`，除 `process` 外均支持 `--database`。默认工作区是 `~/Documents/Vault`，默认缓存是 `~/Library/Application Support/Facet/index.sqlite`。缓存含原文片段和链接，按实际库根区分。退出客户端后可删除缓存重建。旧版缓存首次打开时会重建分块和全文索引。
+所有子命令支持 `--workspace`，除 `process` 外均支持 `--database`。默认工作区是 `~/Documents/Knowledge`，默认缓存是 `~/Library/Application Support/Facet/index.sqlite`。缓存含原文片段和链接，按实际库根区分。退出客户端后可删除缓存重建。旧版缓存首次打开时会重建分块和全文索引。
 
 索引和查询命令每次调用、MCP 启动时按修改时间和大小增量索引。MCP 每次工具调用前检查时间，距上次检查满 3 秒就刷新当前范围的新增、修改和删除，无需为笔记变动重启。间隔内搜索和大纲可能还没更新，读取原文和今日计划直接访问文件。服务启动时固定范围、库清单与规则，并在 `instructions` 中列出范围名、库 ID 和描述。更改工作区、库清单或范围后需重新启动服务。
 

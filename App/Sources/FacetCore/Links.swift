@@ -241,6 +241,11 @@ package struct LinkDestination: Sendable {
         let name = (relative as NSString).lastPathComponent
         let stem = isNote ? String(name.dropLast(3)) : name
         func exact(_ value: String) -> Bool { value.caseInsensitiveCompare(query) == .orderedSame }
+        if query.contains("/") {
+            let full = path
+            if exact(full) || (isNote && exact(String(full.dropLast(3)))) { return 1300 }
+            if full.localizedCaseInsensitiveContains(query) { return 900 }
+        }
         if exact(title) { return 1200 }
         if exact(stem) { return 1100 }
         if aliases.contains(where: exact) { return 1000 }

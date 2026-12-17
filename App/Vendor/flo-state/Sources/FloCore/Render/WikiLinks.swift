@@ -1,14 +1,14 @@
 import Foundation
 
 /// Display/parse helpers from src/lib/wiki-links.ts used by the renderer.
-enum WikiLinks {
+package enum WikiLinks {
     static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "tif", "tiff", "bmp", "pdf"]
 
     static func unescape(_ s: String) -> String {
         s.replacingOccurrences(of: "\\|", with: "|").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    static func splitAlias(_ raw: String) -> (target: String, alias: String?) {
+    package static func splitAlias(_ raw: String) -> (target: String, alias: String?) {
         let u = Array(raw.utf16)
         guard let sep = u.firstIndex(of: 124) else { return (raw, nil) }
         let escaped = sep > 0 && u[sep - 1] == 92

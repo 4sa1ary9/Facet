@@ -395,6 +395,13 @@ struct Planner {
 
     static let altWidthRE = try! NSRegularExpression(pattern: #"\|\s*(\d{1,5})\s*$"#)
 
+    func standaloneImage(_ from: Int, _ to: Int) -> Bool {
+        let line = doc.lineAt(from)
+        func indent(_ unit: UInt16) -> Bool { unit == 32 || unit == 9 }
+        return to <= line.to && doc.units[line.from..<from].allSatisfy(indent)
+            && doc.units[to..<line.to].allSatisfy(indent)
+    }
+
     mutating func foldWidgets() {
         tree.iterate(from: base, to: end, enter: { n, _ in
             let touched = selectionTouches(n.from, n.to)
@@ -410,8 +417,7 @@ struct Planner {
                 // email) are URL children too, and used to become the image path (image not shown).
                 guard let url = n.children.last(where: { $0.name == "URL" }) else { break }
                 let src = LinkPaths.normalizeMarkdownDestination(doc.slice(url.from, url.to))
-                let line = doc.lineAt(n.from)
-                let block = n.from == line.from && n.to == line.to
+                let block = standaloneImage(n.from, n.to)
                 let source = doc.slice(n.from, n.to) as NSString
                 var alt = ""
                 if source.hasPrefix("!["), let close = Optional(source.range(of: "]")), close.location != NSNotFound {
@@ -507,7 +513,7 @@ struct Planner {
             if cursorInside {
                 apply(start, end) { st in if st.color == .text { st.color = .link } }
             } else if let target = embed {
-                replace(start, end, .wikiLink(display: target, resolvedImage: true))
+                replace(start, end, .wikiLink(display: target, resolvedImage: true), block: standaloneImage(start, end))
             } else {
                 replace(start, end, .wikiLink(display: WikiLinks.displayText(inner), resolvedImage: false))
             }

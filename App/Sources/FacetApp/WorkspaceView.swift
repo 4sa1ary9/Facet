@@ -15,21 +15,25 @@ struct WorkspaceView: View {
                 }
             }
         } label: {
-            Label(model.library?.id ?? "选择库", systemImage: "books.vertical").labelStyle(.titleAndIcon)
+            Label(model.library?.id ?? "选择库", systemImage: "books.vertical")
+                .labelStyle(.titleAndIcon).fontWeight(.medium).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .fixedSize().help("切换知识库")
+        .menuStyle(.borderlessButton)
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .help("切换知识库")
     }
 
     var body: some View {
         NavigationSplitView {
-            Group {
+            VStack(spacing: 0) {
+                libraryMenu
                 if let library = model.library {
                     NoteList(root: library.root, model: model).id(library.root)
                 } else { List { } }
             }
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 190, ideal: 265, max: 450)
-            .toolbar { ToolbarItem { libraryMenu } }
             .allowsHitTesting(model.picker == nil)
             .overlay { backdrop }
         } detail: {

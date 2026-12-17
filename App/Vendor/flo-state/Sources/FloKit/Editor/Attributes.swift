@@ -23,6 +23,9 @@ final class WidgetBox: NSObject {
     let width: CGFloat
     // images
     var image: LoadedImage?
+    var caption: (text: NSAttributedString, height: CGFloat)?
+    var imageHeight: CGFloat { size.height + (caption.map { 6 + $0.height } ?? 0) }
+    var belowText = false
     var size: CGSize = .zero
     /// Image top relative to the top of the visual line holding the widget char.
     var yOffset: CGFloat = 0
@@ -294,7 +297,7 @@ final class AttributeApplier {
 
         // widgets: reserve width and remember what to draw
         var listFirstIndent: CGFloat? = nil
-        var blockImage: WidgetBox?, afterImage: WidgetBox?, inlineImages: [WidgetBox] = []
+        var blockImage: WidgetBox?, inlineImages: [WidgetBox] = []
         var tableBox: WidgetBox?, mermaidBox: WidgetBox?, htmlBox: WidgetBox?
         var mathDisplay: WidgetBox?, mathInline: [WidgetBox] = []
         for w in lineWidgets where w.from >= line.from {
@@ -325,22 +328,11 @@ final class AttributeApplier {
                 let size = WidgetBox.imageSize(img, explicitWidth: width, block: block, columnWidth: columnWidth)
                 let box = WidgetBox(w, width: size.width)
                 box.image = img; box.size = size
-                if w.replaces {
-                    guard w.to > w.from else { continue }
-                    if block { blockImage = box } else {
-                        inlineImages.append(box)
-                        storage.addAttribute(.kern, value: size.width, range: NSRange(location: w.from, length: 1))
-                    }
-                    storage.addAttribute(.floWidget, value: box, range: NSRange(location: w.from, length: 1))
-                } else {
-                    guard w.from > line.from else { continue }
-                    box.trailing = true
-                    if block { afterImage = box } else {
-                        inlineImages.append(box)
-                        storage.addAttribute(.kern, value: size.width, range: NSRange(location: w.from - 1, length: 1))
-                    }
-                    storage.addAttribute(.floWidget, value: box, range: NSRange(location: w.from - 1, length: 1))
-                }
+                box.trailing = !w.replaces
+                let pos = w.replaces ? w.from : w.from - 1
+                guard pos >= line.from, pos < w.to else { continue }
+                if block && w.replaces { blockImage = box } else { inlineImages.append(box) }
+                storage.addAttribute(.floWidget, value: box, range: NSRange(location: pos, length: 1))
             case .math(_, let display) where w.to > w.from:
                 guard let key = mathKey(w, plan: plan, index: index),
                       let r = MainActor.assumeIsolated({ MathRenderer.shared.result(key) }) else { continue }
@@ -379,18 +371,30 @@ final class AttributeApplier {
             case .wikiLink(let display, true) where w.to > w.from:
                 let box: WidgetBox
                 if let img = images.resolve(embed: display) {
-                    let raw = String(decoding: state_units[w.from..<(w.to - 2)], as: UTF16.self)
-                    let width = raw.lastIndex(of: "|").flatMap { Int(raw[raw.index(after: $0)...]) }
-                    let size = WidgetBox.imageSize(img, explicitWidth: width.flatMap { (1...99999).contains($0) ? $0 : nil }, block: false, columnWidth: columnWidth)
+                    let raw = String(decoding: state_units[(w.from + 3)..<(w.to - 2)], as: UTF16.self)
+                    let alias = WikiLinks.splitAlias(raw).alias
+                    let width = alias.flatMap(Int.init)
+                    let size = WidgetBox.imageSize(img, explicitWidth: width.flatMap { (1...99999).contains($0) ? $0 : nil }, block: w.block, columnWidth: columnWidth)
                     box = WidgetBox(w, width: size.width)
                     box.image = img; box.size = size
-                    inlineImages.append(box)
+                    if w.block { blockImage = box } else { inlineImages.append(box) }
+                    if let alias, !alias.isEmpty, width == nil {
+                        let style = NSMutableParagraphStyle()
+                        style.alignment = .center
+                        let text = NSAttributedString(string: alias, attributes: [
+                            .font: NSFont.systemFont(ofSize: base * 0.85), .foregroundColor: NSColor.secondaryLabelColor,
+                            .paragraphStyle: style
+                        ])
+                        let bounds = text.boundingRect(with: CGSize(width: size.width, height: .greatestFiniteMagnitude),
+                                                       options: [.usesLineFragmentOrigin, .usesFontLeading])
+                        box.caption = (text, ceil(bounds.height))
+                    }
                 } else {
                     let raw = String(utf16CodeUnits: Array(state_units[w.from..<w.to]), count: w.to - w.from)
                     box = WidgetBox(w, width: (raw as NSString).size(withAttributes: [.font: font]).width)
                     box.placeholder = raw
+                    storage.addAttribute(.kern, value: box.width, range: NSRange(location: w.from, length: 1))
                 }
-                storage.addAttribute(.kern, value: box.width, range: NSRange(location: w.from, length: 1))
                 storage.addAttribute(.floWidget, value: box, range: NSRange(location: w.from, length: 1))
             case .tab where lineWidgets.contains { o in
                     if case .bullet = o.kind { return o.from <= w.from && w.from < o.to }
@@ -425,6 +429,8 @@ final class AttributeApplier {
         // A block widget replacing the whole line takes the widget's own height.
         let blockWidget = lineWidgets.first { w in
             guard w.block && w.replaces else { return false }
+            if case .image = w.kind { return true }
+            if case .wikiLink(_, true) = w.kind { return true }
             if case .table = w.kind { return w.from <= line.to && w.to >= line.from }
             if case .mermaid = w.kind { return w.from <= line.to && w.to >= line.from }
             if case .htmlBlock = w.kind { return w.from <= line.to && w.to >= line.from }
@@ -433,7 +439,8 @@ final class AttributeApplier {
         if let bw = blockWidget {
             switch bw.kind {
             case .horizontalRule: lineH = 1.4 * base
-            case .image: if let b = blockImage { lineH = b.size.height }
+            case .image, .wikiLink(_, true):
+                if let b = blockImage { lineH = b.imageHeight }
             case .table: if let t = tableBox?.table { lineH = t.widgetHeight }
             case .mermaid: if mermaidBox != nil { lineH = MermaidRenderer.widgetHeight }
             case .htmlBlock: if let r = htmlBox?.html, !r.empty { lineH = max(0.01, r.height) }
@@ -455,9 +462,23 @@ final class AttributeApplier {
         // Images: a block image is followed by an 8px gap; an inline image sits
         // on the baseline, growing the line box above the strut.
         if blockImage != nil { after += 8 }
-        // CM splits the line at a block widget placed at its end: the empty
-        // remainder renders as an extra blank line box below the image.
-        if let a = afterImage { a.yOffset = lineH; after += a.size.height + 8 + base }
+        // TextKit repeats paragraph line height on every soft wrap. Reserve overflowing images only once.
+        if !inlineImages.isEmpty {
+            let textWidth = storage.attributedSubstring(from: NSRange(location: line.from, length: line.length)).size().width
+            let available = columnWidth - theme.spaceWidth - (listFirstIndent ?? 0) - (ls.blockquoteDepth > 0 ? base : 0)
+            let fits = inlineImages.reduce(textWidth) { $0 + $1.width } <= available && !inlineImages.contains { $0.widget.block }
+            for box in inlineImages {
+                if fits {
+                    let pos = box.widget.from - (box.trailing ? 1 : 0)
+                    storage.addAttribute(.kern, value: box.width, range: NSRange(location: pos, length: 1))
+                } else {
+                    box.belowText = true
+                    box.yOffset = after + 8
+                    after = box.yOffset + box.imageHeight
+                }
+            }
+            if !fits { inlineImages.removeAll(); after += 8 }
+        }
         var imageBaseline: CGFloat? = nil
         if let m = mathDisplay?.math {
             // the merged line: empty line box, 0.5em margins around .katex-display, line box after

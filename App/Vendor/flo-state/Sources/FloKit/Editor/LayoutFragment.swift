@@ -323,14 +323,22 @@ final class FloLayoutFragment: NSTextLayoutFragment {
             }
             guard let img = box.image?.image else { return }
             var x = p.x
-            if case .image(_, _, _, true) = box.widget.kind { x = lineLeft + 6 }
+            var y = p.lineTop
+            if box.belowText, let last = textLineFragments.last {
+                x = lineLeft
+                y = drawOrigin.y + last.typographicBounds.maxY
+            } else if box.widget.block { x = lineLeft + 6 }
             else if box.trailing, let after = trailingX { x = after - box.width }
-            let rect = CGRect(x: x, y: p.lineTop + box.yOffset, width: box.size.width, height: box.size.height)
+            let rect = CGRect(x: x, y: y + box.yOffset, width: box.size.width, height: box.size.height)
             if box.image?.isPDF == true {
                 PDFCard.draw(img, in: rect, theme: theme)
             } else {
                 img.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
                          hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            }
+            if let caption = box.caption, box.widget.block || box.belowText {
+                caption.text.draw(with: CGRect(x: rect.minX, y: rect.maxY + 6, width: rect.width, height: caption.height),
+                                  options: [.usesLineFragmentOrigin, .usesFontLeading])
             }
             editor?.noteImageDrawn(rect.offsetBy(dx: layoutFragmentFrame.minX - drawOrigin.x, dy: layoutFragmentFrame.minY - drawOrigin.y),
                                    widget: box.widget, url: box.image?.url)

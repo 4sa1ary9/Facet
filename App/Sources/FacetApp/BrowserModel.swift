@@ -17,32 +17,64 @@ final class BrowserModel {
     var message: String?
     private let root: URL
     private var original = Data()
-    @ObservationIgnored private var index: FacetCore.Index?
+    @ObservationIgnored private var savedUnits = [UInt16]()
+    private(set) var recent = [String]()
+    var expanded = Set<String>()
+    private var recentKey: String { "recent:" + root.path }
+    private(set) var notes = [String: LinkDestination]()
+    var picker: PickerMode?
+    var title: String {
+        guard let path else { return "Facet" }
+        return notes[path]?.title ?? file?.deletingPathExtension().lastPathComponent ?? "Facet"
+    }
+
+    func present(_ mode: PickerMode) {
+        if picker == mode { picker = nil; return }
+        editor.features.closeFind()
+        editor.textView.window?.makeFirstResponder(nil)
+        picker = mode
+    }
+
+    func find() {
+        picker = nil
+        editor.features.openFind()
+    }
+
+    @ObservationIgnored private(set) var index: FacetCore.Index?
     @ObservationIgnored private var stream: FSEventStreamRef?
     private var refreshAgain = false
+    private var reloadImages = false
 
-    private struct Visit {
+    struct Visit {
         let path: String
         let y: CGFloat
+        let caret: Int
+        let propertiesFolded: Bool
     }
     private var back = [Visit]()
     private var forward = [Visit]()
     var canGoBack: Bool { !back.isEmpty }
     var canGoForward: Bool { !forward.isEmpty }
-    private var path: String? {
+    var path: String? {
         guard let library, let file else { return nil }
         return library.id + "/" + file.path.dropFirst(library.root.path.count + 1)
     }
-    private var visit: Visit? { path.map { Visit(path: $0, y: editor.scrollView.contentView.bounds.minY) } }
+    private var visit: Visit? {
+        guard let path else { return nil }
+        return Visit(path: path, y: editor.scrollView.contentView.bounds.minY,
+                     caret: editor.textView.selectedRange().location, propertiesFolded: editor.propertiesFolded)
+    }
 
     @ObservationIgnored lazy var editor: EditorController = {
         let editor = EditorController(theme: EditorTheme(baseSize: 16, fontFamilies: [], foreground: .labelColor,
             headingColor: .labelColor, subheadingColor: .labelColor, background: .textBackgroundColor))
-        editor.topInset = 24
+        editor.topInset = 20
+        editor.textView.checksSpelling = false
         editor.textView.isEditable = false
-        editor.onDocChanged = { [weak self] _ in
+        editor.onDocChanged = { [weak self] state in
             guard let self, self.editable else { return }
-            self.modified = !self.original.elementsEqual(self.editor.text.utf8)
+            let changed = state.doc.units != self.savedUnits
+            if self.modified != changed { self.modified = changed }
         }
         editor.onLinkClick = { [weak self] click in self?.follow(click) }
         editor.resolveImage = { [weak self] click in
@@ -60,7 +92,8 @@ final class BrowserModel {
         self.root = root.standardizedFileURL.resolvingSymlinksInPath()
         do {
             libraries = try Workspace(root).libraries
-            library = libraries.first
+            recent = UserDefaults.standard.stringArray(forKey: recentKey) ?? []
+            library = libraries.first { recent.first?.hasPrefix($0.id + "/") == true } ?? libraries.first
         } catch { message = error.localizedDescription }
     }
 
@@ -70,11 +103,26 @@ final class BrowserModel {
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
                                            retain: nil, release: nil, copyDescription: nil)
         let paths = [root.path] + libraries.map(\.root.path).filter { !$0.hasPrefix(root.path + "/") }
-        guard let watcher = FSEventStreamCreate(nil, { _, info, _, _, _, _ in
+        let options = UInt32(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents)
+        guard let watcher = FSEventStreamCreate(nil, { _, info, count, paths, flags, _ in
             guard let info else { return }
             let browser = Unmanaged<BrowserModel>.fromOpaque(info).takeUnretainedValue()
-            MainActor.assumeIsolated { browser.refresh() }
-        }, &context, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.6, 0) else {
+            let files = unsafeBitCast(paths, to: NSArray.self) as! [String]
+            var changed = false
+            var attachments = false
+            for i in 0..<count {
+                let path = files[i]
+                if flags[i] & UInt32(kFSEventStreamEventFlagMustScanSubDirs) != 0 {
+                    changed = true
+                    attachments = true
+                    break
+                }
+                if path.contains("/.") && !path.hasSuffix("/.facet/workspace.json") { continue }
+                changed = true
+                if !path.lowercased().hasSuffix(".md") { attachments = true }
+            }
+            if changed { MainActor.assumeIsolated { browser.refresh(images: attachments) } }
+        }, &context, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.6, options) else {
             message = "无法监听工作区，请手动刷新。"
             return
         }
@@ -94,25 +142,32 @@ final class BrowserModel {
         self.stream = nil
     }
 
-    func refresh() {
+    func refresh(images: Bool = true) {
+        reloadImages = reloadImages || images
         if refreshing { refreshAgain = true; return }
+        let needsImages = reloadImages || index == nil
+        reloadImages = false
         refreshing = true
         Task {
             defer {
                 refreshing = false
-                if refreshAgain { refreshAgain = false; refresh() }
+                if refreshAgain { refreshAgain = false; refresh(images: false) }
             }
             do {
                 // 重新发现一级目录，整库移动和清单变化也能生效。
-                let (updated, items) = try await Task.detached(priority: .utility) { [root] in
-                    let updated = try FacetCore.Index(workspace: root)
-                    return (updated, updated.destinations)
+                let (updated, items, catalog) = try await Task.detached(priority: .utility) { [root, index] in
+                    let updated = try FacetCore.Index(workspace: root, reusing: index)
+                    let items = updated.destinations
+                    let catalog = Dictionary(uniqueKeysWithValues: items.filter(\.isNote).map { ($0.path, $0) })
+                    return (updated, items, catalog)
                 }.value
                 index = updated
                 destinations = items
                 libraries = updated.libraries
                 revision += 1
-                let available = Set(items.lazy.filter(\.isNote).map(\.path))
+                notes = catalog
+                let available = catalog.keys
+                recent.removeAll { !available.contains($0) }
                 back.removeAll { !available.contains($0.path) }
                 forward.removeAll { !available.contains($0.path) }
                 let current = libraries.first { $0.root.path == library?.root.path }
@@ -135,10 +190,14 @@ final class BrowserModel {
                         if modified || editing {
                             message = "磁盘文件已更改，已保留编辑内容。请先复制修改。"
                         } else {
-                            try load(data, url: file, library: current, y: editor.scrollView.contentView.bounds.minY)
+                            try load(data, url: file, library: current, restoring: visit)
                         }
-                    } else if !editing {
+                    } else if needsImages && !editing {
                         editor.reloadImages()
+                    }
+                    if !canEdit(file) {
+                        editable = false
+                        editor.textView.isEditable = false
                     }
                     updateBacklinks()
                 } else {
@@ -153,7 +212,7 @@ final class BrowserModel {
         guard let index, let path else { return }
         do {
             let sources = Set(try index.links(path).incoming.map(\.path)).subtracting([path])
-            backlinks = destinations.filter { sources.contains($0.path) }
+            backlinks = sources.sorted().compactMap { notes[$0] }
         } catch { message = error.localizedDescription }
     }
 
@@ -187,13 +246,24 @@ final class BrowserModel {
     }
 
     private func clear(_ library: FacetCore.Library?) {
+        picker = nil
         self.library = library
         file = nil
         editable = false
         editor.textView.isEditable = false
+        editor.features.closeFind()
         editor.load("")
+        savedUnits = []
         original = Data()
         backlinks = []
+    }
+
+    func openNote(_ url: URL) {
+        picker = nil
+        guard let destination = libraries.first(where: { url.path.hasPrefix($0.root.path + "/") }),
+              url.resolvingSymlinksInPath().path == url.path else { message = Copy.openFailed; return }
+        do { _ = try show(url, in: destination, line: nil, restoring: nil) }
+        catch { message = error.localizedDescription }
     }
 
     func openFile(_ url: URL?) {
@@ -205,29 +275,32 @@ final class BrowserModel {
     }
 
     @discardableResult
-    func open(_ target: String, line: Int? = nil, restoring y: CGFloat? = nil) -> Bool {
-        guard let index else { message = "正在准备索引，请稍后再试。"; return false }
+    func open(_ target: String, line: Int? = nil, restoring position: Visit? = nil) -> Bool {
         do {
+            if target == path, let file, let library {
+                return try show(file, in: library, line: line, restoring: position)
+            }
+            guard let index else { message = "正在准备索引，请稍后再试。"; return false }
             let url = try index.fileURL(for: target)
             guard url.pathExtension.lowercased() == "md" else {
                 if !NSWorkspace.shared.open(url) { message = "无法打开附件。" }
                 return false
             }
             guard let destination = libraries.first(where: { target.hasPrefix($0.id + "/") }) else { return false }
-            return try show(url, in: destination, line: line, restoring: y)
+            return try show(url, in: destination, line: line, restoring: position)
         } catch { message = error.localizedDescription; return false }
     }
 
-    private func show(_ url: URL, in destination: FacetCore.Library, line: Int?, restoring y: CGFloat?) throws -> Bool {
+    private func show(_ url: URL, in destination: FacetCore.Library, line: Int?, restoring position: Visit?) throws -> Bool {
         let previous = visit
         if url != file {
             let data = try Data(contentsOf: url)
-            guard try load(data, url: url, library: destination, y: y ?? 0) else { return false }
+            guard try load(data, url: url, library: destination, restoring: position) else { return false }
             updateBacklinks()
-        } else if let y {
-            scroll(to: y)
+        } else if let position {
+            restore(position)
         } else if line == nil { return true }
-        if y == nil {
+        if position == nil {
             if let previous { back.append(previous) }
             forward.removeAll()
         }
@@ -238,8 +311,9 @@ final class BrowserModel {
 
     func navigate(backwards: Bool) {
         guard let target = backwards ? back.last : forward.last else { return }
+        picker = nil
         let previous = visit
-        guard open(target.path, restoring: target.y) else { return }
+        guard open(target.path, restoring: target) else { return }
         if backwards {
             back.removeLast()
             if let previous { forward.append(previous) }
@@ -249,36 +323,56 @@ final class BrowserModel {
         }
     }
 
-    private func scroll(to y: CGFloat) {
+    private func restore(_ position: Visit) {
+        let y = position.y
+        if position.propertiesFolded != editor.propertiesFolded, editor.state.doc.line(1).text == "---" {
+            editor.toggleFold(line: 1)
+        }
+        if position.caret <= editor.state.doc.length {
+            editor.textView.setSelectedRange(NSRange(location: position.caret, length: 0))
+        }
         let scroll = editor.scrollView
-        scroll.contentView.scroll(to: CGPoint(x: 0, y: min(y, max(0, editor.textView.frame.height - scroll.contentSize.height))))
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: max(0, min(y, editor.textView.frame.height - scroll.contentSize.height))))
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     @discardableResult
-    private func load(_ data: Data, url: URL, library: FacetCore.Library, y: CGFloat) throws -> Bool {
+    private func load(_ data: Data, url: URL, library: FacetCore.Library, restoring position: Visit?) throws -> Bool {
         guard let text = String(data: data, encoding: .utf8) else { throw FacetError("无法按 UTF-8 读取笔记。") }
         guard canLeave() else { return false }
         self.library = library
         file = url
+        var folder = url.deletingLastPathComponent()
+        while folder.path.hasPrefix(library.root.path + "/") {
+            expanded.insert(folder.path)
+            folder.deleteLastPathComponent()
+        }
         editor.workspaceRoot = library.root.path
-        editor.load(text, documentPath: url.path)
+        editor.features.closeFind()
+        editor.load(text, documentPath: url.path, foldProperties: position?.propertiesFolded ?? true)
         original = data
+        savedUnits = editor.state.doc.units
         modified = false
         // FloKit 会归一化换行，只允许原文可逐字节往返的文件进入编辑。
         editable = canEdit(url) && data.elementsEqual(editor.text.utf8)
         editor.textView.isEditable = editable
-        scroll(to: y)
+        if let position { restore(position) }
+        else { editor.scrollView.contentView.scroll(to: .zero) }
+        if let path, recent.first != path {
+            recent.removeAll { $0 == path }
+            recent.insert(path, at: 0)
+            recent = Array(recent.prefix(12))
+            UserDefaults.standard.set(recent, forKey: recentKey)
+        }
         return true
     }
 
-    /// 记录库归 Clewline 写，raw/ 是证据层，二者只读；目录树已跳过符号链接。
     private func canEdit(_ url: URL) -> Bool {
-        guard let library, url.resolvingSymlinksInPath().path == url.path, library.root.path != root.appendingPathComponent("records").path else { return false }
-        return url.pathComponents.dropFirst(library.root.pathComponents.count).first?.lowercased() != "raw"
+        library?.allowsEditing(url, workspace: root) == true
     }
 
     func save() {
+        if editor.editingTableCell { editor.textView.window?.makeFirstResponder(editor.textView) }
         guard let file, editable, modified else { return }
         do {
             guard canEdit(file), try Data(contentsOf: file) == original else {
@@ -287,7 +381,9 @@ final class BrowserModel {
             let data = Data(editor.text.utf8)
             try data.write(to: file, options: .atomic)
             original = data
+            savedUnits = editor.state.doc.units
             modified = false
+            editor.refreshViewport()
         } catch { message = error.localizedDescription }
     }
 
@@ -295,10 +391,10 @@ final class BrowserModel {
         if editor.editingTableCell { editor.textView.window?.makeFirstResponder(editor.textView) }
         guard modified else { return true }
         let alert = NSAlert()
-        alert.messageText = "要保存对当前笔记的修改吗？"
+        alert.messageText = "要保存对“\(title)”的修改吗？"
         alert.addButton(withTitle: Copy.save)
-        alert.addButton(withTitle: Copy.cancel)
-        alert.addButton(withTitle: "放弃修改")
+        alert.addButton(withTitle: Copy.cancel).keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: "放弃修改").hasDestructiveAction = true
         switch alert.runModal() {
         case .alertFirstButtonReturn: save()
         case .alertThirdButtonReturn: modified = false

@@ -28,10 +28,15 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
     public func revealLine(_ line: Int) {
         guard state.doc.lineStarts.indices.contains(line) else { return }
         let pos = state.doc.lineStarts[line]
-        let visible = folds.filter { !(pos > $0.from && pos <= $0.to) }
+        let visible = folds.filter { !(pos > $0.from && pos <= $0.to) && !(line == 0 && propertiesFolded && $0 == foldSections[1]) }
         if visible.count != folds.count { setFolds(visible) }
         textView.setSelectedRange(NSRange(location: pos, length: 0))
-        features.scrollIntoSafeBand(pos)
+        if let rect = lineBlockRect(pos) {
+            let clip = scrollView.contentView
+            let y = min(rect.minY - topInset, textView.frame.height - clip.bounds.height)
+            clip.scroll(to: CGPoint(x: 0, y: max(0, y)))
+            scrollView.reflectScrolledClipView(clip)
+        }
     }
     /// Files dropped from Finder onto the text: (paths, UTF-16 offset of the drop point) → handled?
     /// NSTextView otherwise takes file drops itself (inserting a path, or nothing) before the window sees them.
@@ -301,21 +306,29 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
     /// Launch tracing hook (set by the app when FLO_TRACE_LAUNCH is on).
     public static var launchTrace: ((String, Date) -> Void)?
 
-    public func load(_ text: String, selection: EditorSelection = .cursor(0), documentPath: String? = nil) {
+    package var propertiesFolded: Bool {
+        guard let first = foldSections[1], folds.first == first else { return false }
+        return state.doc.line(1).text == "---"
+    }
+
+    public func load(_ text: String, selection: EditorSelection = .cursor(0), documentPath: String? = nil,
+                     foldProperties: Bool = false) {
         if let documentPath {
             applier.images.documentPath = documentPath
             applier.images.invalidate()
         }
         imageRects.removeAll()
         let t = Text(text)
-        session.replaceState(EditorState(doc: t, selection: selection))
+        let properties = foldProperties ? HeadingSections.properties(t) : nil
+        let initial = properties.map { EditorSelection.cursor($0.to + 1) } ?? selection
+        session.replaceState(EditorState(doc: t, selection: initial))
         suppressSync = true
         textView.string = t.string
         suppressSync = false
         lineSigs = []
         plan = nil
         planCache.reset()
-        folds = []
+        folds = properties.map { [$0] } ?? []
         foldSections = [:]
         var lt = Date()
         render(force: true)
@@ -329,6 +342,19 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         setNativeSelection(state.selection)
         textView.undoManager?.removeAllActions()
         features.documentReplaced()
+    }
+
+    package func revealMatch(_ term: String, in snippet: String, startingAt line: Int) {
+        let doc = state.doc
+        guard doc.lineStarts.indices.contains(line), !snippet.isEmpty else { return }
+        let text = doc.string as NSString
+        let start = doc.lineStarts[line]
+        let range = text.range(of: snippet, range: NSRange(location: start, length: text.length - start))
+        guard range.location != NSNotFound else { return }
+        let match = text.range(of: term, options: .caseInsensitive, range: range)
+        let pos = match.location == NSNotFound ? range.location : match.location
+        revealLine(doc.lineAt(pos).number - 1)
+        if match.location != NSNotFound { textView.showFindIndicator(for: match) }
     }
 
     public var text: String { state.doc.string }
@@ -372,7 +398,24 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         return o
     }()
 
-    public func reloadImages() { applier.images.invalidate(); lineSigs = []; render(force: true) }
+    public func reloadImages() {
+        guard let plan else { return }
+        for widget in plan.widgets {
+            switch widget.kind {
+            case .image, .wikiLink(_, true): forceLines.insert(state.doc.lineAt(widget.from).number - 1)
+            default: continue
+            }
+        }
+        guard !forceLines.isEmpty else { return }
+        applier.images.invalidate()
+        render()
+    }
+
+    package func refreshViewport() {
+        textView.refreshDocumentHeight()
+        textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
+        textView.setNeedsDisplay(textView.visibleRect)
+    }
 
     // MARK: rendering
 
@@ -561,8 +604,13 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
     /// (so it lands in the undo stack), then set the selection.
     /// Run a key chord through the keymap. Returns false when unbound.
     public func handleKey(_ chord: String) -> Bool {
-        guard textView.isEditable else { return false }
         if features.handleKeyFirst(chord) { return true }
+        guard textView.isEditable else { return false }
+        // 在正文开头退格时先显示文件头，避免无意间把正文接到结束标记上。
+        if chord.hasSuffix("Backspace"), propertiesFolded, let header = folds.first,
+           state.selection.main.empty, state.selection.main.head == header.to + 1 {
+            return toggleFold(line: 1)
+        }
         switch Keymap.normalize(chord) {
         case Keymap.normalize("Mod-Alt-["): return foldAtCaret(true)
         case Keymap.normalize("Mod-Alt-]"): return foldAtCaret(false)
@@ -826,6 +874,8 @@ public final class FloTextView: NSTextView {
         guard i != NSNotFound else { return nil }
         let line = c.state.doc.lineAt(i).number
         guard c.foldSections[line] != nil, let r = c.chevronRect(line: line) else { return nil }
+        if line == 1, c.propertiesFolded,
+           p.x > r.minX, p.x < r.maxX + 140 { return line }
         return r.insetBy(dx: -4, dy: -4).contains(p) ? line : nil
     }
 
@@ -1173,7 +1223,7 @@ public final class FloTextView: NSTextView {
         if let tlm = textLayoutManager {
             let t0 = CFAbsoluteTimeGetCurrent()
             if heightLayoutNeeded() { tlm.ensureLayout(for: tlm.documentRange) }
-            FloTextView.layoutTime.append(CFAbsoluteTimeGetCurrent() - t0)
+            if EditorController.trace { FloTextView.layoutTime.append(CFAbsoluteTimeGetCurrent() - t0) }
         }
         guard let h = contentHeight() else { return }
         let want = max(minSize.height, h + bottomPadding)

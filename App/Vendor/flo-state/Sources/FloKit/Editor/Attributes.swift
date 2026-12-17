@@ -370,6 +370,13 @@ final class AttributeApplier {
                 box.table = t
                 tableBox = box
                 storage.addAttribute(.floWidget, value: box, range: NSRange(location: w.from, length: 1))
+            case .wikiLink(let display, false) where w.to > w.from:
+                // 让 TextKit 对原文中的显示文字正常换行，点击仍按整个双链解析。
+                let raw = String(decoding: state_units[w.from..<w.to], as: UTF16.self) as NSString
+                let range = raw.range(of: display, options: .backwards)
+                let visible = range.location == NSNotFound ? NSRange(location: 2, length: max(0, raw.length - 4)) : range
+                storage.addAttributes([.font: font, .foregroundColor: theme.accent],
+                                      range: NSRange(location: w.from + visible.location, length: visible.length))
             case .wikiLink(let display, true) where w.to > w.from:
                 let box: WidgetBox
                 if let img = images.resolve(embed: display) {
@@ -492,6 +499,15 @@ final class AttributeApplier {
             // `.cm-blockquote-line { padding-inline-start: 1em }` whatever the depth;
             // nested quotes only add a bar at the nested `>`
             head += base; first += base
+        }
+        if ls.callout != nil {
+            para.tailIndent = -12
+            if ls.calloutTitle {
+                first += 22
+                head += 22
+                para.paragraphSpacingBefore += 8
+            }
+            if ls.calloutEnd { para.paragraphSpacing += 8 }
         }
         if case .fencedCode = ls.kind {
             // `.cm-blockquote-line` padding-left replaces the code line's 12px inside a quote

@@ -68,6 +68,9 @@ public struct LineStyle: Hashable {
     public var paddingLeftCh: Double = 0
     public var textIndentCh: Double = 0
     public var blockquoteDepth = 0
+    public var callout: String?
+    public var calloutTitle = false
+    public var calloutEnd = false
     public var isListLine: Bool {
         if case .listItem = kind { return true }
         if case .orderedItem = kind { return true }

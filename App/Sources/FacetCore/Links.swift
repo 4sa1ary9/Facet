@@ -214,6 +214,17 @@ package struct LinkDestination: Sendable {
     package var path: String { library + "/" + relative }
     package var isNote: Bool { relative.lowercased().hasSuffix(".md") }
 
+    package func matchScore(_ query: String, fuzzy: (String) -> Int?) -> Int? {
+        let name = (relative as NSString).lastPathComponent
+        let stem = isNote ? String(name.dropLast(3)) : name
+        func exact(_ value: String) -> Bool { value.caseInsensitiveCompare(query) == .orderedSame }
+        if exact(title) { return 1200 }
+        if exact(stem) { return 1100 }
+        if aliases.contains(where: exact) { return 1000 }
+        let labels = [title, stem, relative] + aliases
+        return labels.compactMap(fuzzy).max()
+    }
+
     package func target(from source: String) -> String {
         let name = isNote ? String(relative.dropLast(3)) : relative
         return source == library ? name : "@\(library)/\(name)"

@@ -36,6 +36,12 @@ enum WikiLinks {
         let np = normalizeTarget(path)
         let fallback = !np.isEmpty ? np : (fragment.map { "#" + $0 } ?? normalizedTarget)
         if let a = alias, !a.isEmpty { return a }
+        if let name = np.split(separator: "/").last, np.contains("/") {
+            if ["note", "paper", "understanding", "README"].contains(name) {
+                return np.split(separator: "/").suffix(2).joined(separator: "/")
+            }
+            return String(name)
+        }
         return fallback
     }
 

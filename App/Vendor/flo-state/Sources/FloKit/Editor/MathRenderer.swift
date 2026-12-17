@@ -48,8 +48,8 @@ final class MathRenderer: NSObject, WKNavigationDelegate {
     private var web: WKWebView?
     private var loaded = false
     /// Called (coalesced) after new formulas finished rendering.
-    var onReady: [() -> Void] = []
-    private var notifyScheduled = false
+    var onReady: [(Set<String>) -> Void] = []
+    private var ready = Set<String>()
 
     var pending: Int { queue.count + (busy ? 1 : 0) + (loaded ? 0 : (queue.isEmpty ? 0 : 1)) }
 
@@ -197,14 +197,17 @@ final class MathRenderer: NSObject, WKNavigationDelegate {
     private func finish(_ key: Key, _ r: Result?) {
         busy = false
         queued.remove(key)
-        if let r = r { cache[key] = r }
-        if cache.count > 500 { cache.removeAll() }
-        if !notifyScheduled {
-            notifyScheduled = true
-            DispatchQueue.main.async {
-                self.notifyScheduled = false
-                for f in self.onReady { f() }
+        if let r {
+            if cache.count >= 500 { cache.removeAll() }
+            cache[key] = r
+            if ready.isEmpty {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                    let formulas = self.ready
+                    self.ready.removeAll()
+                    for f in self.onReady { f(formulas) }
+                }
             }
+            ready.insert(key.formula)
         }
         pump()
     }

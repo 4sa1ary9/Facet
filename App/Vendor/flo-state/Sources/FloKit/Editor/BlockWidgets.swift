@@ -59,7 +59,7 @@ extension EditorController {
     /// Async widgets (KaTeX math): when renders land, re-apply the lines that show them.
     func installAsyncWidgetHooks() {
         MainActor.assumeIsolated {
-            MathRenderer.shared.onReady.append { [weak self] in self?.asyncWidgetsReady() }
+            MathRenderer.shared.onReady.append { [weak self] in self?.asyncWidgetsReady(formulas: $0) }
             MermaidRenderer.shared.onReady.append { [weak self] in self?.asyncWidgetsReady() }
             HtmlBlockRenderer.shared.onReady.append { [weak self] in self?.asyncWidgetsReady() }
             let overlay = MermaidOverlay(editor: self)
@@ -72,7 +72,7 @@ extension EditorController {
         }
     }
 
-    func asyncWidgetsReady() {
+    func asyncWidgetsReady(formulas: Set<String>? = nil) {
         if MainActor.assumeIsolated({ HtmlBlockRenderer.shared.verdictChanged }) {
             MainActor.assumeIsolated { HtmlBlockRenderer.shared.verdictChanged = false }
             render(force: true)
@@ -80,12 +80,17 @@ extension EditorController {
         }
         guard let plan = currentPlan else { return }
         let doc = state.doc
-        for w in plan.widgets {
+        for w in plan.widgets where w.from <= doc.length {
             switch w.kind {
-            case .math, .mermaid, .htmlBlock: if w.from <= doc.length { forceLines.insert(doc.lineAt(w.from).number - 1) }
-            default: break
+            case .math(let formula, _):
+                if let formulas, !formulas.contains(formula) { continue }
+            case .mermaid, .htmlBlock:
+                if formulas != nil { continue }
+            default: continue
             }
+            forceLines.insert(doc.lineAt(w.from).number - 1)
         }
+        guard !forceLines.isEmpty else { return }
         render()
         MainActor.assumeIsolated { mermaidOverlay?.scheduleSync() }
     }

@@ -44,6 +44,8 @@ struct IndexTests {
             #expect(try cv.search("裂缝分割").map(\.library).allSatisfy { $0 == "cv-crack" })
             #expect(try cv.search("细化").first?.path == skeleton)
             #expect(try cv.search("保持").first?.path == skeleton)
+            #expect(try cv.searchBody("细化", limit: 10).isEmpty)
+            #expect(try cv.searchBody("裂缝分割", limit: 10).first?.snippet.contains("裂缝分割") == true)
             #expect(try cv.search("高频纹理").isEmpty)
             #expect(try cv.list(filter: "papers").map(\.path) == ["cv-crack/notes/thin/note.md"])
             #expect(try cv.list(filter: "cards").first?.id == "cv-crack:skeleton")
@@ -79,7 +81,9 @@ struct IndexTests {
             #expect(cards[1].title == "如何减少推理开销？")
             let text = try index.read("career/qbank.md", block: "q-cache").markdown
             #expect(text.contains("[[注意力#核心理解") && !text.contains("预填充"))
-            #expect(try index.search("推理开销").first?.block == "q-cache")
+            let hit = try #require(index.search("推理开销").first)
+            #expect(hit.block == "q-cache")
+            #expect(hit.line == 1 && hit.destinationLine(in: index) == 2)
             #expect(try index.links("career/qbank.md").outgoing.first?.anchor == "^p-speed")
         }
     }
@@ -203,6 +207,38 @@ struct IndexTests {
             #expect(try scoped.list(filter: "documents").map(\.path) == [
                 "cv-crack/notes/deep/sub/note.md", "cv-crack/notes/note.md", "cv-crack/notes/thin/note.md"
             ])
+        }
+    }
+
+    @Test func noteLookupAfterExternalIndexUpdate() throws {
+        try withWorkspace { root, db in
+            let file = root.appendingPathComponent("agent/LoRA.md")
+            try "# LoRA".write(to: file, atomically: true, encoding: .utf8)
+            let index = try Index(workspace: root, databaseURL: db)
+            let note = try #require(index.destinations.first { $0.path == "agent/LoRA.md" })
+            let raw = LinkDestination(library: "sources", relative: "raw/lora.md", title: "面试题", aliases: [])
+            let exact = try #require(note.matchScore("lora") { _ in nil })
+            let filename = try #require(raw.matchScore("lora") { _ in nil })
+            #expect(exact > filename)
+            try "# 新标题\n[[索引]]".write(to: file, atomically: true, encoding: .utf8)
+            _ = try Index(workspace: root, databaseURL: db)
+            let updated = try Index(workspace: root, databaseURL: db, reusing: index)
+            #expect(updated.stats.updated == 0)
+            #expect(updated.documents[note.path]?.note.title == "新标题")
+            #expect(try updated.links(note.path).outgoing.first?.path == "agent/索引.md")
+        }
+    }
+
+    @Test func editingBoundaries() throws {
+        try withWorkspace { root, _ in
+            let workspace = try Workspace(root)
+            let library = try #require(workspace.libraries.first { $0.id == "agent" })
+            let file = library.root.appendingPathComponent("wiki/工具.md")
+            #expect(library.allowsEditing(file, workspace: workspace.root))
+            #expect(!library.allowsEditing(file, workspace: workspace.root.appendingPathComponent("elsewhere")))
+            #expect(!library.allowsEditing(library.root.appendingPathComponent("raw/原文.md"), workspace: workspace.root))
+            let records = try #require(workspace.records)
+            #expect(!records.allowsEditing(records.root.appendingPathComponent("记录.md"), workspace: workspace.root))
         }
     }
 

@@ -1,10 +1,10 @@
 import Foundation
 import Yams
 
-struct Heading: Codable, Sendable {
-    let level: Int
-    let path: [String]
-    let line: Int
+package struct Heading: Codable, Sendable {
+    package let level: Int
+    package let path: [String]
+    package let line: Int
     var end: Int
 }
 
@@ -36,14 +36,15 @@ struct Note: Codable, Sendable {
     let anchors: Set<String>
 }
 
-struct Markdown {
+package struct Markdown {
     private let original: [String]
     private let lines: [String]
     private let fields: String
     let note: Note
-    let bodyStart: Int
+    package let bodyStart: Int
+    package var headings: [Heading] { note.headings }
 
-    init(_ source: String, filename: String, record: Bool = false) {
+    package init(_ source: String, filename: String, record: Bool = false) {
         var lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         original = lines
         var metadata: [String: Any] = [:]

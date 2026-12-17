@@ -48,8 +48,8 @@ extension EditorFeatures {
 
     @discardableResult public func findNext() -> Bool { searchCommand(searchQuery.findNext) }
     @discardableResult public func findPrevious() -> Bool { searchCommand(searchQuery.findPrevious) }
-    @discardableResult public func replaceNext() -> Bool { searchCommand(searchQuery.replaceNext) }
-    @discardableResult public func replaceAll() -> Bool { searchCommand(searchQuery.replaceAll) }
+    @discardableResult public func replaceNext() -> Bool { editor.textView.isEditable && searchCommand(searchQuery.replaceNext) }
+    @discardableResult public func replaceAll() -> Bool { editor.textView.isEditable && searchCommand(searchQuery.replaceAll) }
 
     /// `jumpToMatch` (overview tick click).
     func jumpToMatch(_ m: SearchMatch) {
@@ -58,6 +58,10 @@ extension EditorFeatures {
 
     /// Dispatch a search transaction; search navigation scrolls into the safe band.
     func applySearch(_ spec: TransactionSpec) {
+        if let selection = spec.selection {
+            let remaining = editor.folds.filter { selection.main.to <= $0.from || selection.main.from > $0.to }
+            if remaining != editor.folds { editor.setFolds(remaining) }
+        }
         let before = editor.state
         editor.session.env.time = Date().timeIntervalSince1970 * 1000
         editor.session.dispatch(spec)
@@ -311,7 +315,10 @@ public final class FindOverlayView: NSView, NSTextFieldDelegate {
         var l = Layout()
         var x = w - inner
         x -= Self.control; l.close = NSRect(x: x, y: inner, width: Self.control, height: Self.control)
-        x -= Self.gap + measuredToggleWidth; l.toggle = NSRect(x: x, y: inner, width: measuredToggleWidth, height: Self.control)
+        if editor?.textView.isEditable == true {
+            x -= Self.gap + measuredToggleWidth
+            l.toggle = NSRect(x: x, y: inner, width: measuredToggleWidth, height: Self.control)
+        }
         x -= Self.gap + Self.control; l.headings = NSRect(x: x, y: inner, width: Self.control, height: Self.control)
         x -= Self.gap + Self.control; l.next = NSRect(x: x, y: inner, width: Self.control, height: Self.control)
         x -= Self.gap + Self.control; l.prev = NSRect(x: x, y: inner, width: Self.control, height: Self.control)
@@ -373,6 +380,7 @@ public final class FindOverlayView: NSView, NSTextFieldDelegate {
 
     func open(on c: EditorController, host: NSView?) {
         editor = c
+        if !c.textView.isEditable { showReplace = false }
         isOpen = true
         if let host = host {
             if superview !== host { removeFromSuperview(); host.addSubview(self) }
@@ -435,7 +443,8 @@ public final class FindOverlayView: NSView, NSTextFieldDelegate {
     /// The counter text, nil when hidden.
     public var counterText: String? {
         guard let m = matchInfo, !query.isEmpty else { return nil }
-        return m.total == 0 ? L("No matches") : "\(m.current)/\(m.total)"
+        if m.total == 0 { return L("No matches") }
+        return m.current == 0 ? "共 \(m.total) 处" : "\(m.current)/\(m.total)"
     }
     private var cachedCounter: String?
     func refreshCounter() {
@@ -604,7 +613,7 @@ public final class FindOverlayView: NSView, NSTextFieldDelegate {
             drawLabel("H", in: r, font: chrome.uiFont(13, .semibold), color: color)
         }
         // Replace toggle
-        do {
+        if !l.toggle.isEmpty {
             let r = l.toggle
             var color = t.textMuted.nsColor
             if showReplace {

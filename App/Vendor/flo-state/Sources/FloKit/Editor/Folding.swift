@@ -21,6 +21,12 @@ enum HeadingSections {
         return (c == 32 || c == 9 || c == 13 || c == 12 || c == 11 || c == 0xA0 || c == 0x2028 || c == 0x2029 || c == 0xFEFF) ? n : 0
     }
 
+    static func properties(_ doc: Text) -> Fold? {
+        guard doc.lines > 2, doc.line(1).text == "---",
+              let end = (2..<doc.lines).first(where: { doc.line($0).text == "---" }) else { return nil }
+        return Fold(from: doc.line(1).to, to: doc.line(end).to)
+    }
+
     /// Foldable sections keyed by heading line number (1-based).
     static func all(_ doc: Text) -> [Int: Fold] {
         let u = doc.units
@@ -31,6 +37,7 @@ enum HeadingSections {
             depths[n] = depth(u, l, e)
         }
         var out: [Int: Fold] = [:]
+        out[1] = properties(doc)
         // stack of open headings (line, depth)
         var stack: [(Int, Int)] = []
         func close(_ line: Int, endLine: Int) {

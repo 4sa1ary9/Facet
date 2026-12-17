@@ -14,13 +14,34 @@ struct FacetApp: App {
         }
         .defaultSize(width: 1160, height: 760)
         .windowToolbarStyle(.unified)
+        .commands { WorkspaceCommands() }
         Window(Copy.today, id: "today") {
             TodayView(model: delegate.model)
                 .onAppear { delegate.model.start() }
         }
+        .defaultLaunchBehavior(.suppressed)
         .defaultSize(width: 460, height: 620)
         .windowToolbarStyle(.unified)
         Settings { Preferences(model: delegate.model) }
+    }
+}
+
+private struct WorkspaceCommands: Commands {
+    @FocusedValue(BrowserModel.self) private var model
+
+    var body: some Commands {
+        CommandMenu("笔记") {
+            Button("快速打开…") { model?.present(.notes) }.keyboardShortcut("o").disabled(model == nil)
+            Button("全文搜索…") { model?.present(.fullText) }.keyboardShortcut("f", modifiers: [.command, .shift]).disabled(model == nil)
+            Button("在笔记中查找…") { model?.find() }.keyboardShortcut("f").disabled(model?.file == nil)
+            Button("大纲…") { model?.present(.outline) }.keyboardShortcut("o", modifiers: [.command, .shift]).disabled(model?.file == nil)
+            Button("反向链接…") { model?.present(.backlinks) }.keyboardShortcut("l", modifiers: [.command, .shift]).disabled(model?.file == nil)
+            Divider()
+            Button("后退") { model?.navigate(backwards: true) }.keyboardShortcut("[").disabled(model?.canGoBack != true)
+            Button("前进") { model?.navigate(backwards: false) }.keyboardShortcut("]").disabled(model?.canGoForward != true)
+            Divider()
+            Button(Copy.save) { model?.save() }.keyboardShortcut("s").disabled(model?.editable != true)
+        }
     }
 }
 
@@ -34,7 +55,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var reopen: (() -> Void)?
 
     // 启动时就开始按时处理投递，不依赖「今天」窗口是否打开。
-    func applicationDidFinishLaunching(_ notification: Notification) { model.start() }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        model.openNote = { [weak self] file in
+            guard let self else { return }
+            reopen?()
+            browser.openNote(file)
+        }
+        model.start()
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         reopen?()
@@ -143,11 +171,15 @@ final class TodayModel {
         }
     }
 
+    var openNote: ((URL) -> Void)?
+
     func open(_ path: String) {
         do {
             guard path.lowercased().hasSuffix(".md") else { throw FacetError(Copy.openFailed) }
             let file = try Workspace(root).file(path)
-            if !NSWorkspace.shared.open(file) { message = Copy.openFailed }
+            if path.hasPrefix(".facet/") {
+                if !NSWorkspace.shared.open(file) { message = Copy.openFailed }
+            } else { openNote?(file) }
         } catch { message = Copy.openFailed }
     }
 

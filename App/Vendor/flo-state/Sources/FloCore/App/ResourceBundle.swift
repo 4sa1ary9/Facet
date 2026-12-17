@@ -5,7 +5,7 @@ import Foundation
 /// `Bundle.module` looks first); elsewhere fall back to `Bundle.module`.
 enum FloResources {
     static let bundle: Bundle = {
-        if let res = Bundle.main.resourceURL?.appendingPathComponent("FloStateNative_FloCore.bundle"),
+        if let res = Bundle.main.resourceURL?.appendingPathComponent("Facet_FloCore.bundle"),
            let b = Bundle(url: res) { return b }
         return Bundle.module
     }()

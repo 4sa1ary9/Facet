@@ -3,6 +3,7 @@ import GRDB
 import NaturalLanguage
 
 struct Document: Sendable {
+    let rowID: Int64
     let library: Library
     let relative: String
     let note: Note
@@ -57,6 +58,10 @@ public struct Index: Sendable {
     public private(set) var stats = IndexStats()
 
     public init(workspace url: URL, scope: String? = nil, databaseURL: URL? = nil) throws {
+        try self.init(workspace: url, scope: scope, databaseURL: databaseURL, reusing: nil)
+    }
+
+    package init(workspace url: URL, scope: String? = nil, databaseURL: URL? = nil, reusing previous: Index?) throws {
         let workspace = try Workspace(url)
         let rules = try workspace.select(scope)
         self.rules = rules
@@ -91,6 +96,9 @@ public struct Index: Sendable {
                 // 旧分块没有小节位置，也未索引决策字段，按文件重建。
                 try db.execute(sql: "ALTER TABLE chunk ADD COLUMN line INTEGER; DELETE FROM document")
             }
+        }
+        if let previous, previous.database.path == file.path {
+            documents = previous.documents
         }
         try refresh()
     }
@@ -141,8 +149,16 @@ public struct Index: Sendable {
                     let old = existing.removeValue(forKey: relative)
                     guard rules[library.id]!.contains(where: { $0.matches(relative) }) else { continue }
                     let note: Note
+                    let rowID: Int64
                     if let old, old["modified"] as Double == date, old["size"] as Int == size {
-                        note = try JSONDecoder().decode(Note.self, from: old["metadata"] as Data)
+                        rowID = old["id"]
+                        // 其他客户端也能更新索引，INSERT OR REPLACE 会分配新行号。
+                        if let cached = documents[library.id + "/" + relative], cached.rowID == rowID,
+                           cached.library.root == library.root {
+                            note = cached.note
+                        } else {
+                            note = try JSONDecoder().decode(Note.self, from: old["metadata"] as Data)
+                        }
                     } else {
                         let filename = url.deletingPathExtension().lastPathComponent
                         let markdown = Markdown(try String(contentsOf: url, encoding: .utf8), filename: filename,
@@ -151,20 +167,20 @@ public struct Index: Sendable {
                         try db.execute(sql: """
                             INSERT OR REPLACE INTO document(root,path,modified,size,metadata) VALUES (?,?,?,?,?)
                             """, arguments: [root, relative, date, size, try JSONEncoder().encode(note)])
-                        let id = db.lastInsertedRowID
+                        rowID = db.lastInsertedRowID
                         let title = ([note.title, filename] + note.aliases).flatMap(tokenizer.words).joined(separator: " ")
                         try autoreleasepool {
                             try markdown.chunks { section, block, body in
                                 let path = section?.path ?? []
                                 let heading = path.joined(separator: " › ")
-                                try insert.execute(arguments: [id, heading, section?.line, block, body])
+                                try insert.execute(arguments: [rowID, heading, section?.line, block, body])
                                 try index.execute(arguments: [db.lastInsertedRowID, title,
                                     path.flatMap(tokenizer.words).joined(separator: " "), tokenizer.words(body).joined(separator: " ")])
                             }
                         }
                         stats.updated += 1
                     }
-                    let doc = Document(library: library, relative: relative, note: note)
+                    let doc = Document(rowID: rowID, library: library, relative: relative, note: note)
                     docs[doc.path] = doc
                 }
                 if let failure { throw failure }

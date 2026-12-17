@@ -248,6 +248,18 @@ struct Planner {
             if n.name == "Blockquote" {
                 let first = doc.lineAt(n.from).number, last = doc.lineAt(n.to).number
                 for l in first...last { lines[l - 1].blockquoteDepth += 1 }
+                let header = doc.line(first)
+                if let match = header.text.firstMatch(of: #/^>\s*\[!([a-zA-Z-]+)\]\s+(?=\S)/#) {
+                    let kind = match.1.lowercased()
+                    for l in first...last { lines[l - 1].callout = kind }
+                    lines[last - 1].calloutEnd = true
+                    if !selectionSharesLine(header.from, header.to) {
+                        lines[first - 1].calloutTitle = true
+                        let title = header.from + match.0.utf16.count
+                        apply(header.from, title) { $0.hidden = .removed }
+                        apply(title, header.to) { $0.weight = 600; $0.color = .primary }
+                    }
+                }
             }
             return true
         })
@@ -304,6 +316,14 @@ struct Planner {
     mutating func hideRules() {
         tree.iterate(from: base, to: end, enter: { n, _ in
             switch n.name {
+            case "Paragraph":
+                // 题库等笔记的段尾块 ID 只在光标进入标记时显示。
+                let line = doc.lineAt(n.to)
+                if doc.units[line.from..<line.to].contains(94),
+                   let ids = line.text.firstMatch(of: #/(?:[ \t]+\^[A-Za-z0-9-]+)+[ \t]*$/#) {
+                    let start = line.to - ids.0.utf16.count
+                    if !selectionTouches(start, line.to) { apply(start, line.to) { $0.hidden = .removed } }
+                }
             case "StrongEmphasis", "Emphasis":
                 if !selectionSharesLine(n.from, n.to) {
                     for m in children(n, named: ["EmphasisMark"]) { apply(m.from, m.to) { $0.hidden = .removed } }
@@ -335,7 +355,15 @@ struct Planner {
                     for m in children(n, named: ["CodeMark", "CodeInfo"]) { apply(m.from, m.to) { $0.hidden = .transparent } }
                 }
             case "Blockquote":
-                if !selectionSharesLine(n.from, n.to) {
+                if lines[doc.lineAt(n.from).number - 1].callout != nil {
+                    for m in children(n, named: ["QuoteMark"]) {
+                        let line = doc.lineAt(m.from)
+                        if !selectionSharesLine(line.from, line.to) {
+                            let end = doc.char(at: m.to) == 32 ? m.to + 1 : m.to
+                            apply(m.from, end) { $0.hidden = .removed }
+                        }
+                    }
+                } else if !selectionSharesLine(n.from, n.to) {
                     for m in children(n, named: ["QuoteMark"]) { apply(m.from, m.to) { $0.hidden = .transparent } }
                 }
             case let s where s.hasPrefix("SetextHeading"):

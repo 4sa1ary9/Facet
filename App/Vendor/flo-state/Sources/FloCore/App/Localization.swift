@@ -6,7 +6,7 @@ import Foundation
 /// key falls back to the English key, so English needs no lookup table hits.
 public enum L10n {
     /// Where the tables come from. Tests may point this at one `<lang>.lproj`.
-    nonisolated(unsafe) public static var bundle: Bundle = FloResources.bundle
+    nonisolated(unsafe) public static var bundle: Bundle = FloResourcesProxy.url("zh-Hans.lproj").flatMap(Bundle.init(url:)) ?? FloResources.bundle
 
     /// Languages shipped (lproj names), English first.
     public static let languages = ["en", "zh-Hans", "fr", "es", "it", "ja", "de", "hi", "bn", "pt-BR", "pt-PT", "ru", "ur", "ar"]

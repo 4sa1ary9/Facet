@@ -2,6 +2,12 @@ import Foundation
 import GRDB
 
 public struct Hit: Encodable, Sendable {
+    // CLI 和 MCP 的 line 始终是小节起始行，工作台优先跳到题目块。
+    package func destinationLine(in index: Index) -> Int? {
+        guard let block else { return line }
+        return index.documents[path]?.note.blocks.first { $0.id == block }?.line ?? line
+    }
+
     public let library: String
     public let path: String
     public let title: String
@@ -58,7 +64,12 @@ extension Index {
         return try ranked(query, limit: limit, allowed: allowed, single: single, unique: false)
     }
 
-    func ranked(_ query: String, limit: Int, allowed: [Document], single: Bool, unique: Bool) throws -> [Hit] {
+    package func searchBody(_ query: String, limit: Int) throws -> [Hit] {
+        try ranked(query, limit: limit, allowed: Array(documents.values), single: false, unique: false, bodyOnly: true)
+    }
+
+    func ranked(_ query: String, limit: Int, allowed: [Document], single: Bool, unique: Bool,
+                bodyOnly: Bool = false) throws -> [Hit] {
         guard (1...100).contains(limit) else { throw FacetError("limit 必须介于 1 到 100 之间。") }
         let terms = Tokenizer().words(query)
         guard !terms.isEmpty else { throw FacetError("query 不能为空，请输入有效检索词。") }
@@ -74,14 +85,18 @@ extension Index {
             var seen = Set<Int64>()
             var counts: [String: Int] = [:]
             for match in matches where chosen.count < limit {
+                // 标题和别名被写入每个分块，工作台的全文结果必须能定位到正文。
+                let expression = bodyOnly ? "body : (\(match))" : match
+                let exactFirst = bodyOnly ? "instr(lower(c.body), lower(?)) > 0 DESC," : ""
+                let arguments: StatementArguments = bodyOnly ? [expression, query, query] : [expression, query]
                 let rows = try Row.fetchCursor(db, sql: """
                     SELECT d.root, d.path, c.* FROM search JOIN chunk c ON c.id = search.rowid
                     JOIN document d ON d.id = c.document WHERE search MATCH ?
-                    ORDER BY bm25(search, 3, 2, 1) * CASE
+                    ORDER BY \(exactFirst) bm25(search, 3, 2, 1) * CASE
                         WHEN instr(c.heading, '关联索引') THEN 0.8
                         WHEN instr(lower(c.body), lower(?)) THEN 1.06
                         ELSE 1 END, c.id
-                    """, arguments: [match, query])
+                    """, arguments: arguments)
                 var extra: [(Document, Row)] = []
                 while let row = try rows.next() {
                     guard let doc = byRoot[row["root"] as String]?[row["path"] as String],
@@ -102,7 +117,7 @@ extension Index {
                 let at = body.range(of: query, options: .caseInsensitive)?.lowerBound
                     ?? terms.compactMap { body.range(of: $0, options: .caseInsensitive)?.lowerBound }.min()
                     ?? body.startIndex
-                let start = body.index(at, offsetBy: -64, limitedBy: body.startIndex) ?? body.startIndex
+                let start = body.index(at, offsetBy: bodyOnly ? -22 : -64, limitedBy: body.startIndex) ?? body.startIndex
                 return Hit(library: doc.library.id, path: doc.path, title: doc.note.title,
                            heading: row["heading"], line: row["line"], block: row["block"], snippet: String(body[start...].prefix(320)))
             }

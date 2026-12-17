@@ -287,15 +287,13 @@ public enum FindCount {
     /// `computeMatchInfo`.
     public static func matchInfo(_ state: EditorState, _ query: String, headingsOnly: Bool = false) -> Info? {
         if query.isEmpty { return nil }
-        let head = state.selection.main.head
+        let selection = state.selection.main
         var total = 0, current = 0
         var c = SearchCursor(state.doc, query, headingsOnly: headingsOnly)
         while let m = c.next() {
             total += 1
-            if current == 0 && m.from <= head && m.to >= head { current = total }
-            else if current == 0 && m.from > head { current = total }
+            if m.from == selection.from && m.to == selection.to { current = total }
         }
-        if total > 0 && current == 0 { current = 1 }
         return Info(current: current, total: total)
     }
 

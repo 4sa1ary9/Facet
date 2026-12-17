@@ -27,7 +27,6 @@ final class FloLayoutFragment: NSTextLayoutFragment {
         }
         let theme = editor.theme
         let lineBox = para.length > 0 ? para.attribute(.floLine, at: 0, effectiveRange: nil) as? LineBox : nil
-        let frame = CGRect(origin: point, size: layoutFragmentFrame.size)
         let ctx = NSGraphicsContext(cgContext: context, flipped: true)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = ctx
@@ -50,7 +49,24 @@ final class FloLayoutFragment: NSTextLayoutFragment {
                 fillRounded(rect, radius: 0.4 * theme.rem, top: first, bottom: last, color: theme.codeBackground)
             default: break
             }
-            if ls.blockquoteDepth > 0 {
+            if let kind = ls.callout {
+                let color: NSColor
+                let symbol: String
+                switch kind {
+                case "tip", "success": (color, symbol) = (.systemTeal, "lightbulb.fill")
+                case "warning", "caution": (color, symbol) = (.systemOrange, "exclamationmark.triangle.fill")
+                case "failure", "danger", "error": (color, symbol) = (.systemRed, "xmark.circle.fill")
+                case "example", "important": (color, symbol) = (.systemPurple, "bookmark.fill")
+                case "question": (color, symbol) = (.systemOrange, "questionmark.circle.fill")
+                default: (color, symbol) = (.systemBlue, "info.circle.fill")
+                }
+                let rect = CGRect(x: columnLeft, y: point.y, width: columnRight - columnLeft, height: layoutFragmentFrame.height)
+                fillRounded(rect, radius: 8, top: ls.calloutTitle, bottom: ls.calloutEnd, color: color.withAlphaComponent(0.08))
+                if ls.calloutTitle, let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
+                    let config = NSImage.SymbolConfiguration(paletteColors: [color])
+                    icon.withSymbolConfiguration(config)?.draw(in: CGRect(x: columnLeft + 16, y: top + 4, width: 16, height: 16))
+                }
+            } else if ls.blockquoteDepth > 0 {
                 // border widths snap down to device pixels (2x)
                 let w = (0.3 * theme.baseSize * 2).rounded(.down) / 2
                 theme.blockquoteBar.setFill()
@@ -102,9 +118,9 @@ final class FloLayoutFragment: NSTextLayoutFragment {
             let trailingX = box.trailing ? self.charOrigin(range.location + 1, origin: point)?.x : nil
             self.drawWidget(box, at: origin, lineLeft: columnLeft, theme: theme, trailingX: trailingX)
         }
-        // heading fold chevron (heading-fold.ts): only while the line is hovered
+        // 折叠时始终显示展开入口。
         if para.length > 0, let folded = (para.attribute(.floFoldToggle, at: 0, effectiveRange: nil) as? NSNumber)?.boolValue,
-           let line = lineBox?.lineNumber, editor.hoverLine == line,
+           let line = lineBox?.lineNumber, folded || editor.hoverLine == line,
            let box = chevronBox(origin: point, columnLeft: columnLeft, em: editor.headingFontSize(line), theme: theme) {
             let em = box.width
             let w = 0.34 * em, h = 0.52 * em
@@ -120,6 +136,10 @@ final class FloLayoutFragment: NSTextLayoutFragment {
             let color = editor.hoverChevron ? theme.foreground : theme.mutedColor.withAlphaComponent(theme.mutedColor.alphaComponent * 0.75)
             color.setFill()
             tri.fill()
+            if line == 1, folded, para.string.hasPrefix("---") {
+                ("笔记属性" as NSString).draw(at: CGPoint(x: columnLeft + 54, y: box.midY - 8),
+                    withAttributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: theme.mutedColor])
+            }
         }
         para.enumerateAttribute(.floHeadingHash, in: NSRange(location: 0, length: para.length)) { v, range, _ in
             guard let visible = v as? Bool, visible, let origin = self.charOrigin(range.location, origin: point) else { return }

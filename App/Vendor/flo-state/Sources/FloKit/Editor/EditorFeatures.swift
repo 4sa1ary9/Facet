@@ -47,7 +47,7 @@ public final class EditorFeatures {
         pendingTransactions.removeAll()
         if completion.open != nil || !completion.active.isInactive { closeCompletion() }
         if searchPanelOpen { editor.textView.needsDisplay = true }
-        if isFindOpen { findOverlayIfCreated?.refreshCounter(); updateOverview() }
+        if isFindOpen { updateOverview(); findOverlayIfCreated?.refreshCounter() }
     }
 
     /// Frontmatter paste hook: the clipboard's frontmatter; return true when the
@@ -80,6 +80,7 @@ public final class EditorFeatures {
     }
     var findOverlayIfCreated: FindOverlayView?
     var overview: FindOverviewView?
+    var matches: FindMatches?
 
     func ensureFindOverlay() -> FindOverlayView {
         if let o = findOverlayIfCreated { return o }
@@ -106,7 +107,7 @@ public final class EditorFeatures {
         pendingTransactions.removeAll()
         if !bufferTransactions { completionTransactions(trs) }
         if searchPanelOpen { editor.textView.needsDisplay = true }
-        if isFindOpen { findOverlayIfCreated?.refreshCounter(); updateOverview() }
+        if isFindOpen { updateOverview(); findOverlayIfCreated?.refreshCounter() }
     }
 
     // MARK: key routing

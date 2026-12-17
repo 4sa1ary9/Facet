@@ -4,7 +4,13 @@ import FloCore
 /// Concrete fonts, colours and metrics for the editor, resolved the way the
 /// web app's CSS resolves them (see prosemark-theme.css, App.css, settings).
 public final class EditorTheme {
-    public var baseSize: CGFloat
+    public var baseSize: CGFloat {
+        didSet {
+            let body = font(size: baseSize, weight: 400, mono: false)
+            ch = ("0" as NSString).size(withAttributes: [.font: body]).width
+            spaceWidth = (" " as NSString).size(withAttributes: [.font: body]).width
+        }
+    }
     public var lineHeight: CGFloat          // multiplier
     public var headingSpaceBefore: CGFloat  // px added to the 1rem heading top padding
     public var headingSpaceAfter: CGFloat

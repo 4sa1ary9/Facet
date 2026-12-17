@@ -124,7 +124,18 @@ extension EditorFeatures {
 
     func updateOverview() {
         let show = isFindOpen && !storeQuery.isEmpty
-        guard show, let host = editor.scrollView.superview else { overview?.isHidden = true; return }
+        guard show else {
+            matches = nil
+            overview?.matches = nil
+            overview?.isHidden = true
+            return
+        }
+        let state = editor.state
+        if matches?.document !== state.doc || matches?.query.search != searchQuery.search
+            || matches?.query.headingsOnly != searchQuery.headingsOnly {
+            matches = FindMatches(state.doc, searchQuery)
+        }
+        guard let matches, let host = editor.scrollView.superview else { return }
         let v: FindOverviewView
         if let o = overview { v = o } else {
             v = FindOverviewView(); v.features = self; overview = v
@@ -134,8 +145,8 @@ extension EditorFeatures {
         let f = editor.scrollView.frame
         // absolute right-1 top-0 bottom-0 w-[6px]
         v.frame = NSRect(x: f.maxX - 4 - 6, y: f.minY, width: 6, height: f.height)
-        v.matches = FindCount.collect(editor.state, storeQuery, headingsOnly: Self.findHeadingsOnly)
-        v.isHidden = v.matches == nil || v.matches!.ranges.isEmpty
+        v.matches = (matches.ranges, matches.selected(state.selection.main) ?? -1, max(1, state.doc.length))
+        v.isHidden = matches.ranges.isEmpty
         v.needsDisplay = true
     }
 }
@@ -200,7 +211,7 @@ public final class FindOverviewView: NSView {
         if track == 0 { return [] }
         var seen = Set<Int>()
         var out: [(Int, CGFloat, Bool)] = []
-        for (i, r) in m.ranges.enumerated() {
+        for (i, r) in m.ranges.prefix(5000).enumerated() {
             let top = (Double(r.from) / Double(m.docLength) * Double(track)).rounded(.toNearestOrAwayFromZero)
             let active = i == m.activeIndex
             if !active && seen.contains(Int(top)) { continue }
@@ -436,15 +447,12 @@ public final class FindOverlayView: NSView, NSTextFieldDelegate {
 
     // MARK: counter
 
-    var matchInfo: FindCount.Info? {
-        guard isOpen, let c = editor else { return nil }
-        return FindCount.matchInfo(c.state, query, headingsOnly: EditorFeatures.findHeadingsOnly)
-    }
-    /// The counter text, nil when hidden.
     public var counterText: String? {
-        guard let m = matchInfo, !query.isEmpty else { return nil }
-        if m.total == 0 { return L("No matches") }
-        return m.current == 0 ? "共 \(m.total) 处" : "\(m.current)/\(m.total)"
+        guard isOpen, let editor, let matches = editor.features.matches else { return nil }
+        let total = matches.ranges.count
+        if total == 0 { return L("No matches") }
+        guard let index = matches.selected(editor.state.selection.main) else { return "共 \(total) 处" }
+        return "\(index + 1)/\(total)"
     }
     private var cachedCounter: String?
     func refreshCounter() {

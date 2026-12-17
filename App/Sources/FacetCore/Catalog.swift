@@ -43,6 +43,9 @@ public struct Connections: Encodable, Sendable {
         public let path: String
         public let anchor: String?
         public let embed: Bool
+        // 仅供工作台定位，保持 CLI 和 MCP 的 links 输出不变。
+        let sourceLine: Int
+        enum CodingKeys: CodingKey { case path, anchor, embed }
     }
     public internal(set) var outgoing: [Edge] = []
     public internal(set) var incoming: [Edge] = []

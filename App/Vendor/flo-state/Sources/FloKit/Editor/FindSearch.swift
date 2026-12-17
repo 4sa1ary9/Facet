@@ -280,40 +280,19 @@ public struct FindQuery: Equatable {
     }
 }
 
-/// The overlay's counter and the scrollbar overview (raw query, not unquoted).
-public enum FindCount {
-    public struct Info: Equatable { public var current: Int; public var total: Int }
+/// 计数和滚动条共用匹配结果。移动光标只需更新选中项。
+struct FindMatches {
+    weak var document: Text?
+    let query: FindQuery
+    let ranges: [SearchMatch]
 
-    /// `computeMatchInfo`.
-    public static func matchInfo(_ state: EditorState, _ query: String, headingsOnly: Bool = false) -> Info? {
-        if query.isEmpty { return nil }
-        let selection = state.selection.main
-        var total = 0, current = 0
-        var c = SearchCursor(state.doc, query, headingsOnly: headingsOnly)
-        while let m = c.next() {
-            total += 1
-            if m.from == selection.from && m.to == selection.to { current = total }
-        }
-        return Info(current: current, total: total)
+    init(_ document: Text, _ query: FindQuery) {
+        self.document = document
+        self.query = query
+        ranges = query.matchAll(document) ?? []
     }
 
-    public static let maxOverviewMatches = 5000
-
-    /// `collectMatches`.
-    public static func collect(_ state: EditorState, _ query: String, headingsOnly: Bool = false) -> (ranges: [SearchMatch], activeIndex: Int, docLength: Int)? {
-        if query.isEmpty { return nil }
-        let head = state.selection.main.head
-        var ranges: [SearchMatch] = []
-        var active = -1
-        var c = SearchCursor(state.doc, query, headingsOnly: headingsOnly)
-        while let m = c.next() {
-            let idx = ranges.count
-            ranges.append(m)
-            if active == -1 && m.from <= head && m.to >= head { active = idx }
-            else if active == -1 && m.from > head { active = idx }
-            if ranges.count >= maxOverviewMatches { break }
-        }
-        if !ranges.isEmpty && active == -1 { active = 0 }
-        return (ranges, active, max(1, state.doc.length))
+    func selected(_ selection: SelectionRange) -> Int? {
+        ranges.firstIndex { $0.from == selection.from && $0.to == selection.to }
     }
 }

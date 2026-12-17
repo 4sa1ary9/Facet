@@ -42,7 +42,17 @@ package struct Markdown {
     private let fields: String
     let note: Note
     package let bodyStart: Int
-    package var headings: [Heading] { note.headings }
+    // 面试题用块 ID 标记，项目题已有三级标题，无需重复列出。
+    package var navigation: [Heading] {
+        var rows = note.headings
+        if bodyStart > 0 { rows.insert(Heading(level: 1, path: ["笔记属性"], line: 0, end: bodyStart), at: 0) }
+        for block in note.blocks where block.id.hasPrefix("q-") && !block.question.isEmpty {
+            let parent = note.headings.last { $0.line <= block.line && block.line < $0.end }
+            rows.append(Heading(level: (parent?.level ?? 0) + 1, path: (parent?.path ?? []) + [block.question],
+                                line: block.line, end: block.end))
+        }
+        return rows.sorted { $0.line < $1.line }
+    }
 
     package init(_ source: String, filename: String, record: Bool = false) {
         var lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")

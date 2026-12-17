@@ -51,8 +51,8 @@ enum PickerMode: String, CaseIterable {
         switch self {
         case .notes: "搜索文件名、标题或别名"
         case .fullText: "搜索所有知识库的内容"
-        case .outline: "筛选当前笔记的标题"
-        case .backlinks: "筛选链接到这里的笔记"
+        case .outline: "筛选标题或题目"
+        case .backlinks: "筛选引用笔记、章节或题目"
         }
     }
 }
@@ -75,6 +75,7 @@ struct LinkPicker: View {
     let mode: PickerMode
     @FocusState private var focused: Bool
     @State private var query = ""
+    @State private var selection: TextSelection?
     @State private var selected = 0
     @State private var items = [ResultRow]()
     @State private var loading = false
@@ -86,9 +87,9 @@ struct LinkPicker: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(mode.prompt, text: $query)
+                TextField(mode.prompt, text: $query, selection: $selection)
                     .textFieldStyle(.plain).font(.title3).focused($focused)
-                    .onSubmit { if items.indices.contains(selected) { choose(items[selected]) } }
+                    .onSubmit { if !loading, items.indices.contains(selected) { choose(items[selected]) } }
                 if loading { ProgressView().controlSize(.small) }
                 Button("关闭", systemImage: "xmark.circle.fill") { model.picker = nil }
                     .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary).help("关闭 (Esc)")
@@ -103,17 +104,23 @@ struct LinkPicker: View {
             }
             .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 14).padding(.bottom, 10)
             Divider()
-            results
+            results.disabled(loading)
             Divider()
             HStack {
-                Text(mode == .notes && term.isEmpty && !model.recent.isEmpty ? "最近打开" : mode.rawValue)
+                Text(footer)
                 Spacer()
                 Text("↑ ↓ 选择     ↩ 打开     esc 关闭")
             }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 8)
         }
         .task(id: [mode.rawValue, term, String(model.revision), model.path ?? ""]) { await search() }
         .defaultFocus($focused, true, priority: .userInitiated)
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            if mode == .fullText, let last = model.lastSearch {
+                query = last.term
+                selection = TextSelection(range: query.startIndex..<query.endIndex)
+            }
+        }
         .onChange(of: mode) { old, new in
             if old == .outline || new == .outline || old == .backlinks || new == .backlinks { query = "" }
             focused = true
@@ -133,7 +140,7 @@ struct LinkPicker: View {
                         let item = items[i]
                         Button { choose(item) } label: {
                             VStack(alignment: .leading, spacing: 3) {
-                                highlight(item.title).fontWeight(.medium).lineLimit(1)
+                                highlight(item.title).fontWeight(.medium).lineLimit(mode == .outline ? 2 : 1)
                                 if let snippet = item.snippet {
                                     highlight(snippet.replacing("\n", with: " ")).lineLimit(2).font(.callout)
                                 }
@@ -161,14 +168,21 @@ struct LinkPicker: View {
                 }
             }
             .onChange(of: selected) { reader.scrollTo(selected) }
-            .onChange(of: items.isEmpty) { if !items.isEmpty { reader.scrollTo(0, anchor: .top) } }
+            .onChange(of: term) { reader.scrollTo(0, anchor: .top) }
+            .onChange(of: items.isEmpty) { if !items.isEmpty { reader.scrollTo(selected, anchor: selected == 0 ? .top : .center) } }
         }
+    }
+
+    private var footer: String {
+        if mode == .notes && term.isEmpty && model.recent.contains(where: { $0 != model.path }) { return "最近打开" }
+        if items.isEmpty { return mode.rawValue }
+        return "\(mode.rawValue)   \(selected + 1) / \(items.count)"
     }
 
     private var emptyMessage: String {
         if model.refreshing && model.index == nil { return "正在建立索引…" }
         if mode == .fullText && term.isEmpty { return "输入关键词搜索正文" }
-        if mode == .outline { return term.isEmpty ? "这篇笔记没有标题" : "没有匹配的标题" }
+        if mode == .outline { return term.isEmpty ? "这篇笔记没有标题或题目" : "没有匹配的标题或题目" }
         if mode == .backlinks && term.isEmpty { return "还没有其他笔记链接到这里" }
         return "没有匹配的笔记"
     }
@@ -183,42 +197,56 @@ struct LinkPicker: View {
     }
 
     private func search() async {
-        selected = 0
-        items = []
         error = nil
         loading = true
         defer { if !Task.isCancelled { loading = false } }
-        if mode == .notes && term.isEmpty {
-            items = model.recent.compactMap { model.notes[$0] }.map(ResultRow.note)
-            if items.isEmpty { items = model.destinations.lazy.filter(\.isNote).prefix(60).map(ResultRow.note) }
-            return
+        var rows = [ResultRow]()
+        var initial = 0
+        switch mode {
+        case .notes where term.isEmpty:
+            rows = model.recent.filter { $0 != model.path }.compactMap { model.notes[$0] }.map(ResultRow.note)
+            if rows.isEmpty { rows = model.destinations.lazy.filter { $0.isNote && $0.path != model.path }.prefix(60).map(ResultRow.note) }
+        case .outline:
+            guard let path = model.path else { return }
+            let headings = await model.outline()
+            guard !Task.isCancelled else { return }
+            rows = headings.compactMap { heading in
+                guard let title = heading.path.last, term.isEmpty || title.localizedCaseInsensitiveContains(term) else { return nil }
+                let parent = term.isEmpty ? "" : heading.path.dropLast().last ?? ""
+                return ResultRow(title: title, detail: parent, path: path, line: heading.line,
+                                 level: term.isEmpty ? heading.level - 1 : 0)
+            }
+            if term.isEmpty {
+                let top = model.editor.readingLine
+                initial = rows.lastIndex { ($0.line ?? 0) <= top } ?? 0
+            }
+        case .backlinks:
+            let matcher = FuzzyMatcher(term)
+            rows = model.backlinks.compactMap { ref in
+                guard let item = model.notes[ref.path] else { return nil }
+                if !term.isEmpty, item.matchScore(term, fuzzy: matcher.score) == nil,
+                   matcher.score(ref.context ?? "") == nil { return nil }
+                let context = ref.context == item.title ? nil : ref.context
+                return ResultRow(title: item.title, detail: "\(item.path) · 第 \(ref.line + 1) 行",
+                                 path: item.path, line: ref.line, snippet: context)
+            }
+        case .notes, .fullText:
+            do { rows = try await Self.lookup(mode, term, model.destinations, model.index) }
+            catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            if mode == .fullText, let last = model.lastSearch, last.term == term {
+                initial = rows.firstIndex { $0.path == last.path && $0.line == last.line } ?? 0
+            }
         }
-        let candidates = mode == .backlinks ? model.backlinks : model.destinations
-        let text = mode == .outline ? model.editor.text : ""
-        do {
-            let rows = try await Self.lookup(mode, term, candidates, model.index, model.path, text)
-            if !Task.isCancelled { items = rows }
-        } catch {
-            if !Task.isCancelled { self.error = error.localizedDescription }
-        }
+        guard !Task.isCancelled else { return }
+        selected = initial
+        items = rows
     }
 
     @concurrent private static func lookup(_ mode: PickerMode, _ term: String, _ candidates: [LinkDestination],
-                                           _ index: FacetCore.Index?, _ path: String?, _ text: String) async throws -> [ResultRow] {
-        switch mode {
-        case .notes, .backlinks:
-            return BrowserModel.matches(term, in: candidates, limit: mode == .notes ? 60 : candidates.count).map(ResultRow.note)
-        case .outline:
-            guard let path else { return [] }
-            let page = Markdown(text, filename: path)
-            var rows = page.headings.map { heading in
-                ResultRow(title: heading.path.last ?? "", detail: "", path: path, line: heading.line, level: heading.level - 1)
-            }
-            if page.bodyStart > 0 {
-                rows.insert(ResultRow(title: "笔记属性", detail: "", path: path, line: 0), at: 0)
-            }
-            return rows.filter { term.isEmpty || $0.title.localizedCaseInsensitiveContains(term) }
-        case .fullText:
+                                           _ index: FacetCore.Index?) async throws -> [ResultRow] {
+        if mode == .notes {
+            return BrowserModel.matches(term, in: candidates, limit: 60).map(ResultRow.note)
+        } else {
             guard !term.isEmpty, let index else { return [] }
             try await Task.sleep(for: .milliseconds(160))
             return try index.searchBody(term, limit: 40).map { hit in
@@ -231,8 +259,14 @@ struct LinkPicker: View {
     }
 
     private func choose(_ item: ResultRow) {
+        focused = false
         model.picker = nil
-        if model.open(item.path, line: item.line), let snippet = item.snippet {
+        if mode == .notes, term.isEmpty {
+            model.resume(item.path)
+            return
+        }
+        if model.open(item.path, line: item.line), mode == .fullText, let snippet = item.snippet {
+            model.lastSearch = (term, item.path, item.line)
             model.editor.revealMatch(term, in: snippet, startingAt: item.line ?? 0)
         }
     }

@@ -59,9 +59,13 @@ struct WorkspaceView: View {
         .focusedSceneValue(model)
         .windowDismissBehavior(model.modified ? .disabled : .automatic)
         .onChange(of: model.picker) { _, mode in
-            guard mode == nil, model.file != nil, !model.editor.features.isFindOpen else { return }
-            let view = model.editor.textView
-            view.window?.makeFirstResponder(view)
+            guard mode == nil else { return }
+            // 回车提交后 SwiftUI 还会结束搜索框的编辑，等它释放焦点再交给正文。
+            DispatchQueue.main.async {
+                guard model.picker == nil, model.file != nil, !model.editor.features.isFindOpen else { return }
+                let view = model.editor.textView
+                view.window?.makeFirstResponder(view)
+            }
         }
         .onAppear(perform: model.start)
         .onDisappear(perform: model.stop)
@@ -110,7 +114,7 @@ struct WorkspaceView: View {
                     if !recent.isEmpty {
                         Text("最近打开").font(.headline).foregroundStyle(.secondary).padding(.top, 12)
                         ForEach(recent, id: \.path) { item in
-                            Button { model.open(item.path) } label: {
+                            Button { model.resume(item.path) } label: {
                                 HStack(spacing: 12) {
                                     Image(systemName: "doc.text").foregroundStyle(.secondary)
                                     VStack(alignment: .leading, spacing: 3) {
@@ -119,6 +123,9 @@ struct WorkspaceView: View {
                                             .lineLimit(1).truncationMode(.middle)
                                     }
                                     Spacer()
+                                    if let line = model.readingLines[item.path] {
+                                        Text("读到第 \(line + 1) 行").font(.caption).foregroundStyle(.secondary)
+                                    }
                                 }.contentShape(Rectangle())
                             }.buttonStyle(.plain).help(item.path)
                         }
@@ -151,6 +158,9 @@ struct WorkspaceView: View {
             Menu("更多", systemImage: "ellipsis.circle") {
                 Button("在笔记中查找", systemImage: "text.magnifyingglass", action: model.find).disabled(model.file == nil)
                 Button("全文搜索", systemImage: "magnifyingglass") { model.present(.fullText) }
+                Menu("正文字号（\(model.textSize)）", systemImage: "textformat.size") {
+                    TextSizeCommands(model: model)
+                }
                 Divider()
                 Button("在访达中显示", systemImage: "folder") {
                     if let file = model.file { NSWorkspace.shared.activateFileViewerSelecting([file]) }

@@ -13,16 +13,56 @@ final class BrowserModel {
     private(set) var refreshing = false
     private(set) var revision = 0
     private(set) var destinations = [LinkDestination]()
-    private(set) var backlinks = [LinkDestination]()
+    private(set) var backlinks = [FacetCore.Index.Reference]()
+    @ObservationIgnored private var outlineTask: Task<[Heading], Never>?
+
+    func outline() async -> [Heading] {
+        guard let path else { return [] }
+        if let outlineTask { return await outlineTask.value }
+        // 使用编辑器中的正文，包含尚未保存的标题。筛选和再次打开大纲共用同一次解析。
+        let task = Task.detached(priority: .userInitiated) { [text = editor.text] in
+            Markdown(text, filename: path).navigation
+        }
+        outlineTask = task
+        return await task.value
+    }
     var message: String?
     private let root: URL
     private var original = Data()
     @ObservationIgnored private var savedUnits = [UInt16]()
     private(set) var recent = [String]()
+    private(set) var readingLines = [String: Int]()
     var expanded = Set<String>()
     private var recentKey: String { "recent:" + root.path }
+    private var readingKey: String { "reading:" + root.path }
+    private(set) var textSize = UserDefaults.standard.object(forKey: "textSize") as? Int ?? 16
+
+    func resizeText(by step: Int) {
+        guard !editor.textView.hasMarkedText() else { return }
+        if editor.editingTableCell { editor.textView.window?.makeFirstResponder(editor.textView) }
+        textSize = step == 0 ? 16 : min(26, max(12, textSize + step))
+        editor.setTextSize(CGFloat(textSize))
+        UserDefaults.standard.set(textSize, forKey: "textSize")
+    }
+
+    func rememberReadingLine() {
+        guard let path, recent.contains(path), !modified else { return }
+        let line = editor.readingLine
+        readingLines[path] = line > 0 ? line : nil
+        UserDefaults.standard.set(readingLines, forKey: readingKey)
+    }
+
+    func resume(_ path: String) {
+        guard open(path), let line = readingLines[path] else { return }
+        // 首次从首页打开时，等窗口结束布局再定位，避免初始滚动覆盖阅读位置。
+        DispatchQueue.main.async {
+            guard self.path == path else { return }
+            self.editor.revealLine(line)
+        }
+    }
     private(set) var notes = [String: LinkDestination]()
     var picker: PickerMode?
+    @ObservationIgnored var lastSearch: (term: String, path: String, line: Int?)?
     var title: String {
         guard let path else { return "Facet" }
         return notes[path]?.title ?? file?.deletingPathExtension().lastPathComponent ?? "Facet"
@@ -47,7 +87,7 @@ final class BrowserModel {
 
     struct Visit {
         let path: String
-        let y: CGFloat
+        let anchor: (offset: Int, dy: CGFloat)?
         let caret: Int
         let propertiesFolded: Bool
     }
@@ -61,18 +101,19 @@ final class BrowserModel {
     }
     private var visit: Visit? {
         guard let path else { return nil }
-        return Visit(path: path, y: editor.scrollView.contentView.bounds.minY,
+        return Visit(path: path, anchor: editor.scrollAnchor(),
                      caret: editor.textView.selectedRange().location, propertiesFolded: editor.propertiesFolded)
     }
 
     @ObservationIgnored lazy var editor: EditorController = {
-        let editor = EditorController(theme: EditorTheme(baseSize: 16, fontFamilies: [], foreground: .labelColor,
+        let editor = EditorController(theme: EditorTheme(baseSize: CGFloat(textSize), fontFamilies: [], foreground: .labelColor,
             headingColor: .labelColor, subheadingColor: .labelColor, background: .textBackgroundColor))
         editor.topInset = 20
         editor.textView.checksSpelling = false
         editor.textView.isEditable = false
         editor.onDocChanged = { [weak self] state in
             guard let self, self.editable else { return }
+            self.outlineTask = nil
             let changed = state.doc.units != self.savedUnits
             if self.modified != changed { self.modified = changed }
         }
@@ -93,6 +134,7 @@ final class BrowserModel {
         do {
             libraries = try Workspace(root).libraries
             recent = UserDefaults.standard.stringArray(forKey: recentKey) ?? []
+            readingLines = UserDefaults.standard.dictionary(forKey: readingKey) as? [String: Int] ?? [:]
             library = libraries.first { recent.first?.hasPrefix($0.id + "/") == true } ?? libraries.first
         } catch { message = error.localizedDescription }
     }
@@ -135,6 +177,7 @@ final class BrowserModel {
     }
 
     func stop() {
+        rememberReadingLine()
         guard let stream else { return }
         FSEventStreamStop(stream)
         FSEventStreamInvalidate(stream)
@@ -211,8 +254,7 @@ final class BrowserModel {
         backlinks = []
         guard let index, let path else { return }
         do {
-            let sources = Set(try index.links(path).incoming.map(\.path)).subtracting([path])
-            backlinks = sources.sorted().compactMap { notes[$0] }
+            backlinks = try index.references(to: path)
         } catch { message = error.localizedDescription }
     }
 
@@ -240,6 +282,7 @@ final class BrowserModel {
 
     func select(_ library: FacetCore.Library) {
         guard library.id != self.library?.id, canLeave() else { return }
+        rememberReadingLine()
         if let visit { back.append(visit) }
         forward.removeAll()
         clear(library)
@@ -252,6 +295,7 @@ final class BrowserModel {
         editable = false
         editor.textView.isEditable = false
         editor.features.closeFind()
+        outlineTask = nil
         editor.load("")
         savedUnits = []
         original = Data()
@@ -324,22 +368,22 @@ final class BrowserModel {
     }
 
     private func restore(_ position: Visit) {
-        let y = position.y
         if position.propertiesFolded != editor.propertiesFolded, editor.state.doc.line(1).text == "---" {
             editor.toggleFold(line: 1)
         }
         if position.caret <= editor.state.doc.length {
             editor.textView.setSelectedRange(NSRange(location: position.caret, length: 0))
         }
-        let scroll = editor.scrollView
-        scroll.contentView.scroll(to: CGPoint(x: 0, y: max(0, min(y, editor.textView.frame.height - scroll.contentSize.height))))
-        scroll.reflectScrolledClipView(scroll.contentView)
+        if let anchor = position.anchor, anchor.offset <= editor.state.doc.length {
+            editor.restoreScrollAnchor(anchor)
+        } else { editor.scrollView.contentView.scroll(to: .zero) }
     }
 
     @discardableResult
     private func load(_ data: Data, url: URL, library: FacetCore.Library, restoring position: Visit?) throws -> Bool {
         guard let text = String(data: data, encoding: .utf8) else { throw FacetError("无法按 UTF-8 读取笔记。") }
         guard canLeave() else { return false }
+        if file != url { rememberReadingLine() }
         self.library = library
         file = url
         var folder = url.deletingLastPathComponent()
@@ -349,6 +393,7 @@ final class BrowserModel {
         }
         editor.workspaceRoot = library.root.path
         editor.features.closeFind()
+        outlineTask = nil
         editor.load(text, documentPath: url.path, foldProperties: position?.propertiesFolded ?? true)
         original = data
         savedUnits = editor.state.doc.units
@@ -362,6 +407,7 @@ final class BrowserModel {
             recent.removeAll { $0 == path }
             recent.insert(path, at: 0)
             recent = Array(recent.prefix(12))
+            readingLines = readingLines.filter { recent.contains($0.key) }
             UserDefaults.standard.set(recent, forKey: recentKey)
         }
         return true

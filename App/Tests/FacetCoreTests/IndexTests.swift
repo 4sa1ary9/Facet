@@ -85,6 +85,23 @@ struct IndexTests {
             #expect(hit.block == "q-cache")
             #expect(hit.line == 1 && hit.destinationLine(in: index) == 2)
             #expect(try index.links("career/qbank.md").outgoing.first?.anchor == "^p-speed")
+            let source = try index.read("career/qbank.md").markdown
+            let outline = Markdown(source, filename: "qbank").navigation
+            #expect(outline.map(\.line) == [0, 1, 2, 8])
+            #expect(outline[2].path == ["题库", "大模型", "如何减少推理开销？"])
+            let reference = try #require(index.references(to: "career/pbank.md").first)
+            #expect(reference.line == 2 && reference.context == "如何减少推理开销？")
+        }
+    }
+
+    @Test func projectReferenceOpensQuestion() throws {
+        try withWorkspace { root, db in
+            let file = root.appendingPathComponent("artificial-intelligence/career/pbank.md")
+            let source = try String(contentsOf: file, encoding: .utf8)
+            try (source + "\n**知识点**：[[qbank]]\n").write(to: file, atomically: true, encoding: .utf8)
+            let index = try Index(workspace: root, scope: "artificial-intelligence:career", databaseURL: db)
+            let ref = try #require(index.references(to: "career/qbank.md").first)
+            #expect(ref.context == "如何优化速度？" && ref.line == 2)
         }
     }
 

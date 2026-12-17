@@ -42,6 +42,24 @@ private struct WorkspaceCommands: Commands {
             Divider()
             Button(Copy.save) { model?.save() }.keyboardShortcut("s").disabled(model?.editable != true)
         }
+        CommandGroup(after: .sidebar) {
+            if let model {
+                TextSizeCommands(model: model)
+            }
+        }
+    }
+}
+
+struct TextSizeCommands: View {
+    let model: BrowserModel
+
+    var body: some View {
+        Button("放大文字", systemImage: "plus.magnifyingglass") { model.resizeText(by: 1) }
+            .keyboardShortcut("=").disabled(model.textSize >= 26)
+        Button("缩小文字", systemImage: "minus.magnifyingglass") { model.resizeText(by: -1) }
+            .keyboardShortcut("-").disabled(model.textSize <= 12)
+        Button("恢复默认字号") { model.resizeText(by: 0) }
+            .keyboardShortcut("0").disabled(model.textSize == 16)
     }
 }
 
@@ -68,7 +86,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         reopen?()
         return true
     }
-    func applicationWillTerminate(_ notification: Notification) { model.run?.cancel() }
+    func applicationWillTerminate(_ notification: Notification) {
+        browser.rememberReadingLine()
+        model.run?.cancel()
+    }
 }
 
 @Observable @MainActor

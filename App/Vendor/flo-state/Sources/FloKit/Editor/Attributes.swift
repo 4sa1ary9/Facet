@@ -2,7 +2,7 @@ import AppKit
 import FloCore
 
 extension NSAttributedString.Key {
-    /// LineStyle for the paragraph (set on every char of the line).
+    /// Paragraph decorations drawn by FloLayoutFragment.
     static let floLine = NSAttributedString.Key("flo.line")
     /// Widget to draw at this char (first char of the widget range).
     static let floWidget = NSAttributedString.Key("flo.widget")
@@ -135,7 +135,7 @@ final class AttributeApplier {
     var foldToggles: [Int: Bool] = [:]
     var showFoldToggles = true
     let images = ImageStore()
-    let tables = TableCache()
+    var tables = TableCache()
     /// Text column width (the CSS line box width images are clamped to).
     var columnWidth: CGFloat = 734
 
@@ -185,17 +185,9 @@ final class AttributeApplier {
         let fullRange = NSRange(location: line.from, length: end - line.from)
         guard fullRange.length >= 0, line.from <= storage.length else { return }
 
-        if foldedLines.contains(index) {
-            // inside a folded section: no visible trace (CM's placeholder is invisible)
-            let para = NSMutableParagraphStyle()
-            para.minimumLineHeight = 0.001; para.maximumLineHeight = 0.001
-            storage.setAttributes([.font: hiddenFont, .foregroundColor: NSColor.clear, .paragraphStyle: para,
-                                   .floLine: LineBox(ls, line.number)], range: fullRange)
-            return
-        }
-        // Lines after the first of a multi-line block widget (tables): the
-        // widget is drawn on its first line; the rest take no space.
-        if plan.widgetsOverlapping(line.from, line.to).contains(where: { w in
+        let lineWidgets = plan.widgetsOverlapping(line.from, line.to)
+        // Folded lines and widget continuation lines have no visible content.
+        if foldedLines.contains(index) || lineWidgets.contains(where: { w in
             guard w.replaces && w.from < line.from && w.to >= line.from else { return false }
             if case .table = w.kind { return w.block }
             if case .mermaid = w.kind { return w.block }
@@ -205,8 +197,7 @@ final class AttributeApplier {
         }) {
             let para = NSMutableParagraphStyle()
             para.minimumLineHeight = 0.001; para.maximumLineHeight = 0.001
-            storage.setAttributes([.font: hiddenFont, .foregroundColor: NSColor.clear, .paragraphStyle: para,
-                                   .floLine: LineBox(ls, line.number)], range: fullRange)
+            storage.setAttributes([.font: hiddenFont, .foregroundColor: NSColor.clear, .paragraphStyle: para], range: fullRange)
             return
         }
         let base = theme.baseSize
@@ -214,13 +205,21 @@ final class AttributeApplier {
         let ch = theme.ch
 
         // character runs
-        var i = runIndex(plan, line.from)
+        let toggle = showFoldToggles ? foldToggles[index] : nil
+        let lineBox: LineBox?
+        switch ls.kind {
+        case .fencedCode, .tableSource: lineBox = LineBox(ls, line.number)
+        default: lineBox = ls.blockquoteDepth > 0 || ls.callout != nil || toggle != nil ? LineBox(ls, line.number) : nil
+        }
+        let firstRun = runIndex(plan, line.from)
+        var i = firstRun
         while i < plan.runs.count, plan.runs[i].from < end {
             let r = plan.runs[i]
             let a = max(r.from, line.from), b = min(r.to, end)
             if a < b {
                 let st = r.style
-                var attrs: [NSAttributedString.Key: Any] = [.floLine: LineBox(ls, line.number)]
+                var attrs: [NSAttributedString.Key: Any] = [:]
+                if let lineBox { attrs[.floLine] = lineBox }
                 let size = base * CGFloat(st.sizeEm)
                 let font = theme.font(size: size, weight: st.weight, mono: st.mono)
                 switch st.hidden {
@@ -257,7 +256,7 @@ final class AttributeApplier {
         // of the InlineCode node (kern after the char before it / after its last char).
         var codeStartIndent: CGFloat = 0
         do {
-            var j = runIndex(plan, line.from)
+            var j = firstRun
             var spans: [(Int, Int)] = []
             while j < plan.runs.count, plan.runs[j].from < line.to {
                 let r = plan.runs[j]
@@ -279,9 +278,10 @@ final class AttributeApplier {
         }
 
         // emoji in visible text: Chrome's 1em-advance emoji
-        if line.text.unicodeScalars.contains(where: { $0.value >= 0x2190 }) {
+        let text = line.text
+        if text.unicodeScalars.contains(where: { $0.value == 0xFE0F || $0.properties.isEmojiPresentation }) {
             var pos = line.from
-            for c in line.text {
+            for c in text {
                 let n = c.utf16.count
                 if EditorTheme.isEmoji(c), pos + n <= storage.length,
                    let f = storage.attribute(.font, at: pos, effectiveRange: nil) as? NSFont, f.pointSize > 0.5,
@@ -297,8 +297,7 @@ final class AttributeApplier {
         var blockImage: WidgetBox?, afterImage: WidgetBox?, inlineImages: [WidgetBox] = []
         var tableBox: WidgetBox?, mermaidBox: WidgetBox?, htmlBox: WidgetBox?
         var mathDisplay: WidgetBox?, mathInline: [WidgetBox] = []
-        let lineWidgets = plan.widgetsOverlapping(line.from, max(end, line.from + 1))
-        for w in lineWidgets where w.from >= line.from && w.from < max(end, line.from + 1) {
+        for w in lineWidgets where w.from >= line.from {
             let font = theme.font(size: base, weight: 400, mono: false)
             switch w.kind {
             case .bullet(let depth), .checkbox(let depth, _):
@@ -424,7 +423,7 @@ final class AttributeApplier {
         if case .setextUnderline = ls.kind, plan.style(at: line.from).hidden == .removed { lineH = 0.01 }
         var before: CGFloat = 0, after: CGFloat = 0
         // A block widget replacing the whole line takes the widget's own height.
-        let blockWidget = plan.widgetsOverlapping(line.from, line.to).first { w in
+        let blockWidget = lineWidgets.first { w in
             guard w.block && w.replaces else { return false }
             if case .table = w.kind { return w.from <= line.to && w.to >= line.from }
             if case .mermaid = w.kind { return w.from <= line.to && w.to >= line.from }
@@ -531,10 +530,8 @@ final class AttributeApplier {
         para.tabStops = []
         para.defaultTabInterval = 0.0001
         storage.addAttribute(.paragraphStyle, value: para, range: fullRange)
-        if let folded = foldToggles[index], showFoldToggles, line.to > line.from {
+        if let folded = toggle, line.to > line.from {
             storage.addAttribute(.floFoldToggle, value: NSNumber(value: folded), range: NSRange(location: line.from, length: 1))
-        } else if line.to > line.from {
-            storage.removeAttribute(.floFoldToggle, range: NSRange(location: line.from, length: 1))
         }
         if line.from == line.to && fullRange.length > 0 {
             // TextKit 2 ignores min/max line height on an empty paragraph and uses
@@ -558,15 +555,12 @@ final class AttributeApplier {
                dominant != nil { return }
             if dominant == nil || f.pointSize > dominant!.pointSize { dominant = f }
         }
-        storage.removeAttribute(.baselineOffset, range: fullRange)
         if let f = dominant {
             let a = f.ascender.rounded(), d = (-f.descender).rounded()
             let natural = lineH - d
             // Chrome floors the half-leading to whole pixels
             let css = imageBaseline ?? (((lineH - (a + d)) / 2).rounded(.down) + a)
             storage.addAttribute(.floGlyphShift, value: natural - css, range: fullRange)
-        } else {
-            storage.removeAttribute(.floGlyphShift, range: fullRange)
         }
     }
 }

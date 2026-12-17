@@ -203,17 +203,18 @@ final class WikiCompletionState {
 extension EditorFeatures {
     // MARK: source
 
+    private static let wikiPrefix = try! NSRegularExpression(pattern: #"(?:\[\[|【【)([^\[\]【】#^|]*)$"#)
+
     /// `wikiLinkCompletions(context)`: nil when not applicable.
     func wikiSource(_ state: EditorState) -> CompletionResultSet? {
         let pos = state.selection.main.head
         let line = state.doc.lineAt(pos)
         let start = max(line.from, pos - 250)
         let str = state.doc.slice(start, pos) as NSString
-        let re = try! NSRegularExpression(pattern: #"\[\[([^\]#^|]*)$"#)
-        guard let m = re.firstMatch(in: str as String, range: NSRange(location: 0, length: str.length)) else { return nil }
+        guard let m = Self.wikiPrefix.firstMatch(in: str as String, range: NSRange(location: 0, length: str.length)) else { return nil }
         let matchFrom = start + m.range.location
         let query = str.substring(from: m.range.location + 2)
-        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return nil }
+        if !query.isEmpty && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return nil }
         if Self.isInsideCode(state, matchFrom) { return nil }
         if !state.selection.main.empty { return nil }
         guard editor.workspaceRoot != nil, let search = wikiCompletions else { return nil }
@@ -286,9 +287,20 @@ extension EditorFeatures {
 
     /// Apply a batch of transactions to the completion state.
     func completionTransactions(_ trs: [Transaction]) {
+        if editor.textView.hasMarkedText() {
+            if !completion.active.isInactive { closeCompletion() }
+            return
+        }
         for tr in trs { completionUpdate(tr: tr, didSetActive: nil) }
         scheduleQuery()
         renderPopup()
+    }
+
+    // 输入法提交的是对组字区的替换，可能伴随单独的选区更新。
+    func compositionCommitted() {
+        guard !editor.textView.hasMarkedText(), editor.textView.window?.firstResponder === editor.textView else { return }
+        completionUpdate(tr: nil, didSetActive: .pending(explicit: false))
+        scheduleQuery()
     }
 
     /// One CompletionState.update step. `didSetActive` = a setActive effect.
@@ -357,7 +369,7 @@ extension EditorFeatures {
         completion.debounce?.invalidate()
         completion.debounce = nil
         completion.pendingStart = false
-        guard case let .pending(explicit) = completion.active else { return }
+        guard case let .pending(explicit) = completion.active, !editor.textView.hasMarkedText() else { return }
         let state = editor.state
         let pos = state.selection.main.head
         if let res = wikiSource(state) {
@@ -430,9 +442,11 @@ extension EditorFeatures {
         let prefix = opt.completion.insert.hasSuffix("/")
         editor.run { t in
             let after = t.state.sliceDoc(to, min(t.state.doc.length, to + 2))
-            let end = after == "]]" ? to + 2 : to
-            let insert = "\(opt.completion.insert)]]"
-            t.dispatch(TransactionSpec(changes: [Change(from: from, to: end, insert: insert)], selection: .cursor(from + insert.utf16.count - (prefix ? 2 : 0))))
+            let end = after == "]]" || after == "】】" ? to + 2 : to
+            // 只在接受候选时将中文双括号转换为标准双链。
+            let start = from - 2
+            let insert = "[[\(opt.completion.insert)]]"
+            t.dispatch(TransactionSpec(changes: [Change(from: start, to: end, insert: insert)], selection: .cursor(start + insert.utf16.count - (prefix ? 2 : 0))))
             return true
         }
         if prefix {

@@ -479,27 +479,28 @@ struct Planner {
     static let wikiRE = try! NSRegularExpression(pattern: #"(!?)\[\[([^\]]+)\]\]"#)
     static let codeNodes: Set<String> = ["FencedCode", "InlineCode", "CodeBlock", "CodeText", "CodeInfo"]
 
-    func insideCode(_ pos: Int) -> Bool {
-        var inside = false
-        tree.iterate(from: pos, to: pos, enter: { n, _ in
-            if inside { return false }
-            if Self.codeNodes.contains(n.name) { inside = true; return false }
-            return true
-        })
-        return inside
-    }
-
     mutating func wikiLinks() {
+        guard doc.units[base..<end].contains(91) else { return }
+        let links = Self.wikiRE.matches(in: doc.string, range: NSRange(location: base, length: end - base))
+        guard !links.isEmpty else { return }
+        // 一次收集代码区和块组件，避免为每条双链遍历语法树和之前的所有双链。
+        var code = IndexSet()
+        tree.iterate(from: base, to: end, enter: { n, _ in
+            if !Self.codeNodes.contains(n.name) { return true }
+            code.insert(integersIn: n.from...n.to)
+            return false
+        })
+        let blocks = widgets.filter { $0.block && $0.replaces }
         let ns = doc.string as NSString
-        for m in Self.wikiRE.matches(in: doc.string, range: NSRange(location: base, length: end - base)) {
+        for m in links {
             let bang = m.range(at: 1).length > 0
             let inner = ns.substring(with: m.range(at: 2))
             let embed = bang ? WikiLinks.imageEmbedTarget(inner) : nil
             let start = m.range.location + (bang && embed == nil ? 1 : 0)
             let end = m.range.location + m.range.length
-            if insideCode(start) { continue }
+            if code.contains(start) { continue }
             // inside a block widget (rendered table): the widget owns the text
-            if widgets.contains(where: { $0.block && $0.replaces && $0.from <= start && end <= $0.to }) { continue }
+            if blocks.contains(where: { $0.from <= start && end <= $0.to }) { continue }
             let cursorInside = state.selection.ranges.contains {
                 $0.empty ? ($0.head > start && $0.head < end) : ($0.from >= start && $0.to <= end)
             }

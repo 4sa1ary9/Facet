@@ -175,9 +175,32 @@ extension Index {
                 let edge = graph.resolve(link, from: path)
                 diagnostics.add(link, from: path, status: edge.status)
                 guard let other = edge.path else { continue }
-                connections[path, default: Connections()].outgoing.append(.init(path: other, anchor: edge.anchor, embed: edge.embed))
-                connections[other, default: Connections()].incoming.append(.init(path: path, anchor: edge.anchor, embed: edge.embed))
+                connections[path, default: Connections()].outgoing.append(.init(path: other, anchor: edge.anchor, embed: edge.embed, sourceLine: link.line))
+                connections[other, default: Connections()].incoming.append(.init(path: path, anchor: edge.anchor, embed: edge.embed, sourceLine: link.line))
             }
+        }
+    }
+
+    package struct Reference: Sendable {
+        package let path: String
+        package let line: Int
+        package let context: String?
+    }
+
+    package func references(to path: String) throws -> [Reference] {
+        var seen = [String: Set<Int>]()
+        return try links(path).incoming.compactMap { edge in
+            guard edge.path != path, let note = documents[edge.path]?.note else { return nil }
+            let line = edge.sourceLine
+            let question = note.blocks.first { $0.line <= line && line < $0.end && $0.id.hasPrefix("q-") }
+            let heading = note.headings.last { $0.line <= line && line < $0.end }
+            let project = note.headings.last { $0.level == 3 && $0.line <= line && line < $0.end }
+            let projectQuestion = project.flatMap { section in
+                note.blocks.contains { $0.id.hasPrefix("p-") && (section.line..<section.end).contains($0.line) } ? section : nil
+            }
+            let start = question?.line ?? projectQuestion?.line ?? line
+            guard seen[edge.path, default: []].insert(start).inserted else { return nil }
+            return Reference(path: edge.path, line: start, context: question?.question ?? (projectQuestion ?? heading)?.path.last)
         }
     }
 }

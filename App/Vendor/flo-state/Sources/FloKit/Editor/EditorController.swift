@@ -247,21 +247,39 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         if textView.bottomPadding != bottom { textView.bottomPadding = bottom }
     }
 
-    /// The paragraph at the top of the viewport and its distance from the viewport
-    /// top, so a re-wrap (new column width) keeps the reader on the same text.
-    private func scrollAnchor() -> (offset: Int, dy: CGFloat)? {
+    package func setTextSize(_ size: CGFloat) {
+        guard size != theme.baseSize else { return }
+        let anchor = scrollAnchor()
+        theme.baseSize = size
+        applier.tables = TableCache()
+        textView.typingAttributes[.font] = theme.font(size: size, weight: 400, mono: false)
+        applyDefaultParagraphStyle()
+        // 字号只改变排版，复用语法树、渲染计划和撤销栈。
+        lineSigs = []
+        render()
+        if let anchor { restoreScrollAnchor(anchor) }
+        refreshViewport()
+    }
+
+    package var readingLine: Int {
+        guard scrollView.contentView.bounds.minY > 0 else { return 0 }
+        guard let top = scrollAnchor(inset: topInset + 1) else { return 0 }
+        return state.doc.lineAt(top.offset).number - 1
+    }
+
+    /// The paragraph at the top of the viewport and its distance from the viewport top.
+    package func scrollAnchor(inset: CGFloat = 0) -> (offset: Int, dy: CGFloat)? {
         guard let tlm = textView.textLayoutManager, let tcm = tlm.textContentManager else { return nil }
-        let clipY = scrollView.contentView.bounds.minY
+        let clipY = scrollView.contentView.bounds.minY + inset
         let origin = textView.textContainerOrigin
         guard clipY > origin.y else { return nil }   // at the top: nothing to keep
         guard let frag = tlm.textLayoutFragment(for: CGPoint(x: 1, y: clipY - origin.y)) else { return nil }
         return (tcm.offset(from: tcm.documentRange.location, to: frag.rangeInElement.location), frag.layoutFragmentFrame.minY + origin.y - clipY)
     }
 
-    private func restoreScrollAnchor(_ a: (offset: Int, dy: CGFloat)) {
+    package func restoreScrollAnchor(_ a: (offset: Int, dy: CGFloat)) {
         guard let tlm = textView.textLayoutManager, let tcm = tlm.textContentManager,
               let loc = tcm.location(tcm.documentRange.location, offsetBy: a.offset) else { return }
-        tlm.ensureLayout(for: tlm.documentRange)
         textView.refreshDocumentHeight()
         guard let frag = tlm.textLayoutFragment(for: loc) else { return }
         let clip = scrollView.contentView
@@ -295,9 +313,8 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
     }
 
     public func ensureFullLayout() {
-        guard let tlm = textView.textLayoutManager else { return }
-        tlm.ensureLayout(for: tlm.documentRange)
-        textView.sizeToFit()
+        // Share the dirty flag with setFrameSize so a resize doesn't walk every fragment twice.
+        textView.refreshDocumentHeight()
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
@@ -318,6 +335,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
             applier.images.invalidate()
         }
         imageRects.removeAll()
+        applier.tables = TableCache()
         let t = Text(text)
         let properties = foldProperties ? HeadingSections.properties(t) : nil
         let initial = properties.map { EditorSelection.cursor($0.to + 1) } ?? selection
@@ -838,9 +856,13 @@ public final class FloTextView: NSTextView {
     }
 
     public override func insertText(_ string: Any, replacementRange: NSRange) {
-        if let c = controller, !hasMarkedText(), replacementRange.location == NSNotFound,
+        let composing = hasMarkedText()
+        if let c = controller, !composing, replacementRange.location == NSNotFound,
            let s = (string as? String) ?? (string as? NSAttributedString)?.string, c.insertTyped(s) { return }
         super.insertText(string, replacementRange: replacementRange)
+        if composing || replacementRange.location != NSNotFound {
+            DispatchQueue.main.async { [weak self] in self?.controller?.features.compositionCommitted() }
+        }
     }
 
     // Links: mousedown on a link doesn't move the caret; navigation on click.

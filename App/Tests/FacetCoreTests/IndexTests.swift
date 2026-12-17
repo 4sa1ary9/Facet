@@ -1,4 +1,7 @@
 import Foundation
+import enum FloCore.CellMarkdown
+import struct FloCore.ParsedTable
+import struct FloCore.TableGrid
 import Testing
 @testable import FacetCore
 
@@ -14,6 +17,27 @@ func withWorkspace(_ body: (URL, URL) throws -> Void) throws {
 
 @Suite(.serialized)
 struct IndexTests {
+    @Test func tableImageEmbeds() throws {
+        let source = #"""
+        | 原图 | 跨库 | 语法 |
+        | --- | --- | --- |
+        | ![[assets/a.png]] | ![[@agent/b.png\|600]] | `![[c.png\|64]]` |
+        """#
+        let table = try #require(ParsedTable.parse(source))
+        let cells = try #require(table.rows.first).map(CellMarkdown.parse)
+        #expect(cells == [
+            [.image(target: "assets/a.png", wiki: true, width: nil, alt: "a.png")],
+            [.image(target: "@agent/b.png", wiki: true, width: 600, alt: "b.png")],
+            [.element(tag: .code, className: "cm-inline-code", href: nil, wikiTarget: nil, children: [.text(#"![[c.png\|64]]"#)])]
+        ])
+        #expect(CellMarkdown.parse("前 ![图](a.png) 后") == [
+            .text("前 "), .image(target: "a.png", wiki: false, width: nil, alt: "图"), .text(" 后")
+        ])
+        var grid = try #require(TableGrid(markdown: source))
+        grid.setCell(1, 1, editable: "![[@agent/b.png|64]]")
+        #expect(grid.markdown == source.replacingOccurrences(of: "600", with: "64"))
+    }
+
     @Test func obsidianSyntax() throws {
         let source = try String(contentsOf: fixtures.appendingPathComponent("computer-vision/wiki/segmentation/骨架化.md"), encoding: .utf8)
         let page = Markdown(source, filename: "sample")

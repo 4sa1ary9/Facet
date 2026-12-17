@@ -23,6 +23,13 @@ final class TableOverlay {
         views.first { $0.from == from }?.editingCell.map { ($0.row, $0.col) }
     }
 
+    func commitEditing() {
+        pendingEdit = nil
+        for view in views where view.editingCell != nil {
+            view.endEditing(commit: true, refocus: false)
+        }
+    }
+
     func scheduleSync() {
         guard !syncScheduled else { return }
         syncScheduled = true
@@ -44,7 +51,7 @@ final class TableOverlay {
             // differs after a resize until the line is re-applied, and the field landed over the wrong cells
             guard case .table(let source) = w.kind, w.to > w.from, w.to <= editor.state.doc.length,
                   let layout = ((tv.textStorage?.length ?? 0) > w.from ? tv.textStorage?.attribute(.floWidget, at: w.from, effectiveRange: nil) as? WidgetBox : nil)?.table
-                      ?? editor.applier.tables.layout(source: source, theme: editor.theme, available: editor.applier.columnWidth),
+                      ?? editor.applier.tables.layout(source: source, theme: editor.theme, available: editor.applier.columnWidth, images: editor.applier.images),
                   let loc = tcm.location(tcm.documentRange.location, offsetBy: w.from) else { continue }
             if let r = NSTextRange(location: loc, end: tcm.location(loc, offsetBy: 1)) { tlm.ensureLayout(for: r) }
             guard let frag = tlm.textLayoutFragment(for: loc), let line = frag.textLineFragments.first else { continue }
@@ -441,7 +448,8 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
         ed.insertionPointColor = theme.accent
         ed.defaultParagraphStyle = para
         ed.typingAttributes = [.font: font, .foregroundColor: theme.textColor, .paragraphStyle: para]
-        ed.string = TableGrid.editableText(grid.rows.indices.contains(row) && grid.rows[row].indices.contains(col) ? grid.rows[row][col] : "")
+        ed.original = TableGrid.editableText(grid.rows.indices.contains(row) && grid.rows[row].indices.contains(col) ? grid.rows[row][col] : "")
+        ed.string = ed.original
         ed.textStorage?.setAttributes(ed.typingAttributes, range: NSRange(location: 0, length: (ed.string as NSString).length))
         ed.frame = fieldFrame(row, col)
         addSubview(ed)
@@ -466,7 +474,7 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
         ed.delegate = nil
         editorField = nil
         var g = grid!
-        if doCommit { g.setCell(e.row, e.col, editable: text) }
+        if doCommit && text != ed.original { g.setCell(e.row, e.col, editable: text) }
         var nextCell: (Int, Int)? = nil
         if let m = move {
             var r = e.row + m.dr, c = e.col + m.dc
@@ -477,6 +485,7 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
         }
         if nextCell == nil, refocus { window?.makeFirstResponder(overlay?.editor?.textView) }
         ed.removeFromSuperview()
+        overlay?.editor?.onTableCellModified?(false)
         overlay?.editor?.redrawTable(at: from)
         if g != grid {
             grid = g
@@ -486,6 +495,11 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
             beginEditing(row: n.0, col: n.1)
         }
         needsDisplay = true
+    }
+
+    func textDidChange(_ notification: Notification) {
+        guard let field = editorField else { return }
+        overlay?.editor?.onTableCellModified?(field.string != field.original)
     }
 
     func textView(_ textView: NSTextView, doCommandBy sel: Selector) -> Bool {
@@ -567,6 +581,7 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
 /// The in-cell editor: a bare text view (no insets, no background). A wrapping NSTextField with a
 /// clear background drew its text twice while editing (cell + field editor).
 final class CellEditor: NSTextView {
+    var original = ""
     var onResign: (() -> Void)?
     convenience init() {
         self.init(frame: .zero)
@@ -585,7 +600,9 @@ final class CellEditor: NSTextView {
     }
     override func resignFirstResponder() -> Bool {
         let ok = super.resignFirstResponder()
-        if ok, let r = onResign { onResign = nil; DispatchQueue.main.async { r() } }
+        if ok, onResign != nil {
+            DispatchQueue.main.async { [weak self] in self?.onResign?() }
+        }
         return ok
     }
 }

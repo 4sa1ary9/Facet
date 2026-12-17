@@ -31,7 +31,7 @@ let package = Package(
                 swiftSettings: [.swiftLanguageMode(.v5)]),
         .executableTarget(name: "FacetApp", dependencies: ["FacetCore", "FloKit"]),
         .testTarget(name: "FacetCoreTests", dependencies: [
-            "FacetCore", .product(name: "FSRS", package: "swift-fsrs"),
+            "FacetCore", "FloCore", .product(name: "FSRS", package: "swift-fsrs"),
         ], resources: [.copy("Fixtures")]),
     ]
 )

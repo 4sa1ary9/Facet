@@ -9,7 +9,9 @@ final class BrowserModel {
     private(set) var library: FacetCore.Library?
     private(set) var file: URL?
     private(set) var editable = false
-    private(set) var modified = false
+    private var documentModified = false
+    private var cellModified = false
+    var modified: Bool { documentModified || cellModified }
     private(set) var refreshing = false
     private(set) var revision = 0
     private(set) var destinations = [LinkDestination]()
@@ -39,7 +41,7 @@ final class BrowserModel {
 
     func resizeText(by step: Int) {
         guard !editor.textView.hasMarkedText() else { return }
-        if editor.editingTableCell { editor.textView.window?.makeFirstResponder(editor.textView) }
+        editor.commitTableCell()
         textSize = step == 0 ? 16 : min(26, max(12, textSize + step))
         editor.setTextSize(CGFloat(textSize))
         UserDefaults.standard.set(textSize, forKey: "textSize")
@@ -115,8 +117,9 @@ final class BrowserModel {
             guard let self, self.editable else { return }
             self.outlineTask = nil
             let changed = state.doc.units != self.savedUnits
-            if self.modified != changed { self.modified = changed }
+            if self.documentModified != changed { self.documentModified = changed }
         }
+        editor.onTableCellModified = { [weak self] changed in self?.cellModified = changed }
         editor.onLinkClick = { [weak self] click in self?.follow(click) }
         editor.resolveImage = { [weak self] click in
             guard let self, let index, let path,
@@ -397,7 +400,7 @@ final class BrowserModel {
         editor.load(text, documentPath: url.path, foldProperties: position?.propertiesFolded ?? true)
         original = data
         savedUnits = editor.state.doc.units
-        modified = false
+        documentModified = false
         // FloKit 会归一化换行，只允许原文可逐字节往返的文件进入编辑。
         editable = canEdit(url) && data.elementsEqual(editor.text.utf8)
         editor.textView.isEditable = editable
@@ -418,7 +421,7 @@ final class BrowserModel {
     }
 
     func save() {
-        if editor.editingTableCell { editor.textView.window?.makeFirstResponder(editor.textView) }
+        editor.commitTableCell()
         guard let file, editable, modified else { return }
         do {
             guard canEdit(file), try Data(contentsOf: file) == original else {
@@ -428,13 +431,13 @@ final class BrowserModel {
             try data.write(to: file, options: .atomic)
             original = data
             savedUnits = editor.state.doc.units
-            modified = false
+            documentModified = false
             editor.refreshViewport()
         } catch { message = error.localizedDescription }
     }
 
     func canLeave() -> Bool {
-        if editor.editingTableCell { editor.textView.window?.makeFirstResponder(editor.textView) }
+        editor.commitTableCell()
         guard modified else { return true }
         let alert = NSAlert()
         alert.messageText = "要保存对“\(title)”的修改吗？"
@@ -443,7 +446,7 @@ final class BrowserModel {
         alert.addButton(withTitle: "放弃修改").hasDestructiveAction = true
         switch alert.runModal() {
         case .alertFirstButtonReturn: save()
-        case .alertThirdButtonReturn: modified = false
+        case .alertThirdButtonReturn: documentModified = false
         default: return false
         }
         return !modified

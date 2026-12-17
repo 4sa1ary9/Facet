@@ -17,7 +17,7 @@ final class TableLayout {
     }
     struct Cell {
         var frame: CGRect       // border box relative to the table's top-left
-        var content: NSAttributedString
+        var content: NSMutableAttributedString
         var lines: [Line] = []
         var contentTop: CGFloat = 0   // content box top relative to the table
         var header: Bool
@@ -38,9 +38,9 @@ final class TableLayout {
     static func widthUnit(_ theme: EditorTheme) -> CGFloat { theme.baseSize / 2 }
     static func minColumn(_ theme: EditorTheme) -> CGFloat { 3 * theme.baseSize }
 
-    init(table: ParsedTable, theme: EditorTheme, available: CGFloat) {
+    init(table: ParsedTable, theme: EditorTheme, available: CGFloat, images: ImageStore) {
         self.table = table
-        layout(theme: theme, available: available)
+        layout(theme: theme, available: available, images: images)
     }
 
     // MARK: attributed cell content
@@ -53,21 +53,37 @@ final class TableLayout {
     static let obliqueKey = NSAttributedString.Key("flo.table.oblique")
     static let emojiKey = NSAttributedString.Key("flo.table.emoji")
 
-    /// Fixed-advance placeholder (CTRunDelegate) for padding at a line start.
-    static func spacer(_ width: CGFloat, font: NSFont) -> NSAttributedString {
+    static let imageKey = NSAttributedString.Key("flo.table.image")
+    static let advanceKey = NSAttributedString.Key(kCTRunDelegateAttributeName as String)
+
+    final class Picture: NSObject {
+        let source: LoadedImage
+        let width: Int?
+        var size: CGSize = .zero
+
+        init(_ source: LoadedImage, width: Int?) {
+            self.source = source
+            self.width = width.flatMap { (1...99999).contains($0) ? $0 : nil }
+        }
+    }
+
+    static func advance(_ width: CGFloat) -> CTRunDelegate {
         final class W { let w: CGFloat; init(_ w: CGFloat) { self.w = w } }
         var cb = CTRunDelegateCallbacks(version: kCTRunDelegateVersion1, dealloc: { p in Unmanaged<W>.fromOpaque(p).release() },
                                         getAscent: { _ in 0 }, getDescent: { _ in 0 },
                                         getWidth: { p in Unmanaged<W>.fromOpaque(p).takeUnretainedValue().w })
-        let d = CTRunDelegateCreate(&cb, Unmanaged.passRetained(W(width)).toOpaque())!
-        return NSAttributedString(string: "\u{FFFC}", attributes: [.font: font, NSAttributedString.Key(kCTRunDelegateAttributeName as String): d,
+        return CTRunDelegateCreate(&cb, Unmanaged.passRetained(W(width)).toOpaque())!
+    }
+
+    static func spacer(_ width: CGFloat, font: NSFont) -> NSAttributedString {
+        return NSAttributedString(string: "\u{FFFC}", attributes: [.font: font, advanceKey: advance(width),
                                                                    codeFontKey: true, .foregroundColor: NSColor.clear])
     }
 
     struct Ctx { var weight: Int; var italic = false; var strike = false; var underline = false; var color: NSColor; var code = false
         var href: String? = nil; var wiki: String? = nil }
 
-    static func attributed(_ nodes: [CellInline], header: Bool, theme: EditorTheme) -> NSAttributedString {
+    static func attributed(_ nodes: [CellInline], header: Bool, theme: EditorTheme, images: ImageStore) -> NSMutableAttributedString {
         let out = NSMutableAttributedString()
         let size = theme.baseSize
         func font(_ c: Ctx) -> NSFont {
@@ -96,6 +112,16 @@ final class TableLayout {
                 switch n {
                 case .text(let t): append(t, c)
                 case .lineBreak: append("\n", c)
+                case .image(let target, let wiki, let width, let alt):
+                    var link = c
+                    if wiki { link.wiki = target } else { link.href = target }
+                    link.color = theme.accent
+                    guard let image = wiki ? images.resolve(embed: target) : images.resolve(markdownSource: target) else {
+                        append(alt, link)
+                        continue
+                    }
+                    append("\u{FFFC}", link)
+                    out.addAttribute(imageKey, value: Picture(image, width: width), range: NSRange(location: out.length - 1, length: 1))
                 case .element(let tag, let cls, let href, let wiki, let kids):
                     var k = c
                     switch tag {
@@ -167,6 +193,7 @@ final class TableLayout {
         // with a fixed line-height only elements' primary fonts count, not fallback (emoji) fonts
         if range.length > 0 {
             s.enumerateAttributes(in: range) { attrs, _, _ in
+                if let picture = attrs[imageKey] as? Picture { above = max(above, ceil(picture.size.height)) }
                 if attrs[emojiKey] == nil, let f = attrs[.font] as? NSFont { add(f) }
             }
         }
@@ -201,7 +228,7 @@ final class TableLayout {
         return (mn, mx)
     }
 
-    func layout(theme: EditorTheme, available: CGFloat) {
+    func layout(theme: EditorTheme, available: CGFloat, images: ImageStore) {
         let em = theme.baseSize
         let padX = 0.8 * em, padY = 0.5 * em
         let lh = 1.4 * em
@@ -210,13 +237,13 @@ final class TableLayout {
         let ncols = table.headers.count
         var grid: [[Cell]] = []
         let head = (0..<ncols).map { c in
-            Cell(frame: .zero, content: Self.attributed(CellMarkdown.parse(table.headers[c]), header: true, theme: theme),
+            Cell(frame: .zero, content: Self.attributed(CellMarkdown.parse(table.headers[c]), header: true, theme: theme, images: images),
                  header: true, alignment: table.alignments.indices.contains(c) ? table.alignments[c] : nil)
         }
         grid.append(head)
         for r in table.rows {
             grid.append((0..<ncols).map { c in
-                Cell(frame: .zero, content: Self.attributed(CellMarkdown.parse(c < r.count ? r[c] : ""), header: false, theme: theme),
+                Cell(frame: .zero, content: Self.attributed(CellMarkdown.parse(c < r.count ? r[c] : ""), header: false, theme: theme, images: images),
                      header: false, alignment: table.alignments.indices.contains(c) ? table.alignments[c] : nil)
             })
         }
@@ -226,12 +253,18 @@ final class TableLayout {
 
         // column min/max (border box)
         var mins = [CGFloat](repeating: 0, count: ncols), maxs = mins
+        var imageColumns = IndexSet()
         for row in grid {
             for (c, cell) in row.enumerated() {
                 let w = Self.intrinsic(cell.content)
                 let extra = 2 * padX + borderRight(c)
                 mins[c] = max(mins[c], max(minCell, w.min + extra))
                 maxs[c] = max(maxs[c], max(minCell, w.max + extra))
+                cell.content.enumerateAttribute(Self.imageKey, in: NSRange(location: 0, length: cell.content.length)) { value, _, _ in
+                    guard let picture = value as? Picture else { return }
+                    imageColumns.insert(c)
+                    maxs[c] = max(maxs[c], (picture.width.map { CGFloat($0) } ?? available) + extra)
+                }
             }
         }
         for c in 0..<ncols { maxs[c] = max(maxs[c], mins[c]) }
@@ -248,6 +281,9 @@ final class TableLayout {
             if sum + borders > available { ws = ws.map { max(Self.minColumn(theme), $0 * (available - borders) / sum) } }
             widths = ws
             tableW = ws.reduce(0, +) + borders
+        } else if !imageColumns.isEmpty && sumMin + borders > available {
+            widths = mins.map { $0 * (available - borders) / sumMin }
+            tableW = available
         } else if remaining >= sumMax {
             widths = maxs
         } else {
@@ -276,13 +312,22 @@ final class TableLayout {
             var x = Self.border
             for c in 0..<ncols {
                 var cell = grid[r][c]
-                let contentW = widths[c] - 2 * padX - borderRight(c)
+                let contentW = max(1, widths[c] - 2 * padX - borderRight(c))
+                // Let the column determine the image width, then size the row from the scaled image.
+                if imageColumns.contains(c) {
+                    cell.content.enumerateAttribute(Self.imageKey, in: NSRange(location: 0, length: cell.content.length)) { value, range, _ in
+                        guard let picture = value as? Picture else { return }
+                        picture.size = WidgetBox.imageSize(picture.source, explicitWidth: picture.width, block: false, columnWidth: contentW)
+                        cell.content.addAttribute(Self.advanceKey, value: Self.advance(picture.size.width), range: range)
+                    }
+                }
                 cell.lines = Self.breakLines(cell.content, width: contentW, lh: lh, strut: strut)
                 cell.frame = CGRect(x: x, y: 0, width: widths[c], height: 0)
                 let h = cell.lines.last?.bottom ?? lh
                 rowContent = max(rowContent, h)
                 // horizontal alignment: header default centre (UA `th`)
-                let align = cell.alignment ?? (cell.header ? .center : .left)
+                let imageOnly = cell.content.length == 1 && cell.content.attribute(Self.imageKey, at: 0, effectiveRange: nil) != nil
+                let align = cell.alignment ?? (cell.header || imageOnly ? .center : .left)
                 for i in cell.lines.indices {
                     let w = CGFloat(CTLineGetTypographicBounds(cell.lines[i].line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(cell.lines[i].line))
                     switch align {
@@ -423,6 +468,13 @@ final class TableLayout {
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         for run in (CTLineGetGlyphRuns(l.line) as? [CTRun]) ?? [] {
             let attrs = CTRunGetAttributes(run) as NSDictionary
+            if let picture = attrs[Self.imageKey] as? Picture {
+                let left = x + offset(CTRunGetStringRange(run).location - base)
+                let rect = CGRect(x: left, y: baseline - picture.size.height, width: picture.size.width, height: picture.size.height)
+                picture.source.image?.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+                                           hints: [.interpolation: NSImageInterpolation.high.rawValue])
+                continue
+            }
             context.saveGState()
             if attrs[Self.obliqueKey] != nil {
                 // skew about the baseline: x' = x - 0.2 (y - baseline) in the flipped space
@@ -461,11 +513,11 @@ final class TableLayout {
 /// Table layouts keyed by source + available width (theme changes recreate the applier).
 final class TableCache {
     private var cache: [String: TableLayout] = [:]
-    func layout(source: String, theme: EditorTheme, available: CGFloat) -> TableLayout? {
+    func layout(source: String, theme: EditorTheme, available: CGFloat, images: ImageStore) -> TableLayout? {
         let key = "\(available)|\(source)"
         if let hit = cache[key] { return hit }
         guard let t = ParsedTable.parse(source) else { return nil }
-        let l = TableLayout(table: t, theme: theme, available: available)
+        let l = TableLayout(table: t, theme: theme, available: available, images: images)
         if ProcessInfo.processInfo.environment["FLO_DUMP_TABLES"] != nil,
            let j = try? JSONSerialization.data(withJSONObject: ["size": [l.size.width, l.size.height], "widget": l.widgetHeight,
                                                                 "top": l.tableTop, "cells": l.dump()]) {

@@ -74,6 +74,7 @@ public indirect enum CellInline: Hashable {
     public enum Tag: String, Hashable { case strong, em, code, s, span }
     case text(String)
     case lineBreak
+    case image(target: String, wiki: Bool, width: Int?, alt: String)
     case element(tag: Tag, className: String?, href: String?, wikiTarget: String?, children: [CellInline])
 }
 
@@ -91,7 +92,7 @@ public enum CellMarkdown {
         var masked = units
         for (a, b) in wikis { for i in a..<b { masked[i] = 0xE000 } }
         let tree = FloMarkdown.parse(units: masked)
-        var r = Renderer(u: units, wikis: wikis)
+        let r = Renderer(u: units, wikis: wikis)
         return r.node(tree.root)
     }
 
@@ -138,10 +139,18 @@ public enum CellMarkdown {
             var out: [CellInline] = []
             var p = a
             for (wa, wb) in wikis where wa >= a && wb <= b {
-                if wa > p { push(&out, .text(slice(p, wa))) }
                 let raw = slice(wa + 2, wb - 2)
-                out.append(.element(tag: .span, className: "cm-wiki-link", href: nil, wikiTarget: raw,
-                                    children: [.text(WikiLinks.displayText(raw))]))
+                if wa > p, u[wa - 1] == 33, !ParsedTable.isEscaped(u, wa - 1),
+                   let target = WikiLinks.imageEmbedTarget(raw) {
+                    push(&out, .text(slice(p, wa - 1)))
+                    let alias = WikiLinks.splitAlias(raw).alias
+                    out.append(.image(target: target, wiki: true, width: alias.flatMap(Int.init),
+                                      alt: (target as NSString).lastPathComponent))
+                } else {
+                    if wa > p { push(&out, .text(slice(p, wa))) }
+                    out.append(.element(tag: .span, className: "cm-wiki-link", href: nil, wikiTarget: raw,
+                                        children: [.text(WikiLinks.displayText(raw))]))
+                }
                 p = wb
             }
             if p < b { push(&out, .text(slice(p, b))) }
@@ -190,6 +199,13 @@ public enum CellMarkdown {
             case "URL":
                 return el(.span, [.text(slice(n.from, n.to))], cls: "cm-rendered-link", href: slice(n.from, n.to))
             case "Image":
+                if let url = n.children.last(where: { $0.name == "URL" }),
+                   let close = n.children.first(where: { $0.name == "LinkMark" && u[$0.from] == 93 }) {
+                    let target = LinkPaths.normalizeMarkdownDestination(slice(url.from, url.to))
+                    let (label, width) = WikiLinks.splitAlias(slice(n.from + 2, close.from))
+                    return [.image(target: target, wiki: false, width: width.flatMap(Int.init),
+                                   alt: label.isEmpty ? (target as NSString).lastPathComponent : label)]
+                }
                 let alt = children(n, hidden: CellMarkdown.linkHidden)
                 return alt.isEmpty ? [.text(slice(n.from, n.to))] : alt
             case "Escape": return [.text(slice(n.from + 1, n.to))]

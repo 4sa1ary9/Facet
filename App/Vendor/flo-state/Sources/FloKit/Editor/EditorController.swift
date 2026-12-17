@@ -2,6 +2,16 @@ import AppKit
 import Quartz
 import FloCore
 
+private extension Widget {
+    var includesImage: Bool {
+        switch kind {
+        case .image, .wikiLink(_, true): return true
+        case .table(let source): return source.contains("![")
+        default: return false
+        }
+    }
+}
+
 public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerDelegate, NSTextStorageDelegate {
     public let theme: EditorTheme
     let applier: AttributeApplier
@@ -15,6 +25,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
     var nativeUserEvent = "input"
     /// Called after every document change (for autosave etc.).
     public var onDocChanged: ((EditorState) -> Void)?
+    package var onTableCellModified: ((Bool) -> Void)?
     public var onSelectionChanged: ((EditorState) -> Void)?
     /// A click on a rendered link / URL (`href`) or wiki link (`wiki` = inner text).
     public var onLinkClick: ((LinkClick) -> Void)?
@@ -24,6 +35,12 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
     }
 
     @MainActor public var editingTableCell: Bool { textView.window?.firstResponder is CellEditor }
+
+    @MainActor package func commitTableCell() {
+        if editingTableCell { textView.window?.makeFirstResponder(textView) }
+        // 失焦回调在下一个主线程周期执行，保存和切换文档必须先同步合并单元格。
+        tableOverlay?.commitEditing()
+    }
 
     public func revealLine(_ line: Int) {
         guard state.doc.lineStarts.indices.contains(line) else { return }
@@ -235,7 +252,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         if applier.columnWidth != textW {
             applier.columnWidth = textW
             // image widths clamp to the column: re-apply lines holding images
-            if plan?.widgets.contains(where: { if case .image = $0.kind { return true }; if case .wikiLink(_, true) = $0.kind { return true }; return false }) == true {
+            if plan?.widgets.contains(where: \.includesImage) == true {
                 lineSigs = []; render(force: true)
             }
         }
@@ -418,14 +435,12 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
 
     public func reloadImages() {
         guard let plan else { return }
-        for widget in plan.widgets {
-            switch widget.kind {
-            case .image, .wikiLink(_, true): forceLines.insert(state.doc.lineAt(widget.from).number - 1)
-            default: continue
-            }
+        for widget in plan.widgets where widget.includesImage {
+            forceLines.insert(state.doc.lineAt(widget.from).number - 1)
         }
         guard !forceLines.isEmpty else { return }
         applier.images.invalidate()
+        applier.tables = TableCache()
         render()
     }
 

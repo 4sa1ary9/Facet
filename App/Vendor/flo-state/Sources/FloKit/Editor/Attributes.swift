@@ -356,7 +356,7 @@ final class AttributeApplier {
                 mermaidBox = box
                 storage.addAttribute(.floWidget, value: box, range: NSRange(location: w.from, length: 1))
             case .table(let source) where w.to > w.from:
-                guard let t = tables.layout(source: source, theme: theme, available: columnWidth) else { continue }
+                guard let t = tables.layout(source: source, theme: theme, available: columnWidth, images: images) else { continue }
                 let box = WidgetBox(w, width: 0)
                 box.table = t
                 tableBox = box

@@ -5,6 +5,24 @@ import Testing
 
 @MainActor
 struct WorkspaceTests {
+    @Test func slotNamesAreOptionalAndDoNotHideQueueErrors() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var hints = ["已有投递提示"]
+        #expect(TodayModel.slotNames(from: url, hints: &hints).isEmpty)
+        #expect(hints == ["已有投递提示"])
+        let slot = #"{"id":"bookmarks","name":"书签","defaultTime":"tonight"}"#
+        try Data("[\(slot)]".utf8).write(to: url)
+        #expect(TodayModel.slotNames(from: url, hints: &hints) == ["bookmarks": "书签"])
+        #expect(hints == ["已有投递提示"])
+        for invalid in ["[", "[]", "[\(slot),\(slot)]", #"[{"id":"later","name":""}]"#] {
+            try Data(invalid.utf8).write(to: url)
+            var messages = hints
+            #expect(TodayModel.slotNames(from: url, hints: &messages).isEmpty)
+            #expect(messages.count == 2 && messages.first == hints.first && messages.last?.contains("slots.json") == true)
+        }
+    }
+
     @Test(.timeLimit(.minutes(1))) func watchesNewExternalLibrary() async throws {
         let fm = FileManager.default
         let parent = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -89,6 +89,24 @@ final class TodayModel {
         if automatic, inbox.pending.contains(where: { $0.scheduled.map { $0 <= .now } ?? false }) { process() } else { refresh() }
     }
 
+    // 队列名称只用于展示，投递方式始终由工作区的 slots 映射决定。
+    nonisolated static func slotNames(from url: URL, hints: inout [String]) -> [String: String] {
+        struct Slot: Decodable { let id, name: String }
+        do {
+            let slots = try JSONDecoder().decode([Slot].self, from: Data(contentsOf: url))
+            var names = [String: String]()
+            for slot in slots where !slot.id.isEmpty && !slot.name.isEmpty { names[slot.id] = slot.name }
+            if !names.isEmpty && names.count == slots.count { return names }
+        } catch CocoaError.fileReadNoSuchFile {
+            return [:]
+        } catch {
+            hints.append("无法读取 Clewline 的 slots.json，暂用默认队列名称或 ID。")
+            return [:]
+        }
+        hints.append("Clewline 队列配置无效，请检查 slots.json 中的名称和唯一 ID。")
+        return [:]
+    }
+
     func refresh(hints: [String] = []) {
         guard !refreshing else {
             queuedRefresh = (queuedRefresh ?? []) + hints
@@ -106,11 +124,10 @@ final class TodayModel {
             do {
                 let (agent, _) = agentPreferences.choice(recordsPreset)
                 let (snapshot, slots) = try await Task.detached(priority: .utility) { [root] in
-                    struct Slot: Decodable { let id, name: String }
+                    var inbox = try Workspace(root).inbox(agent: agent)
                     let url = URL.applicationSupportDirectory.appendingPathComponent("Clewline/slots.json")
-                    let slots = (try? JSONDecoder().decode([Slot].self, from: Data(contentsOf: url))) ?? []
-                    let names = Dictionary(slots.map { ($0.id, $0.name) }, uniquingKeysWith: { _, last in last })
-                    return (try Workspace(root).inbox(agent: agent), names)
+                    let names = Self.slotNames(from: url, hints: &inbox.hints)
+                    return (inbox, names)
                 }.value
                 inbox = snapshot
                 names = slots

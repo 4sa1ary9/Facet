@@ -237,11 +237,8 @@ extension Index {
                     let new = project(key)
                     guard key != new else { continue }
                     redirects[key] = new
-                    let parts = new.split(separator: "/", maxSplits: 1)
-                    let base = String(parts[0]) + ":" + (doc.note.id ?? String(parts[1]))
                     for card in doc.cards {
-                        guard let id = card.id else { continue }
-                        redirects[id] = base + (card.block.map { "#^" + $0 } ?? "")
+                        redirects[doc.cardID(card)] = doc.cardID(card, at: new)
                     }
                 }
             }

@@ -30,8 +30,7 @@ package struct ReadingPlan: Sendable {
         var paths = [String: String]()
         for doc in index.documents.values {
             let path = index.graph.physical(doc.path)
-            guard Workspace.isLinkable(path), !path.hasPrefix("records/"),
-                  !["AGENTS.md", "README.md"].contains(doc.url.lastPathComponent) else { continue }
+            guard Workspace.isLinkable(path), !path.hasPrefix("records/"), !doc.isGuide else { continue }
             paths[path] = doc.path
         }
         targets = paths

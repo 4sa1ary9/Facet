@@ -64,10 +64,6 @@ package struct Library: Sendable {
         let pattern = layer("notes") + "/" + unit.replacingOccurrences(of: "{slug}", with: "*")
         return fnmatch(pattern, path, 0) == 0
     }
-
-    func isWiki(_ path: String) -> Bool {
-        path.hasPrefix(layer("wiki") + "/") && !["AGENTS.md", "README.md"].contains(path.split(separator: "/").last)
-    }
 }
 
 package struct Workspace: Sendable {

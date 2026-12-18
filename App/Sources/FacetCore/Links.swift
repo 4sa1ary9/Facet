@@ -195,8 +195,8 @@ extension Index {
             guard edge.path != path, let note = documents[edge.path]?.note else { return nil }
             let line = edge.sourceLine
             let question = note.blocks.first { $0.line <= line && line < $0.end && $0.id.hasPrefix("q-") }
-            let heading = note.headings.last { $0.line <= line && line < $0.end }
-            let project = note.headings.last { $0.level == 3 && $0.line <= line && line < $0.end }
+            let heading = note.heading(at: line)
+            let project = note.heading(at: line, level: 3)
             let projectQuestion = project.flatMap { section in
                 note.blocks.contains { $0.id.hasPrefix("p-") && (section.line..<section.end).contains($0.line) } ? section : nil
             }

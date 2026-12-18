@@ -59,11 +59,10 @@ package struct Learning: Sendable {
             let parts = doc.relative.dropFirst(wiki.count).split(separator: "/")
             let topic = doc.library.id + (doc.relative.hasPrefix(wiki) && parts.count > 1 ? "/" + parts[0] : "")
             for card in doc.cards {
-                guard let id = card.id else { continue }
+                let id = doc.cardID(card)
                 guard points[id] == nil else { throw FacetError("知识点 ID 重复，请检查 \(id)。") }
-                let line = card.block.flatMap { id in doc.note.blocks.first { $0.id == id }?.line }
                 points[id] = StudyPoint(id: id, title: card.title, path: path, topic: topic,
-                                        line: line, block: card.block, back: card.back)
+                                        line: card.block?.line, block: card.block?.id, back: card.back)
             }
         }
         let log: [PointEvent] = try workspace.logEvents("point.")

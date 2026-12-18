@@ -57,3 +57,4 @@ flowchart LR
 5. **权限按操作叠加。** `Workspace.file` 检查物理路径每一层，允许尚未创建的末级。`Library.allowsEditing` 约束可编辑目录。`Workspace.knowledgeLink` 额外要求可链接且已落盘的 Markdown。`Library.rawDirectories` 同时供只读判断和投递前后比对使用。阅读 raw、更新目录索引和显式移动仍按各自契约处理。
 6. **范围在加载工作区时选定。** `Workspace.select` 合并同库规则，`Index` 只遍历选中库，先识别磁盘上仍存在的文件再过滤范围。`LinkGraph` 也保留范围外的库名以区分越界和断链。移动必须使用完整范围，投影和改写后各建一次查找表。
 7. **只发布完整快照。** `IndexCache.scan` 只接收已选中的库和匹配规则，事务结束后才构造链接图并替换整个 Index。允许重用上一版解析结果的条件是同一数据库、同一库根、同一路径和同一行号。
+8. **列表协议只在输出时构造。** `Document.cards` 解释库规则，`Document.cardID` 同时接受当前或投影路径。`Entry` 保持 CLI/MCP 字段和省略规则，不承载学习状态。

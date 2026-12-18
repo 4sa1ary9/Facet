@@ -153,6 +153,23 @@ struct LearningTests {
         }
     }
 
+    @Test func movingCardsKeepsStableIDsAndBlockAnchors() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let study = try Learning(index, plan: ReadingPlan(index))
+            try study.learn(["cv-crack:skeleton", "artificial-intelligence:career/qbank.md#^q-cache",
+                             "artificial-intelligence:career/pbank.md#^p-speed"])
+            _ = try index.move([("computer-vision/wiki/segmentation/骨架化.md", "new/wiki/别名.md"),
+                                ("artificial-intelligence/career", "career")], apply: true)
+            let next = try Index(workspace: root, databaseURL: db)
+            let updated = try Learning(next, plan: ReadingPlan(next))
+            let ids: Set<String> = ["new:skeleton", "career:qbank.md#^q-cache", "career:pbank.md#^p-speed"]
+            #expect(updated.history[study.day] == ids)
+            #expect(ids.isSubset(of: Set(try next.list(filter: "cards").compactMap(\.id))))
+            #expect(ids.allSatisfy { updated.points[$0]?.due != nil })
+        }
+    }
+
     @Test func confirmedAdviceAcrossDevices() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)

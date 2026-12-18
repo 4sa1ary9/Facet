@@ -12,27 +12,38 @@ public struct Entry: Encodable {
 }
 
 extension Document {
-    var cards: [Entry] {
+    var isGuide: Bool { ["AGENTS.md", "README.md"].contains(url.lastPathComponent) }
+    var isWiki: Bool { relative.hasPrefix(library.layer("wiki") + "/") && !isGuide }
+
+    struct Card {
+        let title: String
+        var block: Block?
+        var back: String?
+        var answer: Heading?
+    }
+
+    func cardID(_ card: Card, at destination: String? = nil) -> String {
+        let parts = (destination ?? path).split(separator: "/", maxSplits: 1)
+        let key = String(parts[0]) + ":" + (note.id ?? String(parts[1]))
+        return key + (card.block.map { "#^" + $0.id } ?? "")
+    }
+
+    var cards: [Card] {
         let rules = library.manifest.cards
         if rules == nil && [library.careerPrefix + "qbank-practice.md", library.careerPrefix + "pbank-practice.md"].contains(relative) { return [] }
-        let key = library.id + ":" + (note.id ?? relative)
-        var result: [Entry] = []
+        var result: [Card] = []
         let applicable = rules?.filter { rule in
             let from = library.layer(rule.from)
             return relative == from || relative.hasPrefix(from + "/")
         }
-        let back = rules == nil && library.isWiki(relative)
-            ? "核心理解" : applicable?.compactMap(\.back).first
-        if let back, !["AGENTS.md", "README.md"].contains(url.lastPathComponent) {
-            result.append(Entry(library: library.id, path: path, title: note.title, id: key, back: back))
+        let back = rules == nil && isWiki ? "核心理解" : applicable?.compactMap(\.back).first
+        if let back, !isGuide {
+            result.append(Card(title: note.title, back: back))
         }
         let patterns = applicable?.compactMap(\.block) ?? ["^q-*", "^p-*"]
         for block in note.blocks where patterns.contains(where: { fnmatch($0, "^" + block.id, 0) == 0 }) {
-            let answer = block.id.hasPrefix("p-") ? note.headings.last {
-                $0.level == 3 && $0.line <= block.line && block.line < $0.end
-            } : nil
-            result.append(Entry(library: library.id, path: path, title: answer?.path.last ?? block.question,
-                                id: key + "#^" + block.id, block: block.id, answer: answer))
+            let answer = block.id.hasPrefix("p-") ? note.heading(at: block.line, level: 3) : nil
+            result.append(Card(title: answer?.path.last ?? block.question, block: block, answer: answer))
         }
         return result
     }
@@ -69,13 +80,20 @@ extension Index {
                 (library == nil || lib.id == library) && (mode == nil || docs.contains { $0.library.id == lib.id })
             }.map { Entry(library: $0.id, path: nil, title: $0.manifest.description ?? "Markdown 知识库") }
         }
-        if filter == "cards" { return docs.flatMap(\.cards) }
+        if filter == "cards" {
+            return docs.flatMap { doc in
+                doc.cards.map { card in
+                    Entry(library: doc.library.id, path: doc.path, title: card.title, id: doc.cardID(card),
+                          block: card.block?.id, back: card.back, answer: card.answer)
+                }
+            }
+        }
         guard ["papers", "wiki", "documents"].contains(filter) else {
             throw FacetError("无效的 filter，请使用 libraries、documents、papers、wiki 或 cards。")
         }
         return docs.compactMap { doc in
             if filter == "papers" && !doc.library.isPaper(doc.relative) { return nil }
-            if filter == "wiki" && !doc.library.isWiki(doc.relative) { return nil }
+            if filter == "wiki" && !doc.isWiki { return nil }
             return Entry(library: doc.library.id, path: doc.path, title: doc.note.title, type: doc.note.type)
         }
     }

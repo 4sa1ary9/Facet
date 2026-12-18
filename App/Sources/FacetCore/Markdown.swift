@@ -34,6 +34,10 @@ struct Note: Codable, Sendable {
     let blocks: [Block]
     let links: [Link]
     let anchors: Set<String>
+
+    func heading(at line: Int, level: Int? = nil) -> Heading? {
+        headings.last { (level == nil || $0.level == level) && ($0.line..<$0.end).contains(line) }
+    }
 }
 
 package struct Markdown {
@@ -47,7 +51,7 @@ package struct Markdown {
         var rows = note.headings
         if bodyStart > 0 { rows.insert(Heading(level: 1, path: ["笔记属性"], line: 0, end: bodyStart), at: 0) }
         for block in note.blocks where block.id.hasPrefix("q-") && !block.question.isEmpty {
-            let parent = note.headings.last { $0.line <= block.line && block.line < $0.end }
+            let parent = note.heading(at: block.line)
             rows.append(Heading(level: (parent?.level ?? 0) + 1, path: (parent?.path ?? []) + [block.question],
                                 line: block.line, end: block.end))
         }

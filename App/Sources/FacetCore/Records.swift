@@ -74,20 +74,6 @@ package struct Record: Sendable {
 }
 
 extension Workspace {
-    // 即使末级文件尚不存在，也不能经父目录的符号链接写出工作区。
-    package func file(_ path: String) throws -> URL {
-        guard !path.hasPrefix("/"), !path.contains("\0") else { throw FacetError.denied }
-        var url = root
-        for part in path.split(separator: "/") {
-            guard part != ".", part != ".." else { throw FacetError.denied }
-            url.appendPathComponent(String(part))
-            if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
-                throw FacetError.denied
-            }
-        }
-        return url
-    }
-
     func record(_ path: String) throws -> Record {
         guard records != nil, path.hasPrefix("records/"), path.lowercased().hasSuffix(".md") else { throw FacetError.denied }
         return try Record(path: path, source: String(contentsOf: file(path), encoding: .utf8))

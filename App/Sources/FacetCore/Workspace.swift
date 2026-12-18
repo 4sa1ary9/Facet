@@ -46,14 +46,6 @@ package struct Library: Sendable {
 
     func layer(_ name: String) -> String { manifest.layers?[name]?.path ?? name }
 
-    package func allowsEditing(_ url: URL, workspace: URL) -> Bool {
-        guard root.path.hasPrefix(workspace.path + "/"), url.path.hasPrefix(root.path + "/"),
-              url.resolvingSymlinksInPath().path == url.path,
-              !url.path.hasPrefix(workspace.appendingPathComponent("records").path + "/") else { return false }
-        let relative = url.path.dropFirst(root.path.count + 1).lowercased()
-        return !relative.hasPrefix("raw/") && !relative.hasPrefix(layer("raw").lowercased() + "/")
-    }
-
     var careerPrefix: String { id == "career" || root.lastPathComponent == "career" ? "" : "career/" }
 
     var modes: [String: Rule] {
@@ -92,12 +84,10 @@ package struct Workspace: Sendable {
 
     package let libraries: [Library]
     let scopes: [String: [String]]
-    let planDirectory: URL
 
     package init(_ url: URL) throws {
         let root = url.standardizedFileURL.resolvingSymlinksInPath()
         self.root = root
-        planDirectory = root.appendingPathComponent(".facet/plans")
         let file = root.appendingPathComponent(".facet/workspace.json")
         let fm = FileManager.default
         let sources: [Config.Source]

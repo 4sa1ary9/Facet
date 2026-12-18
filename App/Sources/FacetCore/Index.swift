@@ -55,7 +55,6 @@ public struct Index: Sendable {
     var graph = LinkGraph()
     var connections = [String: Connections]()
     var diagnostics = LinkCheck()
-    var planDirectory: URL { workspace.planDirectory }
     public private(set) var stats = IndexStats()
 
     public init(workspace url: URL, scope: String? = nil, databaseURL: URL? = nil) throws {
@@ -198,8 +197,7 @@ public struct Index: Sendable {
         graph.notes = docs.mapValues(\.note)
         graph.assets = assets
         for library in workspace.libraries {
-            graph.folders[library.id] = library.root.path.hasPrefix(workspace.root.path + "/")
-                ? String(library.root.path.dropFirst(workspace.root.path.count + 1)) : library.root.path
+            graph.folders[library.id] = library.root.path(relativeTo: workspace.root) ?? library.root.path
         }
         rebuildLinks()
     }

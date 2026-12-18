@@ -160,8 +160,38 @@ struct ProcessingTests {
             try FileManager.default.createSymbolicLink(at: workspace.file("computer-vision/wiki/link.md"), withDestinationURL: file)
             for path in ["computer-vision/raw/private.md", "computer-vision/wiki/link.md", "../outside.md",
                          "/tmp/outside.md", "computer-vision/wiki/../raw/private.md", sample, "computer-vision/facet.yaml"] {
-                #expect(throws: FacetError.self) { try workspace.validated(path) }
+                #expect(throws: FacetError.self) { try workspace.knowledgeLink(for: path) }
             }
+        }
+    }
+
+    @Test func noteWriteBoundaries() throws {
+        try fixture { initial, _ in
+            let fm = FileManager.default
+            try "facet: 1\nid: tools\nlayers:\n  raw: {path: evidence/web/}\n"
+                .write(to: initial.file("agent/facet.yaml"), atomically: true, encoding: .utf8)
+            let paths = ["agent/raw/原文.md", "agent/evidence/web/旧文.md", "agent/wiki/含#号.md", "raw/独立原文.md"]
+            for path in paths {
+                let file = try initial.file(path)
+                try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data().write(to: file)
+            }
+            let workspace = try Workspace(initial.root)
+            let tools = try #require(workspace.libraries.first { $0.id == "tools" })
+            let raw = try #require(workspace.libraries.first { $0.id == "raw" })
+            for path in paths { #expect(throws: FacetError.self) { try workspace.knowledgeLink(for: path) } }
+            for path in paths.prefix(2) {
+                #expect(try !tools.allowsEditing(workspace.file(path), workspace: workspace.root))
+            }
+            #expect(try !raw.allowsEditing(workspace.file("raw/独立原文.md"), workspace: workspace.root))
+            #expect(try tools.allowsEditing(workspace.file("agent/wiki/含#号.md"), workspace: workspace.root))
+            #expect(try workspace.knowledgeLink(for: "agent/wiki/工具.md") == "[[agent/wiki/工具]]")
+            #expect(throws: FacetError.self) { try workspace.knowledgeLink(for: "agent//wiki/工具.md") }
+            #expect(try Set(workspace.rawFiles().keys) == Set(paths.prefix(2)))
+            let link = try workspace.file("agent/shortcut")
+            try fm.createSymbolicLink(at: link, withDestinationURL: raw.root)
+            #expect(throws: FacetError.self) { try workspace.file("agent/shortcut/新文件.md") }
+            #expect(!tools.allowsEditing(link.appendingPathComponent("新文件.md"), workspace: workspace.root))
         }
     }
 

@@ -1,0 +1,108 @@
+import Foundation
+
+extension URL {
+    func path(relativeTo directory: URL) -> String? {
+        let prefix = directory.path + "/"
+        return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : nil
+    }
+
+    // 末级尚不存在时 resolvingSymlinksInPath 可能原样返回，必须逐级检查。
+    fileprivate func checkedFile(_ path: String) throws -> URL {
+        guard !path.hasPrefix("/"), !path.contains("\0") else { throw FacetError.denied }
+        var url = self
+        for part in path.split(separator: "/") {
+            guard part != ".", part != ".." else { throw FacetError.denied }
+            url.appendPathComponent(String(part))
+            var info = stat()
+            if lstat(url.path, &info) == 0 {
+                guard info.st_mode & S_IFMT != S_IFLNK else { throw FacetError.denied }
+            } else if errno != ENOENT { throw FacetError.denied }
+        }
+        return url
+    }
+}
+
+extension Library {
+    var rawDirectories: Set<URL> {
+        [root.appendingPathComponent("raw", isDirectory: true),
+         root.appendingPathComponent(layer("raw"), isDirectory: true).standardizedFileURL]
+    }
+
+    fileprivate func writableFolder(in workspace: URL) -> String? {
+        guard let folder = root.path(relativeTo: workspace),
+              !folder.lowercased().split(separator: "/").contains(where: {
+                  $0.hasPrefix(".") || $0 == "raw" || $0 == "records"
+              }) else { return nil }
+        return folder
+    }
+
+    package func allowsEditing(_ url: URL, workspace: URL) -> Bool {
+        guard let folder = writableFolder(in: workspace), let relative = url.path(relativeTo: root),
+              (try? workspace.checkedFile(folder + "/" + relative))?.path == url.path,
+              url.resolvingSymlinksInPath().path == url.path else { return false }
+        let path = url.path.lowercased()
+        return !rawDirectories.contains { path.hasPrefix($0.path.lowercased() + "/") }
+    }
+}
+
+extension Workspace {
+    package func file(_ path: String) throws -> URL {
+        try root.checkedFile(path)
+    }
+
+    var writableLibraries: [(library: Library, folder: String)] {
+        libraries.compactMap { library in
+            library.writableFolder(in: root).map { (library, $0) }
+        }
+    }
+
+    static func isLinkable(_ path: String) -> Bool {
+        !path.contains(where: { "#|[]".contains($0) || $0.isNewline })
+            && !path.split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0.isEmpty || $0.hasPrefix(".") })
+    }
+
+    func knowledgeLink(for path: String) throws -> String {
+        let url = try file(path)
+        guard Self.isLinkable(path), url.pathExtension.lowercased() == "md",
+              !path.lowercased().split(separator: "/").contains(where: { $0 == "raw" || $0 == "records" }),
+              libraries.contains(where: { $0.allowsEditing(url, workspace: root) }),
+              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        else { throw FacetError("未找到生成的笔记，或保存位置不在允许写入的知识库内，请检查后重新投递。") }
+        return "[[\((path as NSString).deletingPathExtension)]]"
+    }
+
+    struct RawFile: Equatable {
+        let bytes: Int
+        let modified: Date
+    }
+
+    func rawFiles() throws -> [String: RawFile] {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+        var files = [String: RawFile]()
+        for (library, folder) in writableLibraries {
+            for raw in library.rawDirectories {
+                guard let layer = raw.path(relativeTo: library.root) else { throw FacetError.denied }
+                let path = folder + "/" + layer
+                let directory = try file(path)
+                guard FileManager.default.fileExists(atPath: directory.path) else { continue }
+                var failure: Error?
+                guard let items = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: Array(keys),
+                    options: .skipsHiddenFiles, errorHandler: { _, error in
+                        failure = error
+                        return false
+                    }) else { throw FacetError("无法读取原始资料目录 \(path)。") }
+                for case let url as URL in items where url.lastPathComponent != "README.md" {
+                    let info = try url.resourceValues(forKeys: keys)
+                    guard info.isRegularFile == true else { continue }
+                    guard let size = info.fileSize, let date = info.contentModificationDate else {
+                        throw FacetError("无法检查原始资料 \(url.lastPathComponent)。")
+                    }
+                    let relative = url.pathComponents.suffix(items.level).joined(separator: "/")
+                    files[path + "/" + relative] = RawFile(bytes: size, modified: date)
+                }
+                if let failure { throw failure }
+            }
+        }
+        return files
+    }
+}

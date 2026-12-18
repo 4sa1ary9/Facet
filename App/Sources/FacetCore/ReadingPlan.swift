@@ -27,11 +27,10 @@ package struct ReadingPlan: Sendable {
 
     package init(_ index: Index) throws {
         workspace = index.workspace
-        let base = index.workspace.root.path + "/"
         var paths = [String: String]()
-        for doc in index.documents.values where doc.library.root.path.hasPrefix(base) {
-            let path = String(doc.url.path.dropFirst(base.count))
-            guard !path.hasPrefix("records/"), !path.contains(where: { "#|[]".contains($0) || $0.isNewline }), !path.split(separator: "/").contains(where: { $0.hasPrefix(".") }),
+        for doc in index.documents.values {
+            let path = index.graph.physical(doc.path)
+            guard Workspace.isLinkable(path), !path.hasPrefix("records/"),
                   !["AGENTS.md", "README.md"].contains(doc.url.lastPathComponent) else { continue }
             paths[path] = doc.path
         }
@@ -139,7 +138,7 @@ package struct ReadingPlan: Sendable {
         let history = latest.values.sorted { $0.at > $1.at }
         let exclude = history.filter { $0.pending || $0.action == .similar || localDay($0.at) == day }
         let recentPaths = targets.filter { recent.contains($0.value) }.keys.sorted()
-        let roots = workspace.targets.map { String($0.root.path.dropFirst(workspace.root.path.count + 1)) }
+        let roots = workspace.writableLibraries.map(\.folder)
         guard !targets.isEmpty else { throw FacetError("工作区内没有可供选择的笔记。") }
         let prompt = """
         为 \(day) 选文。仅在当前工作区的这些库中只读查找 Markdown 笔记：\(roots.joined(separator: "、"))。

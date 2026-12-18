@@ -54,3 +54,4 @@ flowchart LR
 2. **按语义区分路径。** 对外检索和编辑器用库 ID 路径。记录链接、移动计划和阅读日志用工作区实际目录。卡片用库 ID、稳定标识或相对路径以及可选块 ID。换库 ID、换目录、换文件名是三个不同操作。
 3. **保留有契约的差异。** 编辑器增量语法树与知识索引的全文解析有不同的性能和原文需求。宽容索引可以跳过错误 YAML，严格记录回写必须保留字节和换行。手写计划、设备快照、稍后读清单各有写入者，不作格式迁移。
 4. **用编译器约束模块方向。** SwiftPM 管理目标图和版本，实际测试时 `swiftc -emit-imported-modules` 校验生产源码的直接导入，覆盖重导出和指定类型的导入。仅开 SwiftPM 显式依赖检查会漏掉当前 App 的 `import struct FloCore.…`。本地和 CI 共用 [验证入口](../Scripts/swiftpm.sh)，[macOS 镜像](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md)使用 26.5 SDK。
+5. **权限按操作叠加。** `Workspace.file` 检查物理路径每一层，允许尚未创建的末级。`Library.allowsEditing` 约束可编辑目录。`Workspace.knowledgeLink` 额外要求可链接且已落盘的 Markdown。`Library.rawDirectories` 同时供只读判断和投递前后比对使用。阅读 raw、更新目录索引和显式移动仍按各自契约处理。

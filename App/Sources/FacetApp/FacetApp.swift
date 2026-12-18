@@ -86,7 +86,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         browser.rememberReadingLine()
         model.run?.cancel()
-        model.selectionRun?.cancel()
     }
 }
 
@@ -96,7 +95,7 @@ final class TodayModel {
     var inbox = Inbox()
     var names = [String: String]()
     var run: ProcessingRun?
-    var selectionRun: ProcessingRun?
+    var busy: Bool { run != nil }
     var selectionMessage: String?
     var learning: Learning?
     var minutes = UserDefaults.standard.object(forKey: "studyMinutes") as? Int ?? Learning.defaultMinutes {
@@ -155,7 +154,8 @@ final class TodayModel {
                 }
             }
             do {
-                let (snapshot, slots) = try await Task.detached(priority: .utility) { [root, agent = agent ?? .claude] in
+                let (agent, _) = choice(recordsPreset)
+                let (snapshot, slots) = try await Task.detached(priority: .utility) { [root] in
                     struct Slot: Decodable { let id, name: String }
                     let url = URL.applicationSupportDirectory.appendingPathComponent("Clewline/slots.json")
                     let slots = (try? JSONDecoder().decode([Slot].self, from: Data(contentsOf: url))) ?? []
@@ -170,8 +170,8 @@ final class TodayModel {
     }
 
     func process() {
-        guard run == nil, selectionRun == nil else { return }
-        let (agent, model) = choice(presets.first { $0.id == "records" })
+        guard !busy else { return }
+        let (agent, model) = choice(recordsPreset)
         selectionMessage = nil
         let current = ProcessingRun()
         run = current
@@ -270,7 +270,7 @@ struct GeneralPreferences: View {
             Toggle("打开笔记时展开属性", isOn: $expandProperties)
             Divider().padding(.vertical, 4)
             Text("Agent 与 Clewline 投递").fontWeight(.medium)
-            AgentChoice(model: model)
+            AgentChoice(model: model, preset: model.recordsPreset)
             Toggle(Copy.automatic, isOn: $automatic).onChange(of: automatic) { model.tick() }
             Text(Copy.automaticNote).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }

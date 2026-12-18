@@ -101,7 +101,7 @@ struct TodayView: View {
                 Label(model.agent?.name ?? "跟随预设", systemImage: "slider.horizontal.3")
             }
             .help("选择 Agent 与模型")
-            .popover(isPresented: $choosingAgent) { AgentChoice(model: model).frame(width: 356).padding() }
+            .popover(isPresented: $choosingAgent) { AgentChoice(model: model, preset: model.preset).frame(width: 356).padding() }
             Menu("快速操作", systemImage: "sparkles") {
                 ForEach(model.presets.filter { $0.quick && $0.output != .records }) { role in
                     Button(role.name, systemImage: role.icon) { model.send(role, browser: browser) }

@@ -14,17 +14,19 @@ enum Proposal {
 }
 
 extension TodayModel {
-    var busy: Bool { run != nil || selectionRun != nil }
     var preset: AgentPreset? { presets.first { $0.id == presetID } }
+    var recordsPreset: AgentPreset? { presets.first { $0.output == .records } }
 
     func loadPresets() {
+        guard !busy else { return }
         do {
             let previous = preset
+            let records = recordsPreset
             presets = try Workspace(root).presets()
-            if !busy && previous != preset { newChat() }
             if preset == nil { presetID = "ask" }
-        }
-        catch { selectionMessage = error.localizedDescription }
+            if previous != preset { newChat() }
+            if let records, records.agent != recordsPreset?.agent { refresh() }
+        } catch { selectionMessage = error.localizedDescription }
     }
 
     func choice(_ preset: AgentPreset?) -> (RecordAgent, String) {
@@ -55,8 +57,7 @@ extension TodayModel {
         if role.output == .study || role.output == .picks { refreshStudy(browser) }
         let index = browser.index
         let learning = self.learning
-        let plan = self.plan
-        if role.output == .study && learning == nil || role.output == .picks && plan == nil {
+        if (role.output == .study || role.output == .picks) && learning == nil {
             selectionMessage = selectionMessage ?? "正在准备索引，请稍后重试。"
             return
         }
@@ -66,32 +67,35 @@ extension TodayModel {
         let input = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         let request = (input.isEmpty ? role.name : input) + context
         let origin = browser.path
-        selectionRun = current
+        let recent = browser.recent
+        let key = sessionKey
+        let previous = role.output == .text ? session : nil
+        run = current
         selectionMessage = "\(agent.name) · \(role.name)…"
         Task {
-            defer { selectionRun = nil }
+            defer { run = nil }
             do {
-                if role.output == .picks, let plan {
+                if role.output == .picks, let plan = learning?.plan {
                     let wish = input.isEmpty ? nil : input
-                    let picks = try await Task.detached(priority: .userInitiated) { [recent = browser.recent] in
-                        try plan.suggest(using: current, agent: agent, recent: recent, wish: wish, day: date, model: model, preset: role)
+                    let valid = try await Task.detached(priority: .userInitiated) {
+                        let picks = try plan.suggest(using: current, agent: agent, recent: recent, wish: wish, day: date, model: model, preset: role)
+                        return plan.validPicks(picks, day: date)
                     }.value
                     guard !current.cancelled else { throw CancellationError() }
-                    let valid = plan.validPicks(picks, day: date)
                     guard !valid.isEmpty else { throw FacetError("没有符合要求的新文档。") }
                     pending = .reading(valid, date, wish)
                     selectionMessage = "建议安排在 \(date)"
                     return
                 }
                 var prompt = request
-                if role.output == .study, let learning, let index { prompt += "\n" + (try index.studyPrompt(learning)) }
                 if role.output == .reminders {
                     prompt += "\n" + (try await agendaContext())
                     prompt += "\n仅返回 JSON {\"reminders\":[\"新增待办标题\"]}，最多十条，今天到期。"
                 }
-                let response = try await Task.detached(priority: .userInitiated) { [prompt, root, session] in
-                    try current.ask(agent, workspace: root, preset: role, prompt: prompt, model: model,
-                                    session: role.output == .text ? session : nil)
+                let response = try await Task.detached(priority: .userInitiated) { [prompt, root] in
+                    var prompt = prompt
+                    if role.output == .study, let learning, let index { prompt += "\n" + (try index.studyPrompt(learning)) }
+                    return try current.ask(agent, workspace: root, preset: role, prompt: prompt, model: model, session: previous)
                 }.value
                 guard !current.cancelled else { throw CancellationError() }
                 selectionMessage = nil
@@ -108,10 +112,10 @@ extension TodayModel {
                     else { pending = .reminders(tasks.reminders, date) }
                 case .text:
                     session = response.session
-                    UserDefaults.standard.set(session, forKey: sessionKey)
+                    UserDefaults.standard.set(session, forKey: key)
                     if session == nil { selectionMessage = "没有收到会话 ID，下次将新开会话。" }
                     conversation.append(Turn(prompt: request, reply: response.text, links: index?.citations(response.text, from: origin) ?? []))
-                default: break
+                case .picks, .records: break
                 }
             } catch {
                 selectionMessage = current.cancelled ? "已取消调用。" : error.localizedDescription
@@ -147,8 +151,10 @@ extension TodayModel {
 
 struct AgentChoice: View {
     @Bindable var model: TodayModel
+    let preset: AgentPreset?
+
     var body: some View {
-        let (backend, name) = model.choice(model.preset)
+        let (backend, name) = model.choice(preset)
         HStack {
             Picker("Agent", selection: $model.agent) {
                 Text("跟随预设").tag(RecordAgent?.none)
@@ -183,7 +189,7 @@ struct AgentResult: View {
                 }
             }
             if let message = model.selectionMessage { Text(message).textSelection(.enabled).foregroundStyle(.secondary) }
-            if let run = model.selectionRun ?? model.run {
+            if let run = model.run {
                 HStack {
                     ProgressView().controlSize(.small)
                     Text(model.active ?? "处理中")
@@ -231,7 +237,7 @@ struct AgentPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                AgentChoice(model: model)
+                AgentChoice(model: model, preset: model.preset)
                 Spacer()
                 if model.preset?.output == .text, model.session == nil, let previous = model.lastSession {
                     Button("续接上次") {

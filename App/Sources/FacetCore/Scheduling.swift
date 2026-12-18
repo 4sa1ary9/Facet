@@ -1,5 +1,9 @@
 import Foundation
-import FSRS
+package import FSRS
+
+extension Learning {
+    package typealias Grade = Rating
+}
 
 func replay(_ reviews: [(date: Date, rating: Rating)]) -> Card? {
     guard let first = reviews.first else { return nil }

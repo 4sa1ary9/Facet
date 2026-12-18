@@ -180,6 +180,17 @@ struct ReadingSection: View {
     }
 }
 
+private extension Learning.Grade {
+    var label: String {
+        switch self {
+        case .again: "忘了"
+        case .hard: "模糊"
+        case .good: "记得"
+        case .easy: "很熟"
+        }
+    }
+}
+
 private struct StudyRow: View {
     let point: StudyPoint
     let model: TodayModel
@@ -218,11 +229,11 @@ private struct StudyRow: View {
                 Text(answer).textSelection(.enabled).lineLimit(10)
                 if point.due != nil {
                     HStack(spacing: 18) {
-                        ForEach(Array(["忘了", "模糊", "记得", "很熟"].enumerated()), id: \.offset) { i, title in
-                            Button(title) {
+                        ForEach(Learning.Grade.allCases, id: \.self) { grade in
+                            Button(grade.label) {
                                 do {
                                     model.refreshStudy(browser)
-                                    try model.learning?.rate(point.id, grade: i + 1)
+                                    try model.learning?.rate(point.id, grade: grade)
                                     model.refreshStudy(browser)
                                 } catch { browser.message = error.localizedDescription }
                             }

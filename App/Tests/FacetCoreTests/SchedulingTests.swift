@@ -3,6 +3,14 @@ import FSRS
 import Foundation
 import Testing
 
+@Test func persistedReviewGrades() throws {
+    let stored = Data("[1,2,3,4]".utf8)
+    let ratings = try JSONDecoder().decode([Learning.Grade].self, from: stored)
+    #expect(ratings == [.again, .hard, .good, .easy])
+    #expect(try JSONEncoder().encode(Learning.Grade.allCases) == stored)
+    #expect(throws: DecodingError.self) { try JSONDecoder().decode(Learning.Grade.self, from: Data("0".utf8)) }
+}
+
 // ts-fsrs 6.0.1，关闭 fuzz，每次在到期时评分。
 @Test func replayReviews() throws {
     let start = Date(timeIntervalSince1970: 1767225600)

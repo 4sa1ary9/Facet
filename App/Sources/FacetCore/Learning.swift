@@ -1,5 +1,4 @@
 import Foundation
-import FSRS
 
 struct PointEvent: LogEvent {
     enum Kind: String, Codable {
@@ -9,7 +8,7 @@ struct PointEvent: LogEvent {
     let type: Kind
     let at: Date
     var id: String
-    var rating: Rating?
+    var rating: Learning.Grade?
     var material: String?
     var minutes: Int?
     var redirects: [String: String]?
@@ -101,7 +100,7 @@ package struct Learning: Sendable {
 
     private mutating func restore(_ log: [PointEvent], through at: Date) -> Set<String> {
         var used = Set<String>()
-        var reviews = [String: [(Date, Rating)]]()
+        var reviews = [String: [(Date, Grade)]]()
         var last = [String: Date]()
         var charged = [String: Int]()
         let since = localDay(Calendar.current.date(byAdding: .day, value: -6, to: at)!)
@@ -211,10 +210,10 @@ package struct Learning: Sendable {
         }
     }
 
-    package func rate(_ id: String, grade: Int, at: Date = .now) throws {
-        guard day == localDay(at), let item = selected.first(where: { $0.id == id }), item.due != nil,
-              let rating = Rating(rawValue: grade) else { throw FacetError.denied }
-        let event = PointEvent(type: .review, at: at, id: id, rating: rating,
+    package func rate(_ id: String, grade: Grade, at: Date = .now) throws {
+        guard day == localDay(at), let item = selected.first(where: { $0.id == id }), item.due != nil
+        else { throw FacetError.denied }
+        let event = PointEvent(type: .review, at: at, id: id, rating: grade,
                                minutes: item.assignment == nil ? item.minutes : 0)
         try record([event], finishing: item.assignment, at: at)
     }

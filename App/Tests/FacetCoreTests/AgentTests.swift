@@ -10,7 +10,6 @@ struct AgentTests {
             let workspace = try Workspace(root)
             let preset = try workspace.preset("ask")
             let fake = try workspace.file("fake-agent")
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
             let run = ProcessingRun()
             let first = try run.ask(agent, workspace: root, preset: preset, prompt: "测试对话", model: "test", executable: fake)
             #expect(first.session == "fixture")
@@ -98,7 +97,6 @@ struct AgentTests {
         try withWorkspace { root, _ in
             let workspace = try Workspace(root)
             let fake = try workspace.file("fake-agent")
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
             let command = try RecordAgent.claude.command(preset: workspace.preset("ask"), prompt: "测试对话",
                                                         model: "", session: nil, delivery: nil)
             let run = ProcessingRun()

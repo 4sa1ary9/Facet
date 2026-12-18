@@ -16,7 +16,6 @@ private func fixture(_ body: (Workspace, URL) throws -> Void) throws {
         try FileManager.default.createDirectory(at: root.appendingPathComponent(".facet"), withIntermediateDirectories: true)
         try FileManager.default.removeItem(at: root.appendingPathComponent(bridge))
         let fake = root.appendingPathComponent("fake-agent")
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
         try body(Workspace(root), fake)
     }
 }

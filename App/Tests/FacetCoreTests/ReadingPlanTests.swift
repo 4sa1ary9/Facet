@@ -12,7 +12,6 @@ struct ReadingPlanTests {
         try withWorkspace { root, db in
             let fm = FileManager.default
             let fake = root.appendingPathComponent("fake-agent")
-            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
             try fm.createSymbolicLink(atPath: root.appendingPathComponent("llm/wiki/链接.md").path, withDestinationPath: "模型 A.md")
             let index = try Index(workspace: root, databaseURL: db)
             var plan = try ReadingPlan(index)

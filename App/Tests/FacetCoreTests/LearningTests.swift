@@ -61,7 +61,7 @@ struct LearningTests {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)
             func day(_ days: Int) throws -> Learning {
-                try Learning(index, plan: ReadingPlan(index), at: start + Double(days * 86400))
+                try Learning(index, at: start + Double(days * 86400))
             }
             let first = try day(0)
             #expect(first.points["cv-crack:skeleton"] != nil)
@@ -91,14 +91,43 @@ struct LearningTests {
         }
     }
 
+    @Test func mixedLogReplaysOnlyRequestedKinds() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let file = try index.workspace.file(".facet/log/2026-12/old-mac.jsonl")
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let article = "llm/notes/资料.md"
+            let day = localDay(start)
+            let millis = Int(start.timeIntervalSince1970 * 1000)
+            let text = """
+            {"type":"reading.plan","at":\(millis),"day":"\(day)","action":"add","reason":"重读","path":"\(article)"}
+            {"type":"point.learn","at":\(millis),"id":"\(model)","minutes":7}
+            {"type":"point.future","at":\(millis),"id":"other"}
+            {"type":"point.pin","at":\(millis),"id":"\(model)","material":"\(note)"}
+            {"type":"point.unpin","at":\(millis),"id":"\(model)","material":"\(note)"}
+            {"type":"decision.review","at":\(millis)}
+            """
+            try text.write(to: file, atomically: true, encoding: .utf8)
+            let study = try Learning(index, at: start)
+            #expect(study.history == [day: [model]])
+            #expect(study.spent == 7)
+            #expect(study.points[model]?.pins.isEmpty == true)
+            #expect(study.reading.map(\.path) == [article])
+            #expect(throws: DecodingError.self) { try index.workspace.reviews() }
+
+            try (text + "\n" + #"{"type":"point.learn"}"#).write(to: file, atomically: true, encoding: .utf8)
+            #expect(try index.today(at: start).items.map(\.text) == ["[[\(article)]]"])
+            #expect(throws: DecodingError.self) { try Learning(index, at: start) }
+        }
+    }
+
     @Test func budgetAndCarry() throws {
         try withWorkspace { root, db in
             for i in 0..<8 {
                 try String(repeating: "大", count: 4100).write(to: root.appendingPathComponent("llm/wiki/长文\(i).md"), atomically: true, encoding: .utf8)
             }
             let index = try Index(workspace: root, databaseURL: db)
-            let plan = try ReadingPlan(index)
-            func study(_ date: Date, _ minutes: Int) throws -> Learning { try Learning(index, plan: plan, at: date, minutes: minutes) }
+            func study(_ date: Date, _ minutes: Int) throws -> Learning { try Learning(index, at: date, minutes: minutes) }
             let first = try study(start, 200)
             let long = Set(first.points.keys.filter { $0.contains("长文") })
             #expect(first.selected.filter { long.contains($0.id) }.count == 5)
@@ -123,17 +152,17 @@ struct LearningTests {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)
             var plan = try ReadingPlan(index)
-            try Learning(index, plan: plan, at: start).learn([model], at: start)
+            try Learning(index, at: start).learn([model], at: start)
             let date = start + 86400
             _ = try plan.add([.init(path: "llm/wiki/模型 A.md", reason: "重读")], day: localDay(date), wish: nil, at: date)
-            let study = try Learning(index, plan: plan, at: date, minutes: 8)
+            let study = try Learning(index, at: date, minutes: 8)
             #expect(study.reading.isEmpty)
             #expect(study.selected.map(\.id) == [model])
             #expect(study.selected.first?.assignment?.reason == "重读")
             try study.rate(model, grade: 3, at: date)
             let updated = try ReadingPlan(index)
             #expect(updated.items.isEmpty)
-            let after = try Learning(index, plan: updated, at: date, minutes: 8)
+            let after = try Learning(index, at: date, minutes: 8)
             #expect(after.spent == 8)
             #expect(after.selected.isEmpty)
         }
@@ -142,12 +171,12 @@ struct LearningTests {
     @Test func movePreservesPointsAndPins() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)
-            let study = try Learning(index, plan: ReadingPlan(index))
+            let study = try Learning(index)
             try study.pin(note, to: model, enabled: true)
             try study.learn([model])
             _ = try index.move([("llm/wiki/模型 A.md", "llm/wiki/改名.md"), (note, "agent/wiki/新工具.md")], apply: true)
             let next = try Index(workspace: root, databaseURL: db)
-            let result = try Learning(next, plan: ReadingPlan(next))
+            let result = try Learning(next)
             #expect(result.history[study.day] == ["llm:wiki/改名.md"])
             #expect(result.points["llm:wiki/改名.md"]?.pins == ["agent/wiki/新工具.md"])
         }
@@ -156,13 +185,13 @@ struct LearningTests {
     @Test func movingCardsKeepsStableIDsAndBlockAnchors() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)
-            let study = try Learning(index, plan: ReadingPlan(index))
+            let study = try Learning(index)
             try study.learn(["cv-crack:skeleton", "artificial-intelligence:career/qbank.md#^q-cache",
                              "artificial-intelligence:career/pbank.md#^p-speed"])
             _ = try index.move([("computer-vision/wiki/segmentation/骨架化.md", "new/wiki/别名.md"),
                                 ("artificial-intelligence/career", "career")], apply: true)
             let next = try Index(workspace: root, databaseURL: db)
-            let updated = try Learning(next, plan: ReadingPlan(next))
+            let updated = try Learning(next)
             let ids: Set<String> = ["new:skeleton", "career:qbank.md#^q-cache", "career:pbank.md#^p-speed"]
             #expect(updated.history[study.day] == ids)
             #expect(ids.isSubset(of: Set(try next.list(filter: "cards").compactMap(\.id))))
@@ -173,8 +202,7 @@ struct LearningTests {
     @Test func confirmedAdviceAcrossDevices() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)
-            let plan = try ReadingPlan(index)
-            let study = try Learning(index, plan: plan, at: start)
+            let study = try Learning(index, at: start)
             let ids = study.selected.map(\.id)
             let first = try #require(ids.first)
             func advice(_ question: String) -> StudyAdvice {
@@ -184,16 +212,16 @@ struct LearningTests {
             #expect(throws: FacetError.self) { try study.confirm(advice("过期"), at: start + 86400) }
             try study.confirm(advice("初稿"), at: start)
             let folder = root.appendingPathComponent(".facet/log/2026-12")
-            try FileManager.default.moveItem(at: folder.appendingPathComponent(index.workspace.logDevice + ".jsonl"),
+            try FileManager.default.moveItem(at: folder.appendingPathComponent(Workspace.logDevice + ".jsonl"),
                                              to: folder.appendingPathComponent("other.jsonl"))
-            let restored = try Learning(index, plan: plan, at: start)
+            let restored = try Learning(index, at: start)
             #expect(restored.selected.allSatisfy { $0.advice?.question == "初稿" && $0.advice?.keyPoints == ["重点"] })
             try restored.confirm(advice("新题"), at: start + 1)
-            let merged = try Learning(index, plan: plan, at: start + 2)
+            let merged = try Learning(index, at: start + 2)
             #expect(merged.points[first]?.advice?.question == "新题")
             #expect(merged.history == study.history && merged.spent == study.spent)
             #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 2)
-            let next = try Learning(index, plan: plan, at: start + 86400)
+            let next = try Learning(index, at: start + 86400)
             #expect(next.points[first]?.advice == nil)
         }
     }
@@ -201,9 +229,8 @@ struct LearningTests {
     @Test func adviceValidation() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)
-            let plan = try ReadingPlan(index)
-            try Learning(index, plan: plan, at: start).learn([model], at: start)
-            let study = try Learning(index, plan: plan, at: start + 86400, minutes: 5)
+            try Learning(index, at: start).learn([model], at: start)
+            let study = try Learning(index, at: start + 86400, minutes: 5)
             #expect(try index.studyPrompt(study).contains("核心理解"))
             let valid = StudyAdvice.Group(ids: [model], materials: ["llm/wiki/模型 A.md"], keyPoints: ["核心"], question: "是什么", reason: "复习")
             try StudyAdvice(items: [valid]).validate(study)

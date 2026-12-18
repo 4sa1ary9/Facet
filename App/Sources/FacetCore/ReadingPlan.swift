@@ -1,11 +1,12 @@
 import Foundation
 
-package struct PlannedReading: Codable, Sendable {
+package struct PlannedReading: LogEvent, Sendable {
     package enum Action: String, Codable, Sendable {
         case add, today, tomorrow, done, dismiss, revisit, similar, matched
     }
 
-    let type: String
+    enum Kind: String, Codable { case plan = "reading.plan" }
+    var type = Kind.plan
     let at: Date
     package let path: String
     package var day: String
@@ -26,6 +27,10 @@ package struct ReadingPlan: Sendable {
     private(set) var latest: [String: PlannedReading] = [:]
 
     package init(_ index: Index) throws {
+        try self.init(index, events: WorkspaceLog(index.workspace, for: .reading).reading)
+    }
+
+    init(_ index: Index, events: [PlannedReading]) {
         workspace = index.workspace
         var paths = [String: String]()
         for doc in index.documents.values {
@@ -34,9 +39,8 @@ package struct ReadingPlan: Sendable {
             paths[path] = doc.path
         }
         targets = paths
-        let events: [PlannedReading] = try workspace.logEvents("reading.plan")
         completed = events.filter { $0.action == .done }
-        for event in events.sorted(by: { $0.at < $1.at }) { latest[event.path] = event }
+        for event in events { latest[event.path] = event }
     }
 
     package var items: [PlannedReading] {
@@ -64,7 +68,7 @@ package struct ReadingPlan: Sendable {
         guard let current = latest[item.path], current.action == item.action, current.day == item.day, item.pending else {
             throw FacetError("阅读计划已更新，请刷新后重试。")
         }
-        var event = PlannedReading(type: "reading.plan", at: at, path: item.path, day: item.day,
+        var event = PlannedReading(at: at, path: item.path, day: item.day,
                                    reason: item.reason, action: action, wish: item.wish)
         switch action {
         case .today: event.day = localDay(at)
@@ -81,7 +85,7 @@ package struct ReadingPlan: Sendable {
     }
 
     package mutating func finish(_ item: PlannedReading, learned: Set<String>, at: Date = .now) throws {
-        try change(item, to: .done, points: learned.sorted().map { PointEvent(type: "point.learn", at: at, id: $0, minutes: 0) }, at: at)
+        try change(item, to: .done, points: learned.sorted().map { PointEvent(type: .learn, at: at, id: $0, minutes: 0) }, at: at)
     }
 
     package mutating func matchNewNotes(at: Date = .now) throws {
@@ -91,10 +95,10 @@ package struct ReadingPlan: Sendable {
             let known = Set(old.siblings ?? [])
             guard let new = siblings(of: old.path).first(where: { !known.contains($0) && valid($0)
                 && (latest[$0] == nil || (latest[$0]?.pending == true && latest[$0]?.day == day)) }) else { continue }
-            changes.append(PlannedReading(type: "reading.plan", at: at, path: old.path, day: day,
+            changes.append(PlannedReading(at: at, path: old.path, day: day,
                 reason: "同目录新增了 \((new as NSString).lastPathComponent)，一起回顾", action: .matched))
             if latest[new] == nil && !changes.contains(where: { $0.path == new }) {
-                changes.append(PlannedReading(type: "reading.plan", at: at, path: new, day: day,
+                changes.append(PlannedReading(at: at, path: new, day: day,
                     reason: "与收藏的 \((old.path as NSString).lastPathComponent) 在同一目录", action: .matched))
             }
         }
@@ -102,8 +106,7 @@ package struct ReadingPlan: Sendable {
     }
 
     private mutating func save(_ events: [PlannedReading], points: [PointEvent] = []) throws {
-        guard let at = events.first?.at else { return }
-        try workspace.appendLog((events as [any Encodable]) + points, at: at)
+        try workspace.appendLog((events as [any LogEvent]) + points)
         var days = Set<String>()
         for event in events {
             if let old = latest[event.path], old.pending { days.insert(old.day) }
@@ -121,7 +124,7 @@ package struct ReadingPlan: Sendable {
 
     private func writeSnapshot(_ day: String) throws {
         guard day.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}/) != nil else { throw FacetError.denied }
-        let url = try workspace.file(".facet/plans/\(workspace.logDevice)/\(day).md")
+        let url = try workspace.file(".facet/plans/\(Workspace.logDevice)/\(day).md")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var text = "# \(day) 阅读计划\n\n"
         for item in latest.values.sorted(by: { $0.path < $1.path })
@@ -171,7 +174,7 @@ package struct ReadingPlan: Sendable {
         var paths = Set(accepted.compactMap(\.path))
         let skipped = picks.filter { paths.remove($0.path ?? "") == nil }.map { $0.path ?? "缺少路径" }
         let events = accepted.map {
-            PlannedReading(type: "reading.plan", at: at, path: $0.path!, day: day,
+            PlannedReading(at: at, path: $0.path!, day: day,
                            reason: $0.reason!.trimmingCharacters(in: .whitespacesAndNewlines), action: .add, wish: wish)
         }
         try save(events)

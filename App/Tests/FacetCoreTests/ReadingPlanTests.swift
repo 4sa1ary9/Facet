@@ -65,7 +65,7 @@ struct ReadingPlanTests {
             #expect(plan.due(on: revisit.day).map(\.path) == [model])
             try plan.change(revisit, to: .done, at: later + 7 * 86400)
             #expect(try ReadingPlan(index).items.isEmpty)
-            let snapshot = try index.workspace.file(".facet/plans/\(index.workspace.logDevice)/\(revisit.day).md")
+            let snapshot = try index.workspace.file(".facet/plans/\(Workspace.logDevice)/\(revisit.day).md")
             #expect(try String(contentsOf: snapshot, encoding: .utf8).contains("- [x] [[\(model)]]"))
             #expect(try index.workspace.reviews().isEmpty)
         }

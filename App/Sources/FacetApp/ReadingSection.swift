@@ -10,12 +10,9 @@ struct MaterialRequest: Identifiable {
 
 extension TodayModel {
     func refreshStudy(_ browser: BrowserModel) {
-        guard let index = browser.index else { return }
+        guard let index = browser.index else { learning = nil; return }
         do {
-            var plan = try ReadingPlan(index)
-            try plan.matchNewNotes()
-            self.plan = plan
-            learning = try Learning(index, plan: plan, minutes: minutes)
+            learning = try Learning(index, minutes: minutes, matchNewNotes: true)
         } catch {
             learning = nil
             selectionMessage = error.localizedDescription

@@ -251,7 +251,7 @@ private struct MovePlan {
         let workspace = index.workspace
         let fm = FileManager.default
         var redirects = [String: String]()
-        if fm.fileExists(atPath: try workspace.file(".facet/log").path) {
+        if fm.fileExists(atPath: try workspace.file(Workspace.logDirectory).path) {
             for (key, doc) in index.documents {
                 let new = project(key)
                 guard key != new else { continue }
@@ -270,8 +270,7 @@ private struct MovePlan {
             try data.write(to: workspace.file(path), options: .atomic)
         }
         if !redirects.isEmpty {
-            let now = Date()
-            try workspace.appendLog([PointEvent(type: "point.move", at: now, id: "", redirects: redirects)], at: now)
+            try workspace.appendLog([PointEvent(type: .move, at: .now, id: "", redirects: redirects)])
         }
         report.applied = true
     }

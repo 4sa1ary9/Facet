@@ -1,8 +1,12 @@
 import Foundation
 import FSRS
 
-struct PointEvent: Codable {
-    let type: String
+struct PointEvent: LogEvent {
+    enum Kind: String, Codable {
+        case learn = "point.learn", review = "point.review", plan = "point.plan"
+        case pin = "point.pin", unpin = "point.unpin", move = "point.move"
+    }
+    let type: Kind
     let at: Date
     var id: String
     var rating: Rating?
@@ -41,12 +45,17 @@ package struct Learning: Sendable {
     package private(set) var spent = 0
     package private(set) var planned = 0
     private let workspace: Workspace
-    private let plan: ReadingPlan
+    package let plan: ReadingPlan
     package let paths: Set<String>
     private var large = Set<String>()
     private var used = Set<String>()
 
-    package init(_ index: Index, plan: ReadingPlan, at: Date = .now, minutes: Int = 45) throws {
+    package static let defaultMinutes = 45
+
+    package init(_ index: Index, at: Date = .now, minutes: Int = defaultMinutes, matchNewNotes: Bool = false) throws {
+        let log = try WorkspaceLog(index.workspace, for: .study)
+        var plan = ReadingPlan(index, events: log.reading)
+        if matchNewNotes { try plan.matchNewNotes(at: at) }
         day = localDay(at)
         budget = max(0, minutes)
         self.plan = plan
@@ -65,10 +74,9 @@ package struct Learning: Sendable {
                                         line: card.block?.line, block: card.block?.id, back: card.back)
             }
         }
-        let log: [PointEvent] = try workspace.logEvents("point.")
         var events = [PointEvent]()
-        for event in log.sorted(by: { $0.at < $1.at }) where event.at <= at {
-            if event.type == "point.move", let redirects = event.redirects {
+        for event in log.points where event.at <= at {
+            if event.type == .move, let redirects = event.redirects {
                 for i in events.indices {
                     if let new = redirects[events[i].id] { events[i].id = new }
                     if let path = events[i].material, let new = redirects[path] { events[i].material = new }
@@ -83,13 +91,13 @@ package struct Learning: Sendable {
             let id = event.id
             let date = localDay(event.at)
             switch event.type {
-            case "point.plan":
+            case .plan:
                 if date == day { points[id]?.advice = event.advice }
-            case "point.pin", "point.unpin":
+            case .pin, .unpin:
                 guard let material = event.material else { continue }
-                if event.type == "point.pin" { points[id]?.pins.insert(material) }
+                if event.type == .pin { points[id]?.pins.insert(material) }
                 else { points[id]?.pins.remove(material) }
-            case "point.learn", "point.review":
+            case .learn, .review:
                 if history[date, default: []].insert(id).inserted {
                     if date >= since, let topic = points[id]?.topic { topics[topic, default: 0] += 1 }
                 }
@@ -103,7 +111,7 @@ package struct Learning: Sendable {
                     if let previous = reviews[id]?.last, localDay(previous.0) == date { reviews[id]?.removeLast() }
                     reviews[id, default: []].append((event.at, rating))
                 }
-            default: continue
+            case .move: continue
             }
         }
         for (id, date) in last {
@@ -182,37 +190,37 @@ package struct Learning: Sendable {
         try advice.validate(self)
         let events: [PointEvent] = advice.items.flatMap { group in
             group.ids.map { id in
-                PointEvent(type: "point.plan", at: at, id: id,
+                PointEvent(type: .plan, at: at, id: id,
                            advice: .init(question: group.question, keyPoints: group.keyPoints))
             }
         }
-        try workspace.appendLog(events, at: at)
+        try workspace.appendLog(events)
     }
 
     package func pin(_ path: String, to id: String, enabled: Bool, at: Date = .now) throws {
         guard paths.contains(path), points[id] != nil else { throw FacetError.denied }
-        try workspace.appendLog([PointEvent(type: enabled ? "point.pin" : "point.unpin", at: at,
-                                            id: id, material: path)], at: at)
+        try workspace.appendLog([PointEvent(type: enabled ? .pin : .unpin, at: at,
+                                            id: id, material: path)])
     }
 
     package func learn(_ ids: Set<String>, at: Date = .now) throws {
         guard day == localDay(at), ids.allSatisfy({ points[$0] != nil }) else { throw FacetError.denied }
         let events = ids.subtracting(history[day] ?? []).sorted().map { id in
             let cost = selected.first { $0.id == id }?.minutes
-            return PointEvent(type: "point.learn", at: at, id: id, minutes: cost ?? 5)
+            return PointEvent(type: .learn, at: at, id: id, minutes: cost ?? 5)
         }
-        if !events.isEmpty { try workspace.appendLog(events, at: at) }
+        try workspace.appendLog(events)
     }
 
     package func rate(_ id: String, grade: Int, at: Date = .now) throws {
         guard day == localDay(at), let item = selected.first(where: { $0.id == id }), item.due != nil,
               let rating = Rating(rawValue: grade) else { throw FacetError.denied }
-        let event = PointEvent(type: "point.review", at: at, id: id, rating: rating,
+        let event = PointEvent(type: .review, at: at, id: id, rating: rating,
                                minutes: item.assignment == nil ? item.minutes : 0)
         if let assignment = item.assignment {
             var plan = plan
             try plan.change(assignment, to: .done, points: [event], at: at)
-        } else { try workspace.appendLog([event], at: at) }
+        } else { try workspace.appendLog([event]) }
     }
 }
 

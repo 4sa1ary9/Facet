@@ -100,7 +100,7 @@ final class TodayModel {
     var selectionRun: ProcessingRun?
     var selectionMessage: String?
     var learning: Learning?
-    var minutes = UserDefaults.standard.object(forKey: "studyMinutes") as? Int ?? 45 {
+    var minutes = UserDefaults.standard.object(forKey: "studyMinutes") as? Int ?? Learning.defaultMinutes {
         didSet { UserDefaults.standard.set(minutes, forKey: "studyMinutes") }
     }
     var materials: MaterialRequest?
@@ -118,7 +118,7 @@ final class TodayModel {
     }
     var wish = ""
     var tomorrow = true
-    var plan: ReadingPlan?
+    var plan: ReadingPlan? { learning?.plan }
     var active: String?
     var message: String?
     private var timer: Timer?

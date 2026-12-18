@@ -172,7 +172,7 @@ struct WorkspaceView: View {
                 }
                 Button("在笔记中查找", systemImage: "text.magnifyingglass", action: model.find).disabled(model.file == nil)
                 Button("全文搜索", systemImage: "magnifyingglass") { model.present(.fullText) }
-                Menu("正文字号（\(model.textSize)）", systemImage: "textformat.size") {
+                Menu("正文字号（\(model.reading.size)）", systemImage: "textformat.size") {
                     TextSizeCommands(model: model)
                 }
                 Divider()
@@ -201,8 +201,7 @@ private struct NoteList: View {
     let model: BrowserModel
     let today: TodayModel
     private var root: URL { library.root }
-    @AppStorage("sidebarPDF") private var pdfs = SidebarPDF.documents
-    @AppStorage("sidebarNames") private var names = SidebarNames.automatic
+    private var sidebar = SidebarPreferences()
     @State private var children = [String: [URL]]()
     @State private var error: String?
 
@@ -240,9 +239,9 @@ private struct NoteList: View {
             }
             .overlay { if let error { Text(error).foregroundStyle(.secondary).padding() } }
             .onChange(of: model.file) { if let file = model.file { reader.scrollTo(file.path) } }
-            .task(id: [String(model.revision), pdfs.rawValue]) {
+            .task(id: [String(model.revision), sidebar.pdfs.rawValue]) {
                 do {
-                    let tree = try await Self.contents(of: library, pdfs: pdfs)
+                    let tree = try await Self.contents(of: library, pdfs: sidebar.pdfs)
                     guard !Task.isCancelled else { return }
                     error = nil
                     if children != tree {
@@ -281,7 +280,7 @@ private struct NoteList: View {
         } else {
             let filename = url.deletingPathExtension().lastPathComponent
             let key = library.id + "/" + url.path.dropFirst(root.path.count + 1)
-            let useTitle = names == .title || (names == .automatic && filename == "note")
+            let useTitle = sidebar.names == .title || (sidebar.names == .automatic && filename == "note")
             entry(useTitle ? model.notes[key]?.title ?? filename : filename) {
                 Text("M↓").font(.system(size: 9, weight: .semibold, design: .rounded))
                     .foregroundStyle(.secondary)

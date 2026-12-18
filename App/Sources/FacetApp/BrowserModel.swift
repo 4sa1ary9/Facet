@@ -40,11 +40,11 @@ final class BrowserModel {
     var reading = ReadingStyle.saved() {
         didSet { if reading != oldValue { reading.save() } }
     }
-    var textSize: Int { reading.size }
 
     func resizeText(by step: Int) {
         guard !editor.textView.hasMarkedText() else { return }
-        reading.size = step == 0 ? 16 : min(26, max(12, textSize + step))
+        let sizes = ReadingStyle.sizes
+        reading.size = step == 0 ? ReadingStyle().size : min(sizes.upperBound, max(sizes.lowerBound, reading.size + step))
     }
 
     func rememberReadingLine() {
@@ -109,7 +109,7 @@ final class BrowserModel {
     }
 
     @ObservationIgnored lazy var editor: EditorController = {
-        let editor = EditorController(theme: EditorTheme(baseSize: CGFloat(textSize), fontFamilies: [], foreground: .labelColor,
+        let editor = EditorController(theme: EditorTheme(baseSize: CGFloat(reading.size), fontFamilies: [], foreground: .labelColor,
             headingColor: .labelColor, subheadingColor: .labelColor, background: .textBackgroundColor))
         editor.topInset = 20
         editor.textView.checksSpelling = false
@@ -250,7 +250,7 @@ final class BrowserModel {
                     updateBacklinks()
                 } else {
                     library = current ?? libraries.first
-                    if firstLoad, picker == nil, UserDefaults.standard.bool(forKey: "resumeOnLaunch"),
+                    if firstLoad, picker == nil, UserDefaults.standard.bool(forKey: DefaultsKey.resumeOnLaunch),
                        let last = recent.first, last.hasPrefix((library?.id ?? "") + "/") {
                         resume(last)
                     }
@@ -415,7 +415,7 @@ final class BrowserModel {
         editor.workspaceRoot = library.root.path
         editor.features.closeFind()
         outlineTask = nil
-        let folded = position?.propertiesFolded ?? !UserDefaults.standard.bool(forKey: "expandProperties")
+        let folded = position?.propertiesFolded ?? !UserDefaults.standard.bool(forKey: DefaultsKey.expandProperties)
         editor.load(text, documentPath: url.path, foldProperties: folded)
         original = data
         savedUnits = editor.state.doc.units

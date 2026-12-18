@@ -70,3 +70,4 @@ flowchart LR
 18. **在传输边界验证协议。** CLI 测试以只读 fixture 和库外缓存启动与实际命令相同的服务器。SDK 内存传输只替换 stdio。Core 测试不依赖 MCP、ArgumentParser 或可执行目标。
 19. **查询规则属于 Core。** `QueryLimits` 管理条数与页长，`Index.list` 用枚举穷举列表类别，接口仍接收字符串。可执行程序只翻译为选项和 MCP schema。`FACET_WORKSPACE` 仍只影响 App，CLI 使用显式参数。
 20. **声明工具时绑定具体查询。** `MCPCommand.makeServer` 在固定范围内注册，字段表同时决定可接受的参数名，Decodable 输入类型约束必填项和类型。转换错误与索引读取错误分开处理，避免对外返回本地文件错误细节。
+21. **界面偏好留在 App。** 主题和侧栏的跨视图偏好由 SwiftUI DynamicProperty 读取。排版在 BrowserModel 保留一份 ReadingStyle，写回原有键。启动等非视图入口通过 DefaultsKey 读取同一配置。

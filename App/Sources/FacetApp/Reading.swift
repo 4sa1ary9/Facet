@@ -1,6 +1,14 @@
 import FacetCore
 import SwiftUI
 
+// 在视图的 AppStorage 与启动、打开文件、定时处理之间共享的本机设置。
+enum DefaultsKey {
+    static let appearance = "appearance"
+    static let automatic = "automatic"
+    static let resumeOnLaunch = "resumeOnLaunch"
+    static let expandProperties = "expandProperties"
+}
+
 enum Appearance: String {
     case system, light, dark
 
@@ -18,12 +26,21 @@ enum SidebarNames: String {
     case automatic, filename, title
 }
 
+struct SidebarPreferences: DynamicProperty {
+    @AppStorage("sidebarPDF") var pdfs = SidebarPDF.documents
+    @AppStorage("sidebarNames") var names = SidebarNames.automatic
+}
+
 struct ReadingStyle: Equatable {
+    static let sizes = 12...26
+    static let regularLineHeight = 1.65
+    static let standardWidth = 734
+
     var songti = false
     var size = 16
-    var lineHeight = 1.65
+    var lineHeight = regularLineHeight
     var paragraphSpacing = 0
-    var width = 734
+    var width = standardWidth
 
     static func saved() -> Self {
         let defaults = UserDefaults.standard
@@ -91,9 +108,8 @@ struct SettingsView: View {
 }
 
 private struct AppearancePreferences: View {
-    @AppStorage("appearance") private var appearance = Appearance.system
-    @AppStorage("sidebarPDF") private var pdfs = SidebarPDF.documents
-    @AppStorage("sidebarNames") private var names = SidebarNames.automatic
+    @AppStorage(DefaultsKey.appearance) private var appearance = Appearance.system
+    private var sidebar = SidebarPreferences()
     private var themes = ThemeChoice()
 
     var body: some View {
@@ -114,7 +130,7 @@ private struct AppearancePreferences: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("侧栏").fontWeight(.medium)
             LabeledContent("笔记名称") {
-                Picker("笔记名称", selection: $names) {
+                Picker("笔记名称", selection: sidebar.$names) {
                     Text("自动").tag(SidebarNames.automatic)
                     Text("文件名").tag(SidebarNames.filename)
                     Text("笔记标题").tag(SidebarNames.title)
@@ -122,13 +138,13 @@ private struct AppearancePreferences: View {
                     .help("自动模式下，note.md 显示笔记标题，其他笔记显示文件名。")
             }
             LabeledContent("PDF") {
-                Picker("PDF", selection: $pdfs) {
+                Picker("PDF", selection: sidebar.$pdfs) {
                     Text("仅文档").tag(SidebarPDF.documents)
                     Text("全部显示").tag(SidebarPDF.all)
                     Text("不显示").tag(SidebarPDF.none)
                 }.labelsHidden().frame(width: 170)
             }
-            if pdfs == .documents {
+            if sidebar.pdfs == .documents {
                 Text("隐藏 assets 和 TeX 工程目录中的 PDF 配图。")
                     .font(.callout).foregroundStyle(.secondary)
             }
@@ -200,13 +216,13 @@ private struct ReadingPreferences: View {
             LabeledContent("字号") {
                 HStack(spacing: 8) {
                     Text("\(style.size) 磅").monospacedDigit()
-                    Stepper("字号", value: $style.size, in: 12...26).labelsHidden()
+                    Stepper("字号", value: $style.size, in: ReadingStyle.sizes).labelsHidden()
                 }
             }
             LabeledContent("行距") {
                 Picker("行距", selection: $style.lineHeight) {
                     Text("紧凑").tag(1.45)
-                    Text("适中").tag(1.65)
+                    Text("适中").tag(ReadingStyle.regularLineHeight)
                     Text("宽松").tag(1.9)
                 }.labelsHidden().frame(width: 170)
             }
@@ -219,7 +235,7 @@ private struct ReadingPreferences: View {
             LabeledContent("正文宽度") {
                 Picker("正文宽度", selection: $style.width) {
                     Text("窄").tag(600)
-                    Text("标准").tag(734)
+                    Text("标准").tag(ReadingStyle.standardWidth)
                     Text("随窗口").tag(0)
                 }.labelsHidden().frame(width: 170)
             }

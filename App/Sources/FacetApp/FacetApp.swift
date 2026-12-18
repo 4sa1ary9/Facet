@@ -48,11 +48,11 @@ struct TextSizeCommands: View {
 
     var body: some View {
         Button("放大文字", systemImage: "plus.magnifyingglass") { model.resizeText(by: 1) }
-            .keyboardShortcut("=").disabled(model.textSize >= 26)
+            .keyboardShortcut("=").disabled(model.reading.size >= ReadingStyle.sizes.upperBound)
         Button("缩小文字", systemImage: "minus.magnifyingglass") { model.resizeText(by: -1) }
-            .keyboardShortcut("-").disabled(model.textSize <= 12)
+            .keyboardShortcut("-").disabled(model.reading.size <= ReadingStyle.sizes.lowerBound)
         Button("恢复默认字号") { model.resizeText(by: 0) }
-            .keyboardShortcut("0").disabled(model.textSize == 16)
+            .keyboardShortcut("0").disabled(model.reading.size == ReadingStyle().size)
     }
 }
 
@@ -61,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = TodayModel()
     lazy var browser = BrowserModel(root: model.root)
     func applicationWillFinishLaunching(_ notification: Notification) {
-        let saved = UserDefaults.standard.string(forKey: "appearance")
+        let saved = UserDefaults.standard.string(forKey: DefaultsKey.appearance)
         (saved.flatMap(Appearance.init) ?? .system).apply()
     }
 
@@ -123,7 +123,7 @@ final class TodayModel {
     private var timer: Timer?
     private var refreshing = false
     private var queuedRefresh: [String]?
-    private var automatic: Bool { UserDefaults.standard.bool(forKey: "automatic") }
+    private var automatic: Bool { UserDefaults.standard.bool(forKey: DefaultsKey.automatic) }
 
     // 启动时就开始按时处理投递，不依赖控制台是否打开。
     func start() {
@@ -248,9 +248,9 @@ final class TodayModel {
 
 struct GeneralPreferences: View {
     @Bindable var model: TodayModel
-    @AppStorage("automatic") private var automatic = false
-    @AppStorage("resumeOnLaunch") private var resume = false
-    @AppStorage("expandProperties") private var expandProperties = false
+    @AppStorage(DefaultsKey.automatic) private var automatic = false
+    @AppStorage(DefaultsKey.resumeOnLaunch) private var resume = false
+    @AppStorage(DefaultsKey.expandProperties) private var expandProperties = false
     @State private var login = SMAppService.mainApp.status
     @State private var message: String?
 

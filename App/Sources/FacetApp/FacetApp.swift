@@ -109,8 +109,6 @@ final class TodayModel {
     var draft = ""
     var conversation = [Turn]()
     var pending: Proposal?
-    var advice: StudyAdvice?
-    var adviceDay = ""
     var session: String?
     var agent = UserDefaults.standard.string(forKey: "agent").flatMap(RecordAgent.init) {
         didSet { UserDefaults.standard.set(agent?.rawValue, forKey: "agent") }

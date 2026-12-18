@@ -21,12 +21,25 @@ struct LearningTests {
             #expect(first.text == "请看[[@llm/wiki/模型 A]]")
             let index = try Index(workspace: root, databaseURL: db)
             #expect(index.citations(first.text, from: nil).first?.path == "llm/wiki/模型 A.md")
-            _ = try run.ask(agent, workspace: root, preset: preset, prompt: "测试对话", session: first.session, executable: fake)
+            let next = try run.ask(agent, workspace: root, preset: preset, prompt: "测试对话\n\"续接\"", session: first.session, executable: fake)
+            #expect(next.session == first.session)
+            #expect(next.text == first.text)
             let args = try String(contentsOf: workspace.file("calls"), encoding: .utf8)
             let flag: [RecordAgent: String] = [.claude: "--resume", .agy: "--conversation", .opencode: "--session", .codex: "resume"]
             #expect(args.contains(flag[agent]! + " fixture"))
             #expect(args.contains("--model test"))
             #expect(!args.contains("skip-permissions"))
+            if agent == .agy {
+                #expect(args.contains("--input-format stream-json --output-format stream-json --sandbox --mode plan"))
+                let data = try Data(contentsOf: workspace.file("agy-input"))
+                let event = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+                #expect(event?["event"] as? String == "user")
+                let message = event?["message"] as? [String: String]
+                #expect(message?["content"] == preset.guidance(writable: false) + "\n\n任务\n测试对话\n\"续接\"")
+                #expect(throws: FacetError.self) {
+                    try run.ask(agent, workspace: root, preset: preset, prompt: "测试对话失败", executable: fake)
+                }
+            }
         }
     }
 
@@ -137,6 +150,34 @@ struct LearningTests {
             let result = try Learning(next, plan: ReadingPlan(next))
             #expect(result.history[study.day] == ["llm:wiki/改名.md"])
             #expect(result.points["llm:wiki/改名.md"]?.pins == ["agent/wiki/新工具.md"])
+        }
+    }
+
+    @Test func confirmedAdviceAcrossDevices() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let plan = try ReadingPlan(index)
+            let study = try Learning(index, plan: plan, at: start)
+            let ids = study.selected.map(\.id)
+            let first = try #require(ids.first)
+            func advice(_ question: String) -> StudyAdvice {
+                StudyAdvice(items: [.init(ids: ids, materials: [], keyPoints: ["重点"], question: question, reason: "复习")])
+            }
+            #expect(throws: FacetError.self) { try study.confirm(StudyAdvice(items: []), at: start) }
+            #expect(throws: FacetError.self) { try study.confirm(advice("过期"), at: start + 86400) }
+            try study.confirm(advice("初稿"), at: start)
+            let folder = root.appendingPathComponent(".facet/log/2026-12")
+            try FileManager.default.moveItem(at: folder.appendingPathComponent(index.workspace.logDevice + ".jsonl"),
+                                             to: folder.appendingPathComponent("other.jsonl"))
+            let restored = try Learning(index, plan: plan, at: start)
+            #expect(restored.selected.allSatisfy { $0.advice?.question == "初稿" && $0.advice?.keyPoints == ["重点"] })
+            try restored.confirm(advice("新题"), at: start + 1)
+            let merged = try Learning(index, plan: plan, at: start + 2)
+            #expect(merged.points[first]?.advice?.question == "新题")
+            #expect(merged.history == study.history && merged.spent == study.spent)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 2)
+            let next = try Learning(index, plan: plan, at: start + 86400)
+            #expect(next.points[first]?.advice == nil)
         }
     }
 

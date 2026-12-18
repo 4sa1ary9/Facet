@@ -7,18 +7,30 @@ case "$prompt" in
     *测试对话*)
         case "$*" in
             exec*) echo '{"type":"thread.started","thread_id":"fixture"}'
+                echo '{"type":"turn.started"}'
+                echo '{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"模型 A","exit_code":0,"status":"completed"}}'
                 echo '{"type":"item.completed","item":{"type":"agent_message","phase":"commentary","text":"不要采用"}}'
                 echo '{"type":"item.completed","item":{"type":"agent_message","phase":"final_answer","text":"请看[[@llm/wiki/模型 A]]"}}'
                 echo '{"type":"turn.completed"}' ;;
-            run*) echo '{"type":"step_start","sessionID":"fixture"}'
+            run*) echo '{"type":"step_start","sessionID":"fixture","part":{"type":"step-start"}}'
+                echo '{"type":"tool_use","sessionID":"fixture","part":{"type":"tool","tool":"read","state":{"status":"completed"}}}'
                 echo '{"type":"text","part":{"text":"中间结果"}}'
                 echo '{"type":"step_finish","part":{"reason":"tool-calls"}}'
                 echo '{"type":"step_start","sessionID":"fixture"}'
                 echo '{"type":"text","part":{"text":"请看"}}'
                 echo '{"type":"text","part":{"text":"[[@llm/wiki/模型 A]]"}}'
-                echo '{"type":"step_finish","part":{"reason":"stop"}}' ;;
-            *--conversation*|*--sandbox*) echo '{"type":"result","conversation_id":"fixture","result":"请看[[@llm/wiki/模型 A]]"}' ;;
-            *) echo '{"type":"result","session_id":"fixture","is_error":false,"result":"请看[[@llm/wiki/模型 A]]"}' ;;
+                echo '{"type":"step_finish","sessionID":"fixture","part":{"type":"step-finish","reason":"stop"}}' ;;
+            *--input-format*)
+                printf '%s' "$prompt" > agy-input
+                echo '{"event":"init","conversation_id":"fixture"}'
+                echo '{"event":"step_update","step_update":{"state":"ACTIVE","step_type":"agent_response","text_delta":"请看"}}'
+                case "$prompt" in
+                    *失败*) echo '{"event":"result","result":{"conversation_id":"fixture","status":"ERROR","response":"未完成"}}' ;;
+                    *) echo '{"event":"result","result":{"conversation_id":"fixture","status":"SUCCESS","response":"请看[[@llm/wiki/模型 A]]"}}' ;;
+                esac ;;
+            *) echo '{"type":"system","subtype":"init","session_id":"fixture","permissionMode":"dontAsk"}'
+                echo '{"type":"result","subtype":"success","session_id":"fixture","is_error":false,"result":"请看[[@llm/wiki/模型 A]]"}'
+                echo '{"type":"system","subtype":"ui_status","session_id":"fixture"}' ;;
         esac
         exit ;;
     *非零退出*) exit 7 ;;

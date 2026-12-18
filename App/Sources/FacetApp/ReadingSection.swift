@@ -117,10 +117,10 @@ struct ReadingSection: View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Label("今日学习", systemImage: "book").font(.headline)
+                    Text("今日学习").font(.title2.bold())
                     Spacer()
                     if let study = model.learning {
-                        Text("已用 \(study.spent) · 待学 \(study.planned) 分钟").foregroundStyle(.secondary)
+                        Text("已用 \(study.spent) · 待学 \(study.planned) 分钟").foregroundStyle(.secondary).monospacedDigit()
                     }
                     Stepper("预算 \(model.minutes) 分钟", value: $model.minutes, in: 5...240, step: 5)
                         .fixedSize().onChange(of: model.minutes) { model.refreshStudy(browser) }
@@ -132,15 +132,15 @@ struct ReadingSection: View {
                         Text("今天").tag(false)
                         Text("明天").tag(true)
                     }.labelsHidden().pickerStyle(.segmented).frame(width: 102)
-                    Button("找文档", action: select).disabled(wish.isEmpty)
+                    Button("按愿望选文", action: select).buttonStyle(.bordered).disabled(wish.isEmpty)
                 }.disabled(model.busy || model.plan == nil)
-            }.buttonStyle(.borderless).padding(.vertical, 8).selectionDisabled()
+            }.padding(.vertical, 12).selectionDisabled()
             if let study = model.learning {
                 let reviews = study.selected.filter { $0.due != nil }
                 let fresh = study.selected.filter { $0.due == nil }
-                if !reviews.isEmpty { Text("待复习").font(.headline); points(reviews) }
-                if !study.reading.isEmpty { Text("继续读").font(.headline); rows(study.reading, scheduled: true) }
-                if !fresh.isEmpty { Text("新知识").font(.headline); points(fresh) }
+                if !reviews.isEmpty { Text("待复习").font(.headline).padding(.top, 8).selectionDisabled(); points(reviews) }
+                if !study.reading.isEmpty { Text("继续读").font(.headline).padding(.top, 8).selectionDisabled(); rows(study.reading, scheduled: true) }
+                if !fresh.isEmpty { Text("新知识").font(.headline).padding(.top, 8).selectionDisabled(); points(fresh) }
                 if study.deferred > 0 {
                     Text("\(study.deferred) 项暂未排入，后续优先安排。").foregroundStyle(.secondary)
                 }
@@ -187,17 +187,17 @@ struct ReadingSection: View {
             let target = model.plan?.targets[item.path]
             HStack(spacing: 12) {
                 if scheduled, let target {
-                    Button("已完成", systemImage: "circle") { model.presentMaterial(target, browser: browser, finish: true) }
+                    Button("读完并确认知识点", systemImage: "circle") { model.presentMaterial(target, browser: browser, finish: true) }
                         .labelStyle(.iconOnly).font(.title3).help("读完并确认知识点")
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(target.flatMap { browser.notes[$0]?.title } ?? item.path)
-                        .fontWeight(.medium).lineLimit(1).help(item.path)
+                        .fontWeight(.medium).lineLimit(2).help(item.path)
                     Text((item.day != day ? item.day + " · " : "") + item.reason)
                         .foregroundStyle(.secondary).font(.callout).lineLimit(2).help(item.reason)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if let target {
-                    Button("继续读") { browser.resume(target) }
+                    Button("继续读") { browser.resume(target) }.buttonStyle(.bordered)
                 } else { Text("文件已移走").foregroundStyle(.secondary) }
                 Menu("阅读安排", systemImage: "ellipsis.circle") {
                     if let target { Button("关联知识点…") { model.presentMaterial(target, browser: browser) } }
@@ -241,26 +241,32 @@ private struct StudyRow: View {
     @State private var answer: String?
 
     var body: some View {
-        let advice = model.adviceDay == model.learning?.day ? model.advice?.items.first { $0.ids.contains(point.id) } : nil
+        let advice = point.advice
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Button(point.title) { browser.open(point.path, line: point.line) }
-                    .fontWeight(.medium).lineLimit(2).help(point.path)
-                Spacer()
-                Text("\(point.topic) · \(point.minutes) 分钟").foregroundStyle(.secondary)
+            HStack(spacing: 12) {
                 if point.due == nil {
-                    Button("学完") { model.presentMaterial(point.path, browser: browser, finish: true, pointID: point.id) }
+                    Button("学完", systemImage: "circle") {
+                        model.presentMaterial(point.path, browser: browser, finish: true, pointID: point.id)
+                    }.labelStyle(.iconOnly).font(.title3).help("学完并确认知识点")
+                } else {
+                    Image(systemName: "arrow.clockwise").font(.title3).foregroundStyle(.secondary)
                 }
-                Button(answer == nil ? "查看重点" : "收起") {
+                VStack(alignment: .leading, spacing: 3) {
+                    Button(point.title) { browser.open(point.path, line: point.line) }
+                        .buttonStyle(.plain).fontWeight(.medium).lineLimit(2).help(point.path)
+                    Text("\(point.topic) · \(point.minutes) 分钟").font(.callout).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Button(answer == nil ? "查看重点" : "收起重点") {
                     do { answer = answer == nil ? try browser.index?.coreText(point) : nil }
                     catch { browser.message = error.localizedDescription }
-                }
+                }.buttonStyle(.bordered)
             }
             if let item = point.assignment {
-                Text(item.reason).font(.callout).foregroundStyle(.secondary)
+                Text(item.reason).font(.callout).foregroundStyle(.secondary).padding(.leading, 28)
                 if point.due != nil { Text("评分后同时完成阅读安排").font(.caption).foregroundStyle(.secondary) }
             }
-            if let advice { Text(advice.question) }
+            if let advice { Text(advice.question).padding(.leading, 28) }
             if let answer {
                 if let advice { Text(advice.keyPoints.joined(separator: "\n")).fontWeight(.medium) }
                 Text(answer).textSelection(.enabled).lineLimit(10)

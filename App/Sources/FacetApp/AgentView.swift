@@ -132,9 +132,7 @@ extension TodayModel {
                 guard day == localDay(.now) else { throw FacetError("日期已过，请重新规划。") }
                 refreshStudy(browser)
                 guard let learning else { return }
-                try advice.validate(learning)
-                self.advice = advice
-                adviceDay = day
+                try learning.confirm(advice)
                 selectionMessage = "已将自测题和重点加入今日学习。"
             case let .reminders(titles, day):
                 guard day == localDay(.now) else { throw FacetError("日期已过，请重新规划。") }

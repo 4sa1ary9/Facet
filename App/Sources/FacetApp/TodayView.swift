@@ -25,69 +25,37 @@ struct TodayView: View {
     private var themes = ThemeChoice()
     @State private var selection: String?
     @State private var decision: Record?
+    @State private var choosingAgent = false
     @FocusState private var focused: Bool
 
     var body: some View {
         let sections = groups()
-        List(selection: $selection) {
-            HStack {
-                Text(now, format: .dateTime.month().day().weekday(.wide))
-                    .font(.title.bold()).environment(\.locale, Locale(identifier: "zh_CN"))
-                Spacer()
-                Button("快速打开", systemImage: "magnifyingglass") { browser.present(.notes) }
-                    .help("快速打开笔记 (⌘O)")
-                Button("全文搜索", systemImage: "text.magnifyingglass") { browser.present(.fullText) }
-                    .help("全文搜索 (⇧⌘F)")
-            }
-            .buttonStyle(.borderless).padding(.vertical, 10).selectionDisabled()
-            VStack(alignment: .leading, spacing: 10) {
-                AgentChoice(model: model)
-                ScrollView(.horizontal) {
-                    HStack(spacing: 14) {
-                        ForEach(model.presets.filter(\.quick)) { role in
-                            Button(role.name, systemImage: role.icon) { model.send(role, browser: browser) }
-                                .help(role.body)
+        VStack(spacing: 0) {
+            header
+            Divider()
+            GeometryReader { proxy in
+                let wide = proxy.size.width >= 850
+                HStack(alignment: .top, spacing: 0) {
+                    List(selection: $selection) {
+                        if model.busy || model.pending != nil || model.selectionMessage != nil || !model.conversation.isEmpty {
+                            AgentResult(model: model, browser: browser, compact: true)
+                                .padding(.vertical, 8).selectionDisabled()
                         }
-                    }.buttonStyle(.borderless).disabled(model.busy)
-                }
-                AgentResult(model: model, browser: browser, compact: true)
-            }.padding(.vertical, 6).selectionDisabled()
-            AgendaView(now: now).selectionDisabled()
-            ReadingSection(model: model, browser: browser, now: now)
-            ForEach(sections, id: \.0) { title, items in
-                Section(title) {
-                    ForEach(items) { row in
-                        TodayRow(row: row, selected: selection == row.id)
-                            .tag(row.id)
-                            .selectionDisabled(row.actions.isEmpty)
+                        ReadingSection(model: model, browser: browser, now: now)
+                        if !wide { sidebar(sections) }
                     }
-                }
-            }
-            let recent = browser.recent.compactMap { browser.notes[$0] }.prefix(5)
-            if !recent.isEmpty {
-                Section("最近打开") {
-                    ForEach(recent, id: \.path) { item in
-                        Button { browser.resume(item.path) } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "doc.text").font(.title3).foregroundStyle(.secondary)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(item.title).fontWeight(.medium).lineLimit(1)
-                                    Text(item.path).font(.caption).foregroundStyle(.secondary)
-                                        .lineLimit(1).truncationMode(.middle)
-                                }
-                                Spacer()
-                                if let line = browser.readingLines[item.path] {
-                                    Text("读到第 \(line + 1) 行").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }.padding(.horizontal, 12).padding(.vertical, 9).contentShape(Rectangle())
-                        }.buttonStyle(RecentButton()).help(item.path)
+                    .padding(.horizontal, 12)
+                    if wide {
+                        Divider()
+                        List(selection: $selection) { sidebar(sections) }
+                            .padding(.horizontal, 6)
+                            .frame(width: min(360, proxy.size.width * 0.34))
                     }
                 }
             }
         }
         .scrollContentBackground(.hidden)
         .listStyle(.inset)
-        .padding(.horizontal, 12)
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now = $0 }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in now = .now }
         .contextMenu(forSelectionType: String.self) { ids in
@@ -112,6 +80,72 @@ struct TodayView: View {
         }
         .sheet(isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })) {
             if let decision { DecisionView(record: decision, model: model) }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(now, format: .dateTime.month().day().weekday(.wide))
+                    .font(.title.bold()).environment(\.locale, Locale(identifier: "zh_CN"))
+                if let study = model.learning {
+                    let reviews = study.selected.filter { $0.due != nil }.count
+                    Text("待复习 \(reviews) · 继续读 \(study.reading.count) · 新知识 \(study.selected.count - reviews)")
+                        .foregroundStyle(.secondary).font(.callout).monospacedDigit()
+                }
+            }
+            Spacer(minLength: 0)
+            Button {
+                choosingAgent.toggle()
+            } label: {
+                Label(model.agent?.name ?? "跟随预设", systemImage: "slider.horizontal.3")
+            }
+            .help("选择 Agent 与模型")
+            .popover(isPresented: $choosingAgent) { AgentChoice(model: model).frame(width: 356).padding() }
+            Menu("快速操作", systemImage: "sparkles") {
+                ForEach(model.presets.filter { $0.quick && $0.output != .records }) { role in
+                    Button(role.name, systemImage: role.icon) { model.send(role, browser: browser) }
+                        .help(role.body)
+                }
+            }.fixedSize().disabled(model.busy)
+        }
+        .buttonStyle(.bordered)
+        .padding(.horizontal, 24).padding(.vertical, 14)
+    }
+
+    @ViewBuilder private func sidebar(_ sections: [(String, [Row])]) -> some View {
+        Section {
+            AgendaView(now: now).padding(.vertical, 10).selectionDisabled()
+        }
+        ForEach(sections, id: \.0) { title, items in
+            Section(title) {
+                ForEach(items) { row in
+                    TodayRow(row: row, selected: selection == row.id)
+                        .tag(row.id)
+                        .selectionDisabled(row.actions.isEmpty)
+                }
+            }
+        }
+        let recent = browser.recent.compactMap { browser.notes[$0] }.prefix(5)
+        if !recent.isEmpty {
+            DisclosureGroup("最近打开") {
+                ForEach(recent, id: \.path) { item in
+                    Button { browser.resume(item.path) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "doc.text").font(.title3).foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.title).fontWeight(.medium).lineLimit(1)
+                                Text(item.path).font(.caption).foregroundStyle(.secondary)
+                                    .lineLimit(1).truncationMode(.middle)
+                            }
+                            Spacer()
+                            if let line = browser.readingLines[item.path] {
+                                Text("读到第 \(line + 1) 行").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.padding(.vertical, 6).contentShape(Rectangle())
+                    }.buttonStyle(RecentButton()).help(item.path)
+                }
+            }
         }
     }
 

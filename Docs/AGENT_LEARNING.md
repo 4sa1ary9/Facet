@@ -1,6 +1,6 @@
 # Agent 与今日学习
 
-工具栏打开 Agent 页面，左侧选角色。控制台可以直接处理投递、选文、规划学习或待办。启动、定时刷新、切换页面和重载预设都不会启动推理。⌘R 手动处理到期投递，原先的自动处理开关停止生效。
+工具栏打开 Agent 页面，左侧选角色。控制台「快速操作」可以选文、规划学习或待办。工具栏「处理投递」（⌘R）手动处理到期投递。设置中开启「自动处理到期投递」后，每分钟检查一次，有到期投递才调用 Agent。刷新学习列表、切换页面和重载预设不会启动推理。
 
 ## 调用边界
 
@@ -28,7 +28,7 @@ output: text
 |---|---|---|
 | Claude Code | `-p --output-format stream-json --verbose --append-system-prompt … --strict-mcp-config --permission-mode dontAsk`，用 `--tools` 和 `--allowedTools` 限制只读工具，知识投递沿用原写入工具 | `--resume ID`，读取 `session_id` 和 `result` |
 | Codex | `exec --json --skip-git-repo-check --sandbox read-only`，用 `-c` 设 developer_instructions、禁止审批和搜索。知识投递为 workspace-write，允许联网 | 在 exec 参数之后追加 `resume ID -`，读取 thread.started 和最终 agent_message |
-| Antigravity | `-p --output-format stream-json --sandbox --mode plan`，知识投递用 accept-edits | `--conversation ID`，按 conversation_id 和 result 解析，真实流待核对 |
+| Antigravity | `--input-format stream-json --output-format stream-json --sandbox --mode plan`，知识投递用 accept-edits | `--conversation ID`，输入 user 事件，读取 result.conversation_id 和 result.response，仅采用 SUCCESS 的完整结果 |
 | OpenCode | `run --standalone --format json --agent plan`，知识投递用 build | `--session ID`，读取 sessionID，按 step_start、text、step_finish 的 stop 状态取最后一步 |
 
 四家都走 stdin，指定模型用 `--model`。后两家的角色指导前置到输入。plan、scope 和技能清单的效果依赖本机 CLI 配置，不能提供文件系统隔离保证。使用前应信任工作区和 CLI 配置。投递继续执行 PLAN §3.5 的锁、结果路径、原始资料和回写校验。命令行 `facet process` 也支持四个 `--agent` 值和 `--model`。
@@ -38,7 +38,7 @@ output: text
 - `text` 返回自由文本，问答、查找、论文与面试共用。面试点评不产生复习评分。
 - `picks` 复用阅读愿望和选文，过滤越界、缺失、重复和超量文档，确认后追加到今天或明天，未排入预算的保留在后续阅读。
 - `reminders` 只在主动规划时把今天的日程和到期、逾期待办发给所选 CLI。需要提醒事项权限，日历未授权时说明缺失。只接受最多十个互异的单行标题，确认后由 EventKit 批量写入默认列表，今天到期。
-- `study` 只传本地选中的知识点、摘录、暂存材料、分钟预算和近七天主题统计。返回 `items`，每组包含 `ids`、`question`、`keyPoints`、`reason` 和 `materials`。所有 ID 必须恰好覆盖本地选择，每组 1–3 个重点，资料只能来自本组索引路径。确认时重新校验。题目和重点在本次运行的当天显示，重启后仍可按日志复习。
+- `study` 只传本地选中的知识点、摘录、暂存材料、分钟预算和近七天主题统计。返回 `items`，每组包含 `ids`、`question`、`keyPoints`、`reason` 和 `materials`。所有 ID 必须恰好覆盖本地选择，每组 1–3 个重点，资料只能来自本组索引路径。确认时重新校验。确认后按知识点追加 `point.plan` 事件，`advice` 保存 `question` 和 `keyPoints`。合并各设备日志后，同一知识点采用本地当天最后一次确认的内容。重启可恢复，次日不再显示，不影响预算和复习排期。
 - `records` 只走原投递流程，不接受任意写入指令。只有它能触发原有的知识库写入和记录回写。
 
 ## 学习状态与预算
@@ -52,4 +52,4 @@ output: text
 3. 已有阅读安排在先。概念页与到期复习重合时合为一项，评分同时完成该阅读。复习先排上次忘记的，再按到期日和 ID 排序。阅读估算 8 分钟，大文档 12 分钟，复习 5 分钟。总量超预算时压缩为阅读 5 分钟、复习 2 分钟，仍放不下的保留原日期顺延。
 4. 有未排入的任务或至少五个逾期知识点时暂停新增。余量先给近期覆盖少的库和 wiki 子目录，近七天至少四次学习且某库占比超过一半时，该库新增排后。新题 5 分钟，新概念 8 或 12 分钟。复习不受主题占比限制。
 
-本轮未接入临时 MCP、自动评分、手建独立知识点或模型枚举。真实 CLI、系统权限、跨设备同步和长期使用节奏仍需实测。
+本轮未接入临时 MCP、自动评分、手建独立知识点或模型枚举。四个 CLI 均实测了只读两轮对话，Antigravity 仅在同一进程内验证了连续两轮。其跨进程续接、系统权限、跨设备同步和长期使用节奏仍需实测。

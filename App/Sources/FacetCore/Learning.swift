@@ -9,9 +9,15 @@ struct PointEvent: Codable {
     var material: String?
     var minutes: Int?
     var redirects: [String: String]?
+    var advice: StudyPoint.Advice?
 }
 
 package struct StudyPoint: Identifiable, Sendable {
+    package struct Advice: Codable, Sendable {
+        package let question: String
+        package let keyPoints: [String]
+    }
+    package var advice: Advice?
     package let id, title, path, topic: String
     package let line: Int?
     let block, back: String?
@@ -78,6 +84,8 @@ package struct Learning: Sendable {
             let id = event.id
             let date = localDay(event.at)
             switch event.type {
+            case "point.plan":
+                if date == day { points[id]?.advice = event.advice }
             case "point.pin", "point.unpin":
                 guard let material = event.material else { continue }
                 if event.type == "point.pin" { points[id]?.pins.insert(material) }
@@ -168,6 +176,18 @@ package struct Learning: Sendable {
             counts[point.topic, default: 0] += 1
             selected.append(point)
         }
+    }
+
+    package func confirm(_ advice: StudyAdvice, at: Date = .now) throws {
+        guard day == localDay(at) else { throw FacetError("日期已过，请重新规划。") }
+        try advice.validate(self)
+        let events: [PointEvent] = advice.items.flatMap { group in
+            group.ids.map { id in
+                PointEvent(type: "point.plan", at: at, id: id,
+                           advice: .init(question: group.question, keyPoints: group.keyPoints))
+            }
+        }
+        try workspace.appendLog(events, at: at)
     }
 
     package func pin(_ path: String, to id: String, enabled: Bool, at: Date = .now) throws {

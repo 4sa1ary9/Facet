@@ -56,7 +56,8 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
             if let session { args += ["resume", session] }
             return args + ["-"]
         case .agy:
-            args = ["-p", "--output-format", "stream-json", "--sandbox", "--mode", writable ? "accept-edits" : "plan"]
+            args = ["--input-format", "stream-json", "--output-format", "stream-json",
+                    "--sandbox", "--mode", writable ? "accept-edits" : "plan"]
             if let session { args += ["--conversation", session] }
         case .opencode:
             args = ["run", "--standalone", "--format", "json", "--agent", writable ? "build" : "plan"]
@@ -92,12 +93,19 @@ private struct FinalReply {
 
     mutating func consume(_ line: Data, agent: RecordAgent) throws {
         guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-              let type = event["type"] as? String else { return }
+              let type = event[agent == .agy ? "event" : "type"] as? String else { return }
         if type == "error" || event["is_error"] as? Bool == true {
             throw FacetError("\(agent.name) 调用失败，请检查模型、额度和登录状态。")
         }
         switch agent {
-        case .agy, .claude:
+        case .agy:
+            if type == "init" { session = event["conversation_id"] as? String }
+            guard type == "result" else { return }
+            guard let result = event["result"] as? [String: Any], result["status"] as? String == "SUCCESS",
+                  result["finished_reason"] == nil else { throw FacetError("Antigravity 未能完成处理。") }
+            session = result["conversation_id"] as? String ?? session
+            text = result["response"] as? String
+        case .claude:
             session = event["conversation_id"] as? String ?? event["session_id"] as? String ?? session
             if type == "result" { text = event["result"] as? String ?? event["response"] as? String }
         case .opencode:
@@ -145,7 +153,9 @@ package final class ProcessingRun: Sendable {
         guard let executable = executable ?? agent.executable else { throw FacetError(agent.missing) }
         let system = preset.guidance(writable: writable)
         let arguments = try agent.arguments(writable: writable, model: model, session: session, system: system, tools: preset.tools)
-        let request = agent == .agy || agent == .opencode ? system + "\n\n任务\n" + prompt : prompt
+        let content = agent == .agy || agent == .opencode ? system + "\n\n任务\n" + prompt : prompt
+        let request = agent == .agy
+            ? #"{"event":"user","message":{"content":\#(try quoted(content))}}"# + "\n" : content
         let input = Pipe(), output = Pipe()
         let writer = input.fileHandleForWriting
         guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else { throw FacetError("准备启动 \(agent.name) 时出错，请稍后重新投递。") }

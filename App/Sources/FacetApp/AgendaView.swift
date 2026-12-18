@@ -19,24 +19,25 @@ struct AgendaView: View {
     }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 16) { tasks.frame(minWidth: 310); schedule.frame(minWidth: 260) }
-            VStack(spacing: 12) { tasks; schedule }
+        VStack(alignment: .leading, spacing: 14) {
+            if reminderAccess == .fullAccess { tasks }
+            else { access(.reminder, reminderAccess) }
+            if eventAccess == .fullAccess { schedule }
+            else { access(.event, eventAccess) }
+            if let error {
+                Button(error + "  ·  重试") { self.error = nil; refresh() }.buttonStyle(.borderless)
+            }
         }
         .onChange(of: now, initial: true) { refresh() }
         .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged, object: store)) { _ in refresh() }
         .onDisappear { if let request { store.cancelFetchRequest(request) } }
-        if let error {
-            Button(error + "  ·  重试") { self.error = nil; refresh() }.buttonStyle(.borderless)
-        }
     }
 
     private var tasks: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
-                Label(reminderAccess == .fullAccess ? "今日待办 · \(reminders.count)" : "今日待办", systemImage: "checklist").font(.headline)
-                if reminderAccess != .fullAccess { access(.reminder, reminderAccess) }
-                else if reminders.isEmpty {
+                Label("今日待办 · \(reminders.count)", systemImage: "checklist").font(.headline)
+                if reminders.isEmpty {
                     Text(request == nil ? "没有到期的待办" : "正在读取…").foregroundStyle(.secondary)
                 } else {
                     ForEach(reminders) { item in
@@ -63,8 +64,7 @@ struct AgendaView: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
                 Label("今日日程", systemImage: "calendar").font(.headline)
-                if eventAccess != .fullAccess { access(.event, eventAccess) }
-                else if events.isEmpty { Text("今天没有日程").foregroundStyle(.secondary) }
+                if events.isEmpty { Text("今天没有日程").foregroundStyle(.secondary) }
                 else {
                     ForEach(events, id: \.self) { event in
                         HStack {
@@ -85,26 +85,28 @@ struct AgendaView: View {
 
     private func access(_ type: EKEntityType, _ status: EKAuthorizationStatus) -> some View {
         let name = type == .event ? "日历" : "提醒事项"
-        return VStack(alignment: .leading, spacing: 8) {
-            Text(status == .denied || status == .restricted ? "无法访问\(name)，请在系统设置的“隐私与安全性”中检查权限。" :
-                    type == .event ? "允许访问日历后显示今天的安排。" : "允许访问提醒事项后可查看并完成到期的待办。")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                if status == .notDetermined || status == .writeOnly {
-                    Button("允许访问" + name) {
-                        Task {
-                            do {
-                                if type == .event { _ = try await store.requestFullAccessToEvents() }
-                                else { _ = try await store.requestFullAccessToReminders() }
-                            } catch { self.error = error.localizedDescription }
-                            refresh()
-                        }
+        return HStack {
+            Label(type == .event ? "今日日程" : "今日待办", systemImage: type == .event ? "calendar" : "checklist")
+                .font(.headline)
+            Spacer()
+            if status == .notDetermined || status == .writeOnly {
+                Button("允许访问") {
+                    Task {
+                        do {
+                            if type == .event { _ = try await store.requestFullAccessToEvents() }
+                            else { _ = try await store.requestFullAccessToReminders() }
+                        } catch { self.error = error.localizedDescription }
+                        refresh()
                     }
-                }
-                let pane = type == .event ? "Calendars" : "Reminders"
-                Link("系统设置", destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)")!)
-            }.buttonStyle(.borderless)
+                }.accessibilityLabel("允许访问" + name)
+            } else { Text("未授权").foregroundStyle(.secondary) }
+            let pane = type == .event ? "Calendars" : "Reminders"
+            Link(destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)")!) {
+                Image(systemName: "gearshape")
+            }.accessibilityLabel("系统设置 · " + name).help("在系统设置中管理" + name + "权限")
         }
+        .buttonStyle(.borderless)
+        .help(type == .event ? "允许访问日历后显示今天的安排" : "允许访问提醒事项后可查看并完成到期的待办")
     }
 
     private func refresh() {

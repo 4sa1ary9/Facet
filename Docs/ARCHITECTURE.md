@@ -27,8 +27,8 @@ flowchart LR
 | 业务 | 权威实现与输入 | 结果与调用方 | 主要回归入口 |
 |---|---|---|---|
 | 工作区、库清单、范围 | `Workspace` 读取 workspace.json、facet.yaml，`Library` 解释层和模式，`Rule` 判定相对路径 | Index 固定范围，App 可重新发现库 | IndexTests |
-| Markdown | `Markdown` 生成 Note、标题、块和有原文范围的链接，Tokenizer 做中英文切词 | 索引、导航、按节读取和移动预演 | IndexTests、LinkTests |
-| 数据与检索 | `Index.refresh` 建文档和全文索引，Queries 负责查找与分页，Catalog 负责列表和今日计划 | CLI/MCP 与 App 共用，结果字段见 [MCP](MCP.md) | IndexTests |
+| Markdown | `Markdown` 生成 Note、标题、块和有原文范围的链接 | 索引、导航、按节读取和移动预演 | IndexTests、LinkTests |
+| 数据与检索 | `IndexCache` 封装 GRDB、分词与排序，`Index.refresh` 发布快照，Queries 和 Catalog 负责查询、列表与今日计划 | CLI/MCP 与 App 共用，结果字段见 [MCP](MCP.md) | IndexTests |
 | 跳转与改名 | `LinkGraph.resolve` 解释同库、跨库、记录链接和附件，`Index.move` 用同样规则验证投影 | 编辑器、反链、诊断、Agent 引用与 mv | LinkTests |
 | 投递 | `Record` 解析并保留原文，`Workspace.inbox` 发现记录，`ProcessingRun.process` 执行并回写 | Clewline 管理投递，App 和 process 共用处理锁 | ProcessingTests |
 | 决策 | `Workspace.review` 追加事件，`reviews` 重放，`Index.recall` 只搜范围内原记录 | DecisionView、inbox、recall | ProcessingTests |
@@ -56,3 +56,4 @@ flowchart LR
 4. **用编译器约束模块方向。** SwiftPM 管理目标图和版本，实际测试时 `swiftc -emit-imported-modules` 校验生产源码的直接导入，覆盖重导出和指定类型的导入。仅开 SwiftPM 显式依赖检查会漏掉当前 App 的 `import struct FloCore.…`。本地和 CI 共用 [验证入口](../Scripts/swiftpm.sh)，[macOS 镜像](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md)使用 26.5 SDK。
 5. **权限按操作叠加。** `Workspace.file` 检查物理路径每一层，允许尚未创建的末级。`Library.allowsEditing` 约束可编辑目录。`Workspace.knowledgeLink` 额外要求可链接且已落盘的 Markdown。`Library.rawDirectories` 同时供只读判断和投递前后比对使用。阅读 raw、更新目录索引和显式移动仍按各自契约处理。
 6. **范围在加载工作区时选定。** `Workspace.select` 合并同库规则，`Index` 只遍历选中库，先识别磁盘上仍存在的文件再过滤范围。`LinkGraph` 也保留范围外的库名以区分越界和断链。移动必须使用完整范围，投影和改写后各建一次查找表。
+7. **只发布完整快照。** `IndexCache.scan` 只接收已选中的库和匹配规则，事务结束后才构造链接图并替换整个 Index。允许重用上一版解析结果的条件是同一数据库、同一库根、同一路径和同一行号。

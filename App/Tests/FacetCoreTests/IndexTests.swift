@@ -167,13 +167,20 @@ struct IndexTests {
             let full = try Index(workspace: root, databaseURL: db)
             let hidden = "cv-crack/wiki/frequency/频域.md"
             #expect(try full.read(hidden).path == hidden)
-            let partial = try Index(workspace: root, scope: "partial", databaseURL: db)
+            var partial = try Index(workspace: root, scope: "partial", databaseURL: db)
             #expect(try partial.read("notes/thin/note.md").path == "cv-crack/notes/thin/note.md")
             #expect(try partial.read(skeleton).path == skeleton)
             #expect(throws: FacetError.self) { try partial.read(hidden) }
             #expect(try partial.resolve("[[wiki/frequency/频域]]", from: skeleton).status == .outOfScope)
             #expect(throws: FacetError.self) { try partial.move([("computer-vision/wiki", "agent/资料")]) }
-            let next = try Index(workspace: root, databaseURL: db, reusing: partial)
+            try #"{"scopes":{"partial":["agent"]}}"#.write(to: file, atomically: true, encoding: .utf8)
+            try partial.refresh()
+            #expect(try partial.read(skeleton).path == skeleton)
+            #expect(throws: FacetError.self) { try partial.read("agent/索引.md") }
+            let reopened = try Index(workspace: root, scope: "partial", databaseURL: db, reusing: partial)
+            #expect(try reopened.read("agent/索引.md").path == "agent/索引.md")
+            #expect(throws: FacetError.self) { try reopened.read(skeleton) }
+            let next = try Index(workspace: root, databaseURL: db, reusing: reopened)
             #expect(next.stats.updated == 0)
             #expect(try next.read(hidden).path == hidden)
         }

@@ -264,14 +264,39 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         if textView.bottomPadding != bottom { textView.bottomPadding = bottom }
     }
 
-    package func setTextSize(_ size: CGFloat) {
-        guard size != theme.baseSize else { return }
+    @MainActor
+    package func setReadingStyle(size: CGFloat, lineHeight: CGFloat, paragraphSpacing: CGFloat, width: CGFloat,
+                                 families: [String], colors: ThemeTokens, syntax: [String: NSColor]) {
+        let widthChanged = theme.maxTextWidth != width
+        let reflow = widthChanged || theme.baseSize != size || theme.lineHeight != lineHeight
+            || theme.paragraphSpacing != paragraphSpacing || theme.fontFamilies != families
+        // 跟随系统切换深浅色时，不结束正在编辑的单元格。
+        if reflow, (textView.window?.firstResponder as? CellEditor)?.hasMarkedText() != true {
+            commitTableCell()
+        }
         let anchor = scrollAnchor()
+        theme.maxTextWidth = width
+        theme.fontFamilies = families
         theme.baseSize = size
+        theme.lineHeight = lineHeight
+        theme.paragraphSpacing = paragraphSpacing
+        theme.foreground = colors.fgBase.nsColor
+        theme.background = colors.bgBase.nsColor
+        theme.headingColor = colors.headingColor.nsColor
+        theme.subheadingColor = theme.headingColor
+        theme.accent = colors.accent.nsColor
+        theme.syntaxColors = syntax
+        theme.codeBackground = colors.codeFill
+        theme.contrast = colors.contrast
+        features.chrome = EditorChrome(tokens: colors)
         applier.tables = TableCache()
+        textView.insertionPointColor = theme.accent
+        textView.selectedTextAttributes = [.backgroundColor: colors.editorSelectionBg.nsColor]
+        textView.typingAttributes[.foregroundColor] = theme.textColor
         textView.typingAttributes[.font] = theme.font(size: size, weight: 400, mono: false)
         applyDefaultParagraphStyle()
-        // 字号只改变排版，复用语法树、渲染计划和撤销栈。
+        // 切换排版时保留原文、语法树、选区和撤销栈。
+        if widthChanged { layoutColumn() }
         lineSigs = []
         render()
         if let anchor { restoreScrollAnchor(anchor) }
@@ -345,7 +370,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         return state.doc.line(1).text == "---"
     }
 
-    public func load(_ text: String, selection: EditorSelection = .cursor(0), documentPath: String? = nil,
+    public func load(_ text: String, selection: EditorSelection? = nil, documentPath: String? = nil,
                      foldProperties: Bool = false) {
         if let documentPath {
             applier.images.documentPath = documentPath
@@ -354,8 +379,10 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         imageRects.removeAll()
         applier.tables = TableCache()
         let t = Text(text)
-        let properties = foldProperties ? HeadingSections.properties(t) : nil
-        let initial = properties.map { EditorSelection.cursor($0.to + 1) } ?? selection
+        let properties = HeadingSections.properties(t)
+        // Opening an expanded note should not start an edit on its YAML delimiter.
+        var initial = selection ?? .cursor(0)
+        if let properties, foldProperties || selection == nil { initial = .cursor(properties.to + 1) }
         session.replaceState(EditorState(doc: t, selection: initial))
         suppressSync = true
         textView.string = t.string
@@ -363,7 +390,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         lineSigs = []
         plan = nil
         planCache.reset()
-        folds = properties.map { [$0] } ?? []
+        folds = foldProperties ? properties.map { [$0] } ?? [] : []
         foldSections = [:]
         var lt = Date()
         render(force: true)
@@ -599,7 +626,11 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
 
     public func textViewDidChangeSelection(_ notification: Notification) {
         guard !suppressSync, pendingEdit == nil else { return }
-        let sel = nativeSelection()
+        var sel = nativeSelection()
+        if sel.main.empty, propertiesFolded, let header = folds.first, sel.main.head <= header.to {
+            sel = .cursor(header.to + 1)
+            setNativeSelection(sel)
+        }
         guard sel != state.selection else { return }
         let before = touchedLines(state)
         session.env.time = Date().timeIntervalSince1970 * 1000
@@ -911,8 +942,6 @@ public final class FloTextView: NSTextView {
         guard i != NSNotFound else { return nil }
         let line = c.state.doc.lineAt(i).number
         guard c.foldSections[line] != nil, let r = c.chevronRect(line: line) else { return nil }
-        if line == 1, c.propertiesFolded,
-           p.x > r.minX, p.x < r.maxX + 140 { return line }
         return r.insetBy(dx: -4, dy: -4).contains(p) ? line : nil
     }
 
@@ -932,6 +961,7 @@ public final class FloTextView: NSTextView {
         let line = i == NSNotFound ? nil : c.state.doc.lineAt(i).number
         c.hoverLine = line.flatMap { c.foldSections[$0] != nil ? $0 : nil }
         c.hoverChevron = chevronLine(at: p) != nil
+        if c.hoverChevron { NSCursor.pointingHand.set() }
         let img = c.image(at: p, slop: ImageResizeOverlay.handle)
         if img != c.imageOverlay.hit { c.imageOverlay.show(img) }
     }
@@ -992,7 +1022,7 @@ public final class FloTextView: NSTextView {
            c.toggleCheckbox(at: convert(event.locationInWindow, from: nil)) { return }
         if let c = controller, !event.modifierFlags.contains(.shift),
            let pdf = c.pdfQuickLookURL(at: convert(event.locationInWindow, from: nil)) {
-            QuickLook.shared.show(pdf)
+            c.previewPDF(pdf)
             return
         }
         if let c = controller, let line = chevronLine(at: convert(event.locationInWindow, from: nil)) {

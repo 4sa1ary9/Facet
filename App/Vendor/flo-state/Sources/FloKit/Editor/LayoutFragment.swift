@@ -27,6 +27,7 @@ final class FloLayoutFragment: NSTextLayoutFragment {
         }
         let theme = editor.theme
         let lineBox = para.length > 0 ? para.attribute(.floLine, at: 0, effectiveRange: nil) as? LineBox : nil
+        let toggle = para.length > 0 ? (para.attribute(.floFoldToggle, at: 0, effectiveRange: nil) as? NSNumber)?.boolValue : nil
         let ctx = NSGraphicsContext(cgContext: context, flipped: true)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = ctx
@@ -44,6 +45,19 @@ final class FloLayoutFragment: NSTextLayoutFragment {
             let top = point.y + (para?.paragraphSpacingBefore ?? 0)
             let bottom = point.y + layoutFragmentFrame.height - (para?.paragraphSpacing ?? 0)
             switch ls.kind {
+            case .frontmatter(let first, let last):
+                if toggle != true {
+                    let rect = CGRect(x: columnLeft, y: top, width: columnRight - columnLeft, height: bottom - top)
+                    fillRounded(rect, radius: 10, top: first, bottom: last, color: theme.foreground.withAlphaComponent(0.035))
+                }
+                if first, let folded = toggle {
+                    let box = propertiesBox(origin: point, columnLeft: columnLeft, folded: folded)
+                    drawProperties(in: box, folded: folded, hover: editor.hoverLine == 1 && editor.hoverChevron,
+                                   property: ls.property, theme: theme)
+                    if folded { return }
+                } else if let property = ls.property, let line = textLineFragments.first {
+                    drawProperty(property, left: columnLeft, y: point.y + line.typographicBounds.midY, theme: theme)
+                }
             case .fencedCode(let first, let last), .tableSource(let first, let last):
                 let rect = CGRect(x: columnLeft, y: top, width: columnRight - columnLeft, height: bottom - top)
                 fillRounded(rect, radius: 0.4 * theme.rem, top: first, bottom: last, color: theme.codeBackground)
@@ -119,7 +133,7 @@ final class FloLayoutFragment: NSTextLayoutFragment {
             self.drawWidget(box, at: origin, lineLeft: columnLeft, theme: theme, trailingX: trailingX)
         }
         // 折叠时始终显示展开入口。
-        if para.length > 0, let folded = (para.attribute(.floFoldToggle, at: 0, effectiveRange: nil) as? NSNumber)?.boolValue,
+        if let folded = toggle, lineBox?.style.kind != .frontmatter(first: true, last: false),
            let line = lineBox?.lineNumber, folded || editor.hoverLine == line,
            let box = chevronBox(origin: point, columnLeft: columnLeft, em: editor.headingFontSize(line), theme: theme) {
             let em = box.width
@@ -136,10 +150,6 @@ final class FloLayoutFragment: NSTextLayoutFragment {
             let color = editor.hoverChevron ? theme.foreground : theme.mutedColor.withAlphaComponent(theme.mutedColor.alphaComponent * 0.75)
             color.setFill()
             tri.fill()
-            if line == 1, folded, para.string.hasPrefix("---") {
-                ("笔记属性" as NSString).draw(at: CGPoint(x: columnLeft + 54, y: box.midY - 8),
-                    withAttributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: theme.mutedColor])
-            }
         }
         para.enumerateAttribute(.floHeadingHash, in: NSRange(location: 0, length: para.length)) { v, range, _ in
             guard let visible = v as? Bool, visible, let origin = self.charOrigin(range.location, origin: point) else { return }
@@ -176,9 +186,109 @@ final class FloLayoutFragment: NSTextLayoutFragment {
         return left
     }
 
+    static let propertiesWidth: CGFloat = 96
+
+    static let propertyLabels: [String: (name: String, symbol: String)] = [
+        "title": ("标题", "textformat.size"), "aliases": ("别名", "rectangle.stack"),
+        "tags": ("标签", "tag"), "source": ("来源", "link"), "sources": ("来源", "link"),
+        "type": ("类型", "square.grid.2x2"), "domain": ("领域", "folder"),
+        "created": ("创建", "calendar"), "updated": ("更新", "clock"),
+        "date": ("日期", "calendar"), "captured": ("收录", "tray.and.arrow.down"),
+        "author": ("作者", "person"), "authors": ("作者", "person.2"),
+        "published": ("发表", "calendar"), "publisher": ("出版方", "book"),
+        "description": ("简介", "text.alignleft"), "license": ("许可", "doc.text")
+    ]
+
+    private func drawProperty(_ property: PropertyLine, left: CGFloat, y: CGFloat, theme: EditorTheme) {
+        let size = min(17, max(12, theme.baseSize * 0.84))
+        switch property {
+        case .field(let key, let kind, let editing):
+            let label = Self.propertyLabels[key]
+            let symbol: String
+            switch kind {
+            case .checkbox: symbol = "checkmark.square"
+            case .number: symbol = "number"
+            case .list: symbol = label?.symbol ?? "list.bullet"
+            case .text: symbol = label?.symbol ?? "text.alignleft"
+            }
+            drawSymbol(symbol, x: left + 20, y: y, size: size * 0.9, color: theme.accent)
+            if !editing, let label {
+                let name = NSAttributedString(string: label.name, attributes: [
+                    .font: NSFont.systemFont(ofSize: size, weight: .medium),
+                    .foregroundColor: theme.foreground.withAlphaComponent(0.72)
+                ])
+                name.draw(at: CGPoint(x: left + 38, y: (y - name.size().height / 2).rounded()))
+            }
+        case .item(let tag, _, false):
+            if tag {
+                drawSymbol("number", x: left + 47, y: y, size: size * 0.78, color: theme.accent)
+            } else {
+                theme.mutedColor.setFill()
+                NSBezierPath(ovalIn: CGRect(x: left + 45, y: y - 2, width: 4, height: 4)).fill()
+            }
+        default: break
+        }
+    }
+
+    private func propertiesBox(origin: CGPoint, columnLeft: CGFloat, folded: Bool) -> CGRect {
+        let width = folded ? containerWidth - (editor?.applier.gutter ?? 0) : Self.propertiesWidth
+        return CGRect(x: columnLeft, y: origin.y, width: width, height: layoutFragmentFrame.height)
+    }
+
+    private func drawProperties(in box: CGRect, folded: Bool, hover: Bool, property: PropertyLine?, theme: EditorTheme) {
+        if hover {
+            theme.foreground.withAlphaComponent(0.055).setFill()
+            NSBezierPath(roundedRect: box.insetBy(dx: 0, dy: 1), xRadius: 8, yRadius: 8).fill()
+        }
+        let color = theme.foreground.withAlphaComponent(hover || !folded ? 0.95 : 0.72)
+        let label = NSAttributedString(string: "笔记属性", attributes: [
+            .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: color
+        ])
+        label.draw(at: CGPoint(x: box.minX + 32, y: (box.midY - label.size().height / 2).rounded()))
+        drawSymbol(folded ? "chevron.right" : "chevron.down", x: box.minX + 18, y: box.midY, size: 10, color: color)
+        guard folded, case .header(let tags) = property else { return }
+        var x = box.minX + Self.propertiesWidth
+        for (i, tag) in tags.enumerated() {
+            let name = NSAttributedString(string: tag.hasPrefix("#") ? tag : "#" + tag, attributes: [
+                .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: theme.accent
+            ])
+            let width = ceil(name.size().width) + 16
+            if i == 3 || x + width + (i + 1 < tags.count ? 42 : 8) > box.maxX {
+                let more = NSAttributedString(string: "+\(tags.count - i)", attributes: [
+                    .font: NSFont.systemFont(ofSize: 12), .foregroundColor: theme.mutedColor
+                ])
+                if x + more.size().width < box.maxX {
+                    more.draw(at: CGPoint(x: x, y: (box.midY - more.size().height / 2).rounded()))
+                }
+                break
+            }
+            theme.accent.withAlphaComponent(0.09).setFill()
+            NSBezierPath(roundedRect: CGRect(x: x, y: box.midY - 10, width: width, height: 20), xRadius: 6, yRadius: 6).fill()
+            name.draw(at: CGPoint(x: x + 8, y: (box.midY - name.size().height / 2).rounded()))
+            x += width + 6
+        }
+    }
+
+    private func drawSymbol(_ symbol: String, x: CGFloat, y: CGFloat, size: CGFloat, color: NSColor) {
+        let config = NSImage.SymbolConfiguration(pointSize: size, weight: .medium)
+            .applying(.init(paletteColors: [color]))
+        if let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config) {
+            let scale = min(1, 20 / icon.size.width)
+            let bounds = CGSize(width: icon.size.width * scale, height: icon.size.height * scale)
+            let origin = CGPoint(x: x - bounds.width / 2, y: y - bounds.height / 2)
+            icon.draw(in: CGRect(origin: origin, size: bounds),
+                      from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+    }
+
     /// The heading fold chevron's box: in the gutter, and left of the revealed `#` marks (it sat on the
     /// last `#` of an `###` heading, issue #13). Shared by drawing and hit-testing (Folding.chevronRect).
     func chevronBox(origin point: CGPoint, columnLeft: CGFloat, em: CGFloat, theme: EditorTheme) -> CGRect? {
+        if let para = paragraph, para.length > 0, let line = para.attribute(.floLine, at: 0, effectiveRange: nil) as? LineBox,
+           case .frontmatter(true, _) = line.style.kind {
+            let folded = (para.attribute(.floFoldToggle, at: 0, effectiveRange: nil) as? NSNumber)?.boolValue == true
+            return propertiesBox(origin: point, columnLeft: columnLeft, folded: folded)
+        }
         guard let lf = textLineFragments.first else { return nil }
         let top = point.y + lf.typographicBounds.minY
         let cy = top + lf.typographicBounds.height / 2 + 4
@@ -281,7 +391,7 @@ final class FloLayoutFragment: NSTextLayoutFragment {
             check.line(to: CGPoint(x: ox + 16 * s, y: oy + 9 * s))
             check.lineWidth = 3 * s
             check.lineCapStyle = .round; check.lineJoinStyle = .round
-            NSColor.white.setStroke(); check.stroke()
+            theme.background.setStroke(); check.stroke()
         } else {
             theme.mutedColor.setStroke(); path.stroke()
         }

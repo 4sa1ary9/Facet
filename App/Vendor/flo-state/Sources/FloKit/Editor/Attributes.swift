@@ -211,7 +211,7 @@ final class AttributeApplier {
         let toggle = showFoldToggles ? foldToggles[index] : nil
         let lineBox: LineBox?
         switch ls.kind {
-        case .fencedCode, .tableSource: lineBox = LineBox(ls, line.number)
+        case .fencedCode, .tableSource, .frontmatter: lineBox = LineBox(ls, line.number)
         default: lineBox = ls.blockquoteDepth > 0 || ls.callout != nil || toggle != nil ? LineBox(ls, line.number) : nil
         }
         let firstRun = runIndex(plan, line.from)
@@ -448,6 +448,10 @@ final class AttributeApplier {
             }
         }
         switch blockWidget == nil ? ls.kind : .blank {
+        case .fencedCode, .tableSource:
+            break
+        case .frontmatter(let first, _):
+            lineH = first ? max(34, strut) : max(24, strut * 0.95)
         case .heading:
             before = theme.rem + theme.headingSpaceBefore
             after = theme.headingSpaceAfter
@@ -535,7 +539,32 @@ final class AttributeApplier {
             para.tailIndent = -12
         }
         // .cm-table-source-line's 12px padding loses to the `.cm-line` padding rule: text flush with the background
-        if case .frontmatter = ls.kind { head += 12; first += 12 }
+        if case .frontmatter(let opening, _) = ls.kind {
+            switch ls.property {
+            case .field(let key, _, let editing):
+                let prefix = NSRange(location: line.from, length: key.utf16.count + 1)
+                let width = storage.attributedSubstring(from: prefix).size().width
+                first += 38
+                head += 38 + min(112, base * 5)
+                if !editing, FloLayoutFragment.propertyLabels[key] != nil {
+                    storage.addAttribute(.foregroundColor, value: NSColor.clear, range: prefix)
+                }
+                // Keep the value in the same column when the original key reappears.
+                if line.length > prefix.length, first + width < head {
+                    storage.addAttribute(.kern, value: head - first - width,
+                                         range: NSRange(location: NSMaxRange(prefix) - 1, length: 1))
+                }
+            case .item(_, let prefix, _):
+                let mark = NSRange(location: line.from, length: prefix)
+                head += 60
+                first += max(14, 60 - storage.attributedSubstring(from: mark).size().width)
+            default:
+                let inset = opening && toggle == false ? FloLayoutFragment.propertiesWidth + 6 : 14
+                head += inset
+                first += inset
+            }
+            para.tailIndent = -14
+        }
         // CodeMirror lines are `white-space: break-spaces`: the space before a
         // soft wrap must fit inside the line (it doesn't hang as in TextKit).
         let spaceW = theme.spaceWidth

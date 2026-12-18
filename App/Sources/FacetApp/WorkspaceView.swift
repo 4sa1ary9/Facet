@@ -5,6 +5,8 @@ import SwiftUI
 struct WorkspaceView: View {
     let model: BrowserModel
     @Environment(\.openWindow) private var openWindow
+    private var themes = ThemeChoice()
+    @Environment(\.openSettings) private var openSettings
 
     private var libraryMenu: some View {
         Menu {
@@ -15,21 +17,24 @@ struct WorkspaceView: View {
                 }
             }
         } label: {
-            Label(model.library?.id ?? "选择库", systemImage: "books.vertical")
+            Label(model.library?.id ?? "选择库", systemImage: "books.vertical.fill")
                 .labelStyle(.titleAndIcon).fontWeight(.medium).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .menuStyle(.borderlessButton)
-        .padding(.horizontal, 14).padding(.vertical, 8)
+        .padding(.horizontal, 14).padding(.vertical, 11)
         .help("切换知识库")
     }
 
     var body: some View {
+        let palette = themes.active.palette
+        let background = palette.background
+        let accent = palette.accent
         NavigationSplitView {
             VStack(spacing: 0) {
                 libraryMenu
                 if let library = model.library {
-                    NoteList(root: library.root, model: model).id(library.root)
+                    NoteList(library: library, model: model).id(library.root)
                 } else { List { } }
             }
             .listStyle(.sidebar)
@@ -38,13 +43,13 @@ struct WorkspaceView: View {
             .overlay { backdrop }
         } detail: {
             EditorView(editor: model.editor)
-                .background(Color(nsColor: .textBackgroundColor))
-                .overlay { if model.file == nil { startPage } }
+                .background(background)
+                .overlay { if model.file == nil { startPage.background(background) } }
                 .allowsHitTesting(model.picker == nil)
                 .overlay { backdrop }
                 .overlay {
                     if let mode = model.picker {
-                        LinkPicker(model: model, mode: mode)
+                        LinkPicker(model: model, mode: mode, accent: accent)
                             .frame(maxWidth: 580, maxHeight: 488)
                             .background {
                                 RoundedRectangle(cornerRadius: 16)
@@ -60,6 +65,9 @@ struct WorkspaceView: View {
                 .navigationSubtitle(subtitle)
                 .toolbar { actions }
         }
+        .tint(accent)
+        .onChange(of: model.reading, initial: true) { applyReadingStyle() }
+        .onChange(of: themes.active) { applyReadingStyle() }
         .focusedSceneValue(model)
         .windowDismissBehavior(model.modified ? .disabled : .automatic)
         .onChange(of: model.picker) { _, mode in
@@ -90,6 +98,15 @@ struct WorkspaceView: View {
         }
     }
 
+    private func applyReadingStyle() {
+        let style = model.reading
+        let palette = themes.active.palette
+        model.editor.setReadingStyle(size: CGFloat(style.size), lineHeight: style.lineHeight,
+            paragraphSpacing: CGFloat(style.paragraphSpacing),
+            width: style.width == 0 ? .greatestFiniteMagnitude : CGFloat(style.width),
+            families: style.songti ? ["Songti SC"] : [], colors: palette.colors, syntax: palette.syntax)
+    }
+
     private var subtitle: String {
         guard let path = model.path else { return model.refreshing ? "正在更新索引…" : "" }
         let state = model.modified ? "未保存  ·  " : model.editable ? "" : "只读  ·  "
@@ -106,22 +123,44 @@ struct WorkspaceView: View {
         if let library = model.library {
             let recent = model.recent.compactMap { model.notes[$0] }.prefix(5)
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(library.id).font(.largeTitle.bold())
-                    HStack {
-                        Button { model.present(.notes) } label: {
-                            Label("快速打开  ⌘O", systemImage: "magnifyingglass")
-                        }.buttonStyle(.borderedProminent)
-                        Button("全文搜索  ⇧⌘F") { model.present(.fullText) }
-                        Button(Copy.today) { openWindow(id: "today") }
-                    }.controlSize(.large)
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "books.vertical.fill").foregroundStyle(.tint)
+                        Text(library.id)
+                    }
+                        .font(.system(size: 25, weight: .semibold, design: .rounded))
+                        .padding(.horizontal, 12).padding(.bottom, 20)
+                    Button { model.present(.notes) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "magnifyingglass").foregroundStyle(.tint)
+                            Text("快速打开笔记").font(.title3)
+                            Spacer()
+                            Text("⌘O").foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 16).frame(height: 48)
+                        .background(.background.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
+                        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.separator, lineWidth: 0.5) }
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    HStack(spacing: 22) {
+                        Button { model.present(.fullText) } label: {
+                            HStack(spacing: 6) {
+                                Label("全文搜索", systemImage: "text.magnifyingglass")
+                                Text("⇧⌘F").foregroundStyle(.secondary)
+                            }
+                        }
+                        Button(Copy.today, systemImage: "calendar") { openWindow(id: "today") }
+                    }
+                    .buttonStyle(.borderless).padding(.horizontal, 12).padding(.top, 14)
                     if !recent.isEmpty {
-                        Text("最近打开").font(.headline).foregroundStyle(.secondary).padding(.top, 12)
+                        Label("最近打开", systemImage: "clock")
+                            .font(.callout.weight(.medium)).foregroundStyle(.secondary)
+                            .padding(.horizontal, 12).padding(.top, 34).padding(.bottom, 8)
                         ForEach(recent, id: \.path) { item in
                             Button { model.resume(item.path) } label: {
                                 HStack(spacing: 12) {
-                                    Image(systemName: "doc.text").foregroundStyle(.secondary)
-                                    VStack(alignment: .leading, spacing: 3) {
+                                    Image(systemName: "doc.text").font(.title3).foregroundStyle(.secondary)
+                                    VStack(alignment: .leading, spacing: 4) {
                                         Text(item.title).fontWeight(.medium).lineLimit(1)
                                         Text(item.path).font(.caption).foregroundStyle(.secondary)
                                             .lineLimit(1).truncationMode(.middle)
@@ -130,14 +169,15 @@ struct WorkspaceView: View {
                                     if let line = model.readingLines[item.path] {
                                         Text("读到第 \(line + 1) 行").font(.caption).foregroundStyle(.secondary)
                                     }
-                                }.contentShape(Rectangle())
-                            }.buttonStyle(.plain).help(item.path)
+                                }.padding(.horizontal, 12).padding(.vertical, 9).contentShape(Rectangle())
+                            }.buttonStyle(RecentButton()).help(item.path)
                         }
                     }
                 }
-                .frame(maxWidth: 470, alignment: .leading)
+                .frame(maxWidth: 510, alignment: .leading)
                 .padding(.horizontal, 28).padding(.vertical, 54)
-            }.frame(maxWidth: .infinity).background(Color(nsColor: .textBackgroundColor))
+                .frame(maxWidth: .infinity)
+            }
         } else {
             ContentUnavailableView("没有可用的库", systemImage: "books.vertical")
         }
@@ -150,13 +190,19 @@ struct WorkspaceView: View {
             Button("前进", systemImage: "chevron.right") { model.navigate(backwards: false) }
                 .help("前进 (⌘])").disabled(!model.canGoForward)
         }
-        ToolbarItemGroup {
+        if #available(macOS 26, *) { ToolbarSpacer(.fixed, placement: .navigation) }
+        ToolbarItemGroup(placement: .navigation) {
             Button("快速打开", systemImage: "magnifyingglass") { model.present(.notes) }.help("快速打开 (⌘O)")
-            Button("大纲", systemImage: "list.bullet.indent") { model.present(.outline) }
+            Button(Copy.today, systemImage: "calendar") { openWindow(id: "today") }.help(Copy.today)
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button("大纲", systemImage: "list.bullet") { model.present(.outline) }
                 .help("笔记大纲 (⇧⌘O)").disabled(model.file == nil)
             Button("反向链接", systemImage: "link") { model.present(.backlinks) }
-                .help("反向链接（\(model.backlinks.count)）").disabled(model.file == nil)
-            Button(Copy.today, systemImage: "calendar") { openWindow(id: "today") }.help(Copy.today)
+                .help("反向链接（\(model.backlinks.count)） ⇧⌘L").disabled(model.file == nil)
+        }
+        if #available(macOS 26, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
+        ToolbarItemGroup(placement: .primaryAction) {
             Button(Copy.save, systemImage: "square.and.arrow.down", action: model.save)
                 .help("保存 (⌘S)").disabled(!model.editable || !model.modified)
             Menu("更多", systemImage: "ellipsis.circle") {
@@ -174,14 +220,35 @@ struct WorkspaceView: View {
                 Divider()
                 Button(model.refreshing ? "正在刷新…" : "刷新工作区", systemImage: "arrow.clockwise") { model.refresh() }
                     .disabled(model.refreshing)
-            }
+                Divider()
+                Button("设置…", systemImage: "gearshape") { openSettings() }
+            }.menuIndicator(.hidden).help("更多操作")
         }
     }
 }
 
+private struct RecentButton: ButtonStyle {
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(.tint.opacity(configuration.isPressed ? 0.16 : hovering ? 0.08 : 0),
+                        in: RoundedRectangle(cornerRadius: 9))
+            .onHover { hovering = $0 }
+    }
+}
+
 private struct NoteList: View {
-    let root: URL
+    // 每层前进一列，子项图标从父目录的文字起点开始。
+    private static let iconWidth: CGFloat = 14
+    private static let gap: CGFloat = 5
+    private static let indent = iconWidth + gap
+
+    let library: FacetCore.Library
     let model: BrowserModel
+    private var root: URL { library.root }
+    @AppStorage("sidebarPDF") private var pdfs = SidebarPDF.documents
+    @AppStorage("sidebarNames") private var names = SidebarNames.automatic
     @State private var children = [String: [URL]]()
     @State private var error: String?
 
@@ -203,8 +270,8 @@ private struct NoteList: View {
                 if let path { model.openFile(URL(fileURLWithPath: path)) }
             })) {
                 ForEach(visible, id: \.path) { url in
-                    row(url).padding(.leading, CGFloat(url.pathComponents.count - root.pathComponents.count - 1) * 14)
-                        .selectionDisabled(url.hasDirectoryPath)
+                    row(url).padding(.leading, CGFloat(url.pathComponents.count - root.pathComponents.count - 1) * Self.indent)
+                        .selectionDisabled(url.hasDirectoryPath || url.pathExtension.lowercased() == "pdf")
                         .contextMenu {
                             Button("在访达中显示", systemImage: "folder") {
                                 NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -214,9 +281,9 @@ private struct NoteList: View {
             }
             .overlay { if let error { Text(error).foregroundStyle(.secondary).padding() } }
             .onChange(of: model.file) { if let file = model.file { reader.scrollTo(file.path) } }
-            .task(id: model.notes.keys) {
+            .task(id: [String(model.revision), pdfs.rawValue]) {
                 do {
-                    let tree = try await Self.contents(of: root)
+                    let tree = try await Self.contents(of: library, pdfs: pdfs)
                     guard !Task.isCancelled else { return }
                     error = nil
                     if children != tree {
@@ -237,55 +304,48 @@ private struct NoteList: View {
                 if expanded { model.expanded.remove(url.path) }
                 else { model.expanded.insert(url.path) }
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary).frame(width: 12)
-                    Image(systemName: expanded ? "folder.fill" : "folder").foregroundStyle(.tint)
-                    Text(url.lastPathComponent).lineLimit(1)
+                entry(url.lastPathComponent, expanded: expanded) {
+                    Image(systemName: "folder").resizable().scaledToFit().foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityLabel(url.lastPathComponent)
             .accessibilityValue(expanded ? "已展开" : "已折叠")
+        } else if url.pathExtension.lowercased() == "pdf" {
+            Button { model.openFile(url) } label: {
+                entry(url.deletingPathExtension().lastPathComponent) {
+                    Text("PDF").font(.system(size: 8, weight: .bold).width(.condensed))
+                        .foregroundStyle(.red)
+                }
+            }
+            .buttonStyle(.plain).accessibilityLabel("快速查看 \(url.lastPathComponent)")
+            .help("快速查看 \(url.lastPathComponent)")
         } else {
-            Text(url.deletingPathExtension().lastPathComponent)
-                .lineLimit(1).padding(.leading, 17).help(url.lastPathComponent).tag(url.path)
+            let filename = url.deletingPathExtension().lastPathComponent
+            let key = library.id + "/" + url.path.dropFirst(root.path.count + 1)
+            let useTitle = names == .title || (names == .automatic && filename == "note")
+            entry(useTitle ? model.notes[key]?.title ?? filename : filename) {
+                Text("M↓").font(.system(size: 9, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.secondary)
+            }.help(url.lastPathComponent).tag(url.path)
         }
     }
 
-    // 冷启动时也能浏览目录。只列出含笔记的分支，不让附件目录占用侧栏。
-    @concurrent private static func contents(of root: URL) async throws -> [String: [URL]] {
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
-        var failure: Error?
-        guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys),
-            options: [.skipsHiddenFiles, .skipsPackageDescendants], errorHandler: { _, error in
-                failure = error
-                return false
-            }) else { throw FacetError("无法读取笔记目录。") }
-        var tree = [String: [URL]]()
-        while let file = files.nextObject() as? URL {
-            guard file.pathExtension.lowercased() == "md" else { continue }
-            try Task.checkCancellation()
-            let info = try file.resourceValues(forKeys: keys)
-            guard info.isRegularFile == true, info.isSymbolicLink != true else { continue }
-            // 枚举器可能把 /tmp 展开成 /private/tmp。与索引一样从库根拼接相对路径。
-            let relative = file.pathComponents.suffix(files.level).joined(separator: "/")
-            var url = root.appendingPathComponent(relative, isDirectory: false)
-            for _ in 0..<files.level {
-                let parent = url.deletingLastPathComponent()
-                let known = tree[parent.path] != nil
-                tree[parent.path, default: []].append(url)
-                if known { break }
-                url = parent
-            }
+    private func entry(_ name: String, expanded: Bool? = nil, @ViewBuilder icon: () -> some View) -> some View {
+        HStack(spacing: Self.gap) {
+            Image(systemName: expanded == true ? "chevron.down" : "chevron.right")
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                .opacity(expanded == nil ? 0 : 1).frame(width: Self.iconWidth).accessibilityHidden(true)
+            icon().lineLimit(1).minimumScaleFactor(0.75)
+                .frame(width: Self.iconWidth, height: Self.iconWidth, alignment: .leading)
+                .accessibilityHidden(true)
+            Text(name).fontWeight(expanded == nil ? .regular : .medium)
+                .lineLimit(1).truncationMode(.middle)
         }
-        if let failure { throw failure }
-        return tree.mapValues { entries in
-            entries.sorted {
-                if $0.hasDirectoryPath != $1.hasDirectoryPath { return $0.hasDirectoryPath }
-                return $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
-            }
-        }
+        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+    }
+
+    @concurrent private static func contents(of library: FacetCore.Library, pdfs: SidebarPDF) async throws -> [String: [URL]] {
+        try library.sidebarTree(pdfs: pdfs)
     }
 }
 

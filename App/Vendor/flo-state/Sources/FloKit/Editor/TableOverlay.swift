@@ -162,6 +162,10 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
         if frame != f { frame = f }
         window?.invalidateCursorRects(for: self)
         if let e = editing, let field = editorField {
+            if field.textColor != theme.textColor {
+                field.textColor = theme.textColor
+                field.insertionPointColor = theme.accent
+            }
             if e.row < layout.cells.count, e.col < layout.cells[e.row].count { field.frame = fieldFrame(e.row, e.col) }
             else { endEditing(commit: false) }
         }

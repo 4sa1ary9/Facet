@@ -57,13 +57,21 @@ public enum LineKind: Hashable {
     case orderedItem
     case fencedCode(first: Bool, last: Bool)
     case tableSource(first: Bool, last: Bool)
-    case frontmatter
+    case frontmatter(first: Bool, last: Bool)
 }
 
 public enum TaskState: Hashable { case unchecked, checked }
 
+public enum PropertyLine: Hashable {
+    public enum Kind { case text, list, number, checkbox }
+    case header(tags: [String])
+    case field(key: String, kind: Kind, editing: Bool)
+    case item(tag: Bool, prefix: Int, editing: Bool)
+}
+
 public struct LineStyle: Hashable {
     public var kind: LineKind = .paragraph
+    public var property: PropertyLine?
     /// Hanging indent for list lines: first line pulled back by this, wraps aligned.
     public var paddingLeftCh: Double = 0
     public var textIndentCh: Double = 0

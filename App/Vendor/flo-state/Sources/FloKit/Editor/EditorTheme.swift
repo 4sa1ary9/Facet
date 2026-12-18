@@ -16,7 +16,9 @@ public final class EditorTheme {
     public var headingSpaceAfter: CGFloat
     public var paragraphSpacing: CGFloat
     public var bulletSpacing: CGFloat
-    public var fontFamilies: [String]
+    public var fontFamilies: [String] {
+        didSet { if fontFamilies != oldValue { fontCache.removeAll() } }
+    }
     public var foreground: NSColor
     public var accent: NSColor
     public var headingColor: NSColor
@@ -25,7 +27,7 @@ public final class EditorTheme {
     public var background: NSColor
     /// Root font size for `rem` units (the web app's html font-size).
     public let rem: CGFloat = 16
-    public let maxTextWidth: CGFloat = 734
+    public var maxTextWidth: CGFloat = 734
 
     public init(baseSize: CGFloat = 18, lineHeight: CGFloat = 1.5, headingSpaceBefore: CGFloat = 0,
                 headingSpaceAfter: CGFloat = 8, paragraphSpacing: CGFloat = 0, bulletSpacing: CGFloat = 12,
@@ -50,10 +52,10 @@ public final class EditorTheme {
 
     // MARK: colours (App.css tokens)
 
-    public var textColor: NSColor { foreground.withAlphaComponent(0.8) }
+    public var textColor: NSColor { foreground }
     public var primaryColor: NSColor { foreground }
     public var mutedColor: NSColor { foreground.withAlphaComponent(0.54) }
-    public var codeBackground: NSColor { foreground.withAlphaComponent(contrast * 0.16) }
+    public lazy var codeBackground = foreground.withAlphaComponent(contrast * 0.16)
     public var blockquoteBar: NSColor { foreground.withAlphaComponent(contrast * 0.58) }
     /// System highlight colour (System Settings → Appearance).
     public var selectionColor: NSColor { .selectedTextBackgroundColor }
@@ -68,11 +70,11 @@ public final class EditorTheme {
         case .subheading: return subheadingColor
         case .transparent: return .clear
         case .invalid: return NSColor(oklchL: 0.7593, c: 0.182, h: 28.91)
-        case .syntax(let name): return Self.syntaxColors[name] ?? textColor
+        case .syntax(let name): return syntaxColors[name] ?? textColor
         }
     }
 
-    static let syntaxColors: [String: NSColor] = [
+    var syntaxColors: [String: NSColor] = [
         "keyword": NSColor(oklchL: 0.7005, c: 0.217, h: 296.83),
         "atom": NSColor(oklchL: 0.6569, c: 0.2, h: 259.93),
         "literal": NSColor(oklchL: 0.7127, c: 0.101, h: 169.93),

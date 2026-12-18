@@ -14,7 +14,11 @@ public struct EditorChrome {
 }
 
 extension RGBA {
-    var nsColor: NSColor { NSColor(srgbRed: r, green: g, blue: b, alpha: a) }
+    package var nsColor: NSColor { NSColor(srgbRed: r, green: g, blue: b, alpha: a) }
+}
+
+extension ThemeTokens {
+    package var codeFill: NSColor { NSColor.black.withAlphaComponent(mode == .dark ? 0.16 : 0.04) }
 }
 
 /// Editor-level UI features layered on an EditorController: find/replace,

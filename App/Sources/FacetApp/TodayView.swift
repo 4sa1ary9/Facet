@@ -20,6 +20,7 @@ private struct Row: Identifiable {
 
 struct TodayView: View {
     let model: TodayModel
+    private var themes = ThemeChoice()
     @State private var selection: String?
     @State private var decision: Record?
     @FocusState private var focused: Bool
@@ -53,8 +54,14 @@ struct TodayView: View {
             return .handled
         }
         .overlay {
-            if sections.isEmpty { ContentUnavailableView(Copy.empty, systemImage: "checkmark.circle") }
+            if sections.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "checkmark.circle").font(.system(size: 34, weight: .light)).foregroundStyle(.tint)
+                    Text(Copy.empty).font(.headline).foregroundStyle(.secondary)
+                }
+            }
         }
+        .tint(themes.active.palette.accent)
         .frame(minWidth: 370, minHeight: 350)
         .toolbar {
             Button(Copy.process, systemImage: "play", action: model.process)
@@ -142,8 +149,9 @@ private struct TodayRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: row.symbol).frame(width: 22)
-                .foregroundStyle(row.failed ? Color.orange : Color.accentColor)
+            let icon = Image(systemName: row.symbol).frame(width: 22)
+            if row.failed { icon.foregroundStyle(.orange) }
+            else { icon.foregroundStyle(.tint) }
             VStack(alignment: .leading, spacing: 3) {
                 Text(row.title).lineLimit(1).help(row.title)
                 if !row.subtitle.isEmpty {

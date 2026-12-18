@@ -150,6 +150,11 @@ extension EditorController {
         var changed = false
         let ranges = state.selection.ranges.map { r -> SelectionRange in
             var r = r
+            // 收起属性时，插入点不能留在隐藏的分隔符或字段中。
+            if propertiesFolded, let header = folds.first, r.to <= header.to {
+                changed = true
+                return .cursor(header.to + 1)
+            }
             for f in folds where r.head > f.from && r.head < f.to {
                 r = r.empty ? .cursor(forward ? f.to : f.from) : SelectionRange.range(r.anchor, forward ? f.to : f.from)
                 changed = true

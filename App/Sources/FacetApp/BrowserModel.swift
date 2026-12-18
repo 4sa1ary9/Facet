@@ -37,14 +37,14 @@ final class BrowserModel {
     var expanded = Set<String>()
     private var recentKey: String { "recent:" + root.path }
     private var readingKey: String { "reading:" + root.path }
-    private(set) var textSize = UserDefaults.standard.object(forKey: "textSize") as? Int ?? 16
+    var reading = ReadingStyle.saved() {
+        didSet { if reading != oldValue { reading.save() } }
+    }
+    var textSize: Int { reading.size }
 
     func resizeText(by step: Int) {
         guard !editor.textView.hasMarkedText() else { return }
-        editor.commitTableCell()
-        textSize = step == 0 ? 16 : min(26, max(12, textSize + step))
-        editor.setTextSize(CGFloat(textSize))
-        UserDefaults.standard.set(textSize, forKey: "textSize")
+        reading.size = step == 0 ? 16 : min(26, max(12, textSize + step))
     }
 
     func rememberReadingLine() {
@@ -207,6 +207,7 @@ final class BrowserModel {
                     let catalog = Dictionary(uniqueKeysWithValues: items.filter(\.isNote).map { ($0.path, $0) })
                     return (updated, items, catalog)
                 }.value
+                let firstLoad = index == nil
                 index = updated
                 destinations = items
                 libraries = updated.libraries
@@ -248,6 +249,10 @@ final class BrowserModel {
                     updateBacklinks()
                 } else {
                     library = current ?? libraries.first
+                    if firstLoad, picker == nil, UserDefaults.standard.bool(forKey: "resumeOnLaunch"),
+                       let last = recent.first, last.hasPrefix((library?.id ?? "") + "/") {
+                        resume(last)
+                    }
                 }
             } catch { message = error.localizedDescription }
         }
@@ -315,8 +320,13 @@ final class BrowserModel {
 
     func openFile(_ url: URL?) {
         // 冷启动的全文索引可能还没完成，目录树里的笔记可以直接打开。
-        guard let url, let library, url != file, url.pathExtension.lowercased() == "md",
+        guard let url, let library, url != file,
               url.path.hasPrefix(library.root.path + "/"), url.resolvingSymlinksInPath().path == url.path else { return }
+        if url.pathExtension.lowercased() == "pdf" {
+            editor.previewPDF(url)
+            return
+        }
+        guard url.pathExtension.lowercased() == "md" else { return }
         do { _ = try show(url, in: library, line: nil, restoring: nil) }
         catch { message = error.localizedDescription }
     }
@@ -397,7 +407,8 @@ final class BrowserModel {
         editor.workspaceRoot = library.root.path
         editor.features.closeFind()
         outlineTask = nil
-        editor.load(text, documentPath: url.path, foldProperties: position?.propertiesFolded ?? true)
+        let folded = position?.propertiesFolded ?? !UserDefaults.standard.bool(forKey: "expandProperties")
+        editor.load(text, documentPath: url.path, foldProperties: folded)
         original = data
         savedUnits = editor.state.doc.units
         documentModified = false

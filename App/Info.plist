@@ -5,6 +5,7 @@
     <key>CFBundleIdentifier</key><string>local.facet.app</string>
     <key>CFBundleExecutable</key><string>FacetApp</string>
     <key>CFBundleName</key><string>Facet</string>
+    <key>CFBundleIconFile</key><string>Facet.icns</string>
     <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
     <key>CFBundleLocalizations</key><array><string>zh-Hans</string></array>
     <key>CFBundlePackageType</key><string>APPL</string>

@@ -642,7 +642,7 @@ public final class FindOverlayView: NSView, NSTextFieldDelegate {
             drawLabel(L("Replace"), in: l.replaceButton, font: chrome.uiFont(12, .regular), color: hot ? t.textPrimary.nsColor : t.textSecondary.nsColor)
             let allColor = hover == "all" ? t.accent.mixedWithTransparent(0.9).nsColor : t.accent.nsColor
             allColor.setFill(); NSBezierPath(roundedRect: l.all, xRadius: 6, yRadius: 6).fill()
-            drawLabel(L("All"), in: l.all, font: chrome.uiFont(12, .medium), color: .white)
+            drawLabel(L("All"), in: l.all, font: chrome.uiFont(12, .medium), color: t.bgBase.nsColor)
         }
     }
 

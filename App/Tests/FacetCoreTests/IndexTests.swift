@@ -1,6 +1,8 @@
 import Foundation
 import enum FloCore.CellMarkdown
+import class FloCore.EditorState
 import struct FloCore.ParsedTable
+import enum FloCore.RenderPlanner
 import struct FloCore.TableGrid
 import Testing
 @testable import FacetCore
@@ -17,6 +19,69 @@ func withWorkspace(_ body: (URL, URL) throws -> Void) throws {
 
 @Suite(.serialized)
 struct IndexTests {
+    @Test func sidebarDocuments() throws {
+        try withWorkspace { root, _ in
+            let library = try #require(Workspace(root).libraries.first { $0.id == "agent" })
+            let folder = library.root.appendingPathComponent("资料")
+            for path in ["raw/论文.PDF", "raw/论文.md", "raw/工程/figs/图.pdf", "raw/工程/main.tex",
+                         "assets/notes/claude.md", "assets/notes/图.pdf", "图片/图.png", "README.md"] {
+                let url = folder.appendingPathComponent(path)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data().write(to: url)
+            }
+            try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("链接.pdf"),
+                withDestinationURL: folder.appendingPathComponent("raw/论文.PDF"))
+            let tree = try library.sidebarTree()
+            #expect(tree[folder.path]?.map(\.lastPathComponent) == ["assets", "raw", "README.md"])
+            #expect(tree[folder.path + "/assets/notes"]?.map(\.lastPathComponent) == ["claude.md"])
+            #expect(tree[folder.path + "/raw"]?.map(\.lastPathComponent) == ["论文.md", "论文.PDF"])
+            let all = try library.sidebarTree(pdfs: .all)
+            #expect(all[folder.path + "/assets/notes"]?.map(\.lastPathComponent).contains("图.pdf") == true)
+            #expect(all[folder.path + "/raw/工程/figs"]?.map(\.lastPathComponent) == ["图.pdf"])
+            let notes = try library.sidebarTree(pdfs: .none)
+            #expect(notes[folder.path + "/raw"]?.map(\.lastPathComponent) == ["论文.md"])
+            try FileManager.default.removeItem(at: folder.appendingPathComponent("raw/工程/main.tex"))
+            let refreshed = try library.sidebarTree()
+            #expect(refreshed[folder.path + "/raw/工程/figs"]?.map(\.lastPathComponent) == ["图.pdf"])
+        }
+    }
+
+    @Test func editableFrontmatter() {
+        let source = "---\ntitle: \"CAPE\"\ntags:\n  - 图像\nrelated: \"[[示例]]\"\n---\n\n```yaml\ntitle: example\n```"
+        let state = EditorState(source, selection: .cursor(source.utf16.count))
+        let plan = RenderPlanner.plan(state)
+        #expect(plan.lines[0].kind == .frontmatter(first: true, last: false))
+        #expect(plan.lines[5].kind == .frontmatter(first: false, last: true))
+        #expect(plan.style(at: 0).hidden == .transparent)
+        #expect(plan.style(at: state.doc.line(2).from).weight == 600)
+        #expect(plan.lines[0].property == .header(tags: ["图像"]))
+        #expect(plan.lines[1].property == .field(key: "title", kind: .text, editing: false))
+        #expect(plan.lines[3].property == .item(tag: true, prefix: 4, editing: false))
+        #expect(plan.style(at: state.doc.line(4).from + 2).hidden == .transparent)
+        #expect(plan.widgets.count == 1)
+        #expect(plan.lines[7].kind == .fencedCode(first: true, last: false))
+        let end = state.doc.line(6).from
+        let editing = RenderPlanner.plan(EditorState(doc: state.doc, selection: .cursor(end)))
+        #expect(editing.style(at: end).hidden == nil)
+        let value = (source as NSString).range(of: "CAPE")
+        let selected = EditorState(doc: state.doc, selection: .single(value.location, NSMaxRange(value)))
+        let active = RenderPlanner.plan(selected)
+        #expect(active.lines[1].property == .field(key: "title", kind: .text, editing: true))
+        #expect(plan.style(at: value.location - 1).hidden == .transparent)
+        #expect(active.style(at: value.location - 1).hidden == nil)
+        let changed = selected.update(selected.replaceSelection("新标题")).state
+        #expect(changed.doc.string == source.replacingOccurrences(of: "CAPE", with: "新标题"))
+    }
+
+    @Test func propertyTypesAndNestedYAML() {
+        let source = "---\ntags: [视觉, 分割]\n评分: 2\nread: true\nmeta:\n  title: 原样保留\n---\n正文"
+        let plan = RenderPlanner.plan(EditorState(source, selection: .cursor(source.utf16.count)))
+        #expect(plan.lines[0].property == .header(tags: ["视觉", "分割"]))
+        #expect(plan.lines[2].property == .field(key: "评分", kind: .number, editing: false))
+        #expect(plan.lines[3].property == .field(key: "read", kind: .checkbox, editing: false))
+        #expect(plan.lines[5].property == nil)
+    }
+
     @Test func tableImageEmbeds() throws {
         let source = #"""
         | 原图 | 跨库 | 语法 |

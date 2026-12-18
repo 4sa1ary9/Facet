@@ -207,6 +207,72 @@ struct Planner {
         }
     }
 
+    // Only decorate source ranges we can match to a top-level YAML entry.
+    // The original text (including quotes and indentation) stays in the editor.
+    mutating func properties(_ node: SyntaxNode, last: Int) {
+        guard firstLine < last, let content = node.children.first(where: { $0.name == "FrontmatterContent" }),
+              let pairs = Frontmatter.parseObject(doc.slice(content.from, content.to)) else { return }
+        let fields = YAMLValue.object(pairs)
+        let tags: [YAMLValue]
+        switch fields["tags"] {
+        case .array(let values): tags = values
+        case .string(let value): tags = [.string(value)]
+        default: tags = []
+        }
+        lines[0].property = .header(tags: tags.compactMap {
+            guard case .string(let tag) = $0, !tag.isEmpty, !tag.contains(where: \.isNewline) else { return nil }
+            return tag
+        })
+        var list: ArraySlice<YAMLValue> = []
+        var isTag = false
+        for i in 2..<last {
+            let line = doc.line(i)
+            let text = line.text
+            let editing = selectionSharesLine(line.from, line.to)
+            let value: YAMLValue
+            let raw: Substring
+            if styles[line.from].color == .syntax("definitionProperty"), let colon = text.firstIndex(of: ":"),
+               let field = fields[String(text[..<colon])] {
+                let key = String(text[..<colon])
+                let kind: PropertyLine.Kind
+                list = []
+                switch field {
+                case .array(let items):
+                    kind = .list
+                    if !items.contains(where: \.isCollection), text[colon...].dropFirst().allSatisfy(\.isWhitespace) {
+                        list = items[...]
+                    }
+                case .bool: kind = .checkbox
+                case .number: kind = .number
+                default: kind = .text
+                }
+                isTag = key == "tags"
+                lines[i - 1].property = .field(key: key, kind: kind, editing: editing)
+                value = field
+                raw = text[text.index(after: colon)...].drop(while: \.isWhitespace)
+                if key == "title", case .string = value {
+                    apply(line.to - raw.utf16.count, line.to) { $0.weight = 600 }
+                }
+            } else if let item = list.first, text.drop(while: \.isWhitespace).hasPrefix("- ") {
+                list = list.dropFirst()
+                value = item
+                raw = text.drop(while: \.isWhitespace).dropFirst(2)
+                let prefix = line.length - raw.utf16.count
+                lines[i - 1].property = .item(tag: isTag && !item.jsString.hasPrefix("#"), prefix: prefix, editing: editing)
+                if !editing { apply(line.from, line.from + prefix) { $0.hidden = .transparent } }
+            } else {
+                if let first = text.first(where: { !$0.isWhitespace }), first != "#" { list = [] }
+                continue
+            }
+            if !editing, case .string(let string) = value, !string.isEmpty,
+               raw == "\"\(string)\"" || raw == "'\(string)'" {
+                let start = line.to - raw.utf16.count
+                apply(start, start + 1) { $0.hidden = .transparent }
+                apply(line.to - 1, line.to) { $0.hidden = .transparent }
+            }
+        }
+    }
+
     // MARK: headings (heading-decorations.ts) + fenced code / blockquote lines
 
     mutating func headingsAndLines() {
@@ -235,7 +301,31 @@ struct Planner {
                 return false
             }
             if n.name == "FencedCode", mermaidBody(n) != nil { return false }
-            if n.name == "FencedCode" || n.name == "Frontmatter" {
+            if n.name == "Frontmatter" {
+                let last = doc.lineAt(n.to).number
+                for l in 1...last {
+                    lines[l - 1].kind = .frontmatter(first: l == 1, last: l == last)
+                }
+                properties(n, last: last)
+                apply(n.from, n.to) { st in
+                    st.sizeEm = 0.9
+                    if st.color == .syntax("definitionProperty") {
+                        st.weight = 600
+                        st.color = .primary
+                    } else if case .syntax = st.color {
+                        st.color = .text
+                    }
+                }
+                for mark in n.children where mark.name == "FrontmatterMark" {
+                    let active = selectionSharesLine(mark.from, mark.to)
+                    apply(mark.from, mark.to) {
+                        $0.color = .muted
+                        if !active { $0.hidden = .transparent }
+                    }
+                }
+                return false
+            }
+            if n.name == "FencedCode" {
                 let first = doc.lineAt(n.from).number, last = doc.lineAt(n.to).number
                 for l in first...last {
                     lines[l - 1].kind = .fencedCode(first: l == first, last: l == last)

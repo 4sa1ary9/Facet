@@ -24,6 +24,9 @@ final class QuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegat
 }
 
 extension EditorController {
+    package func previewPDF(_ url: URL) {
+        QuickLook.shared.show(url)
+    }
 
     /// The PDF whose Quick Look button is under a view point.
     func pdfQuickLookURL(at point: NSPoint) -> URL? {

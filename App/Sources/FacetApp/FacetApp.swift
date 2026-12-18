@@ -22,7 +22,7 @@ struct FacetApp: App {
         .defaultLaunchBehavior(.suppressed)
         .defaultSize(width: 460, height: 620)
         .windowToolbarStyle(.unified)
-        Settings { Preferences(model: delegate.model) }
+        Settings { SettingsView(browser: delegate.browser, today: delegate.model) }
     }
 }
 
@@ -67,6 +67,11 @@ struct TextSizeCommands: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = TodayModel()
     lazy var browser = BrowserModel(root: model.root)
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        let saved = UserDefaults.standard.string(forKey: "appearance")
+        (saved.flatMap(Appearance.init) ?? .system).apply()
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         browser.canLeave() ? .terminateNow : .terminateCancel
     }
@@ -219,29 +224,40 @@ final class TodayModel {
     }
 }
 
-private struct Preferences: View {
+struct GeneralPreferences: View {
     let model: TodayModel
     @AppStorage("automatic") private var automatic = false
     @AppStorage("agent") private var agent = RecordAgent.claude
+    @AppStorage("resumeOnLaunch") private var resume = false
+    @AppStorage("expandProperties") private var expandProperties = false
     @State private var login = SMAppService.mainApp.status
     @State private var message: String?
 
     var body: some View {
-        Form {
-            Toggle(isOn: $automatic) {
-                Text(Copy.automatic)
-                Text(Copy.automaticNote)
-            }.onChange(of: automatic) { model.tick() }
-            Picker(Copy.agent, selection: $agent) {
-                ForEach(RecordAgent.allCases, id: \.self) { Text($0.name) }
-            }.onChange(of: agent) { model.refresh() }
+        VStack(alignment: .leading, spacing: 16) {
+            LabeledContent("启动时打开") {
+                Picker("启动时打开", selection: $resume) {
+                    Text("首页").tag(false)
+                    Text("上次阅读的笔记").tag(true)
+                }.labelsHidden().frame(width: 170)
+            }
             Toggle(Copy.login, isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: setLogin))
             if login == .requiresApproval {
                 Button(Copy.allowLogin) { SMAppService.openSystemSettingsLoginItems() }
             }
             if let message { Text(message).foregroundStyle(.red) }
+            Toggle("打开笔记时展开属性", isOn: $expandProperties)
+            Divider().padding(.vertical, 4)
+            Text("Clewline 投递").fontWeight(.medium)
+            LabeledContent(Copy.agent) {
+                Picker(Copy.agent, selection: $agent) {
+                    ForEach(RecordAgent.allCases, id: \.self) { Text($0.name) }
+                }.labelsHidden().frame(width: 170).onChange(of: agent) { model.refresh() }
+            }
+            Toggle(Copy.automatic, isOn: $automatic).onChange(of: automatic) { model.tick() }
+            Text(Copy.automaticNote).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        .formStyle(.grouped).frame(width: 380).fixedSize(horizontal: false, vertical: true)
+        .toggleStyle(.switch)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             login = SMAppService.mainApp.status
         }

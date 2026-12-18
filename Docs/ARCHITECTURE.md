@@ -1,0 +1,55 @@
+# Facet 架构与修改入口
+
+产品范围和验收以 [PLAN](PLAN.md) 为准。这里记录实现的分工，方便不同开发者按业务独立改动。当前批次、验证与待确认项见[治理记录](REFACTORING.md)。
+
+## 依赖方向
+
+箭头从调用方指向被调用方。SwiftPM 的实际依赖声明在 [Package.swift](../App/Package.swift)。
+
+```mermaid
+flowchart LR
+    app[FacetApp] --> core[FacetCore]
+    cli["FacetCLI · facet / MCP"] --> core
+    cli --> transport["ArgumentParser / MCP SDK"]
+    app --> mac["SwiftUI / AppKit / CoreServices / EventKit / ServiceManagement"]
+    app --> kit[FloKit]
+    app --> flo[FloCore]
+    kit --> flo
+    core --> data["GRDB / Yams / NaturalLanguage"]
+    core --> fsrs[FSRS]
+    core --> system["Foundation / os / POSIX"]
+```
+
+自有源码在 `App/Sources`。公开的检索接口属于 `Index`，同包的界面和命令用 `package` 接口，文件格式、数据库行、进程细节留在模块内。两个可执行程序互不调用。测试可直接使用 FloCore 检查编辑行为，用 FSRS 检查排期。
+
+## 改一条规则时从哪里开始
+
+| 业务 | 权威实现与输入 | 结果与调用方 | 主要回归入口 |
+|---|---|---|---|
+| 工作区、库清单、范围 | `Workspace` 读取 workspace.json、facet.yaml，`Library` 解释层和模式，`Rule` 判定相对路径 | Index 固定范围，App 可重新发现库 | IndexTests |
+| Markdown | `Markdown` 生成 Note、标题、块和有原文范围的链接，Tokenizer 做中英文切词 | 索引、导航、按节读取和移动预演 | IndexTests、LinkTests |
+| 数据与检索 | `Index.refresh` 建文档和全文索引，Queries 负责查找与分页，Catalog 负责列表和今日计划 | CLI/MCP 与 App 共用，结果字段见 [MCP](MCP.md) | IndexTests |
+| 跳转与改名 | `LinkGraph.resolve` 解释同库、跨库、记录链接和附件，`Index.move` 用同样规则验证投影 | 编辑器、反链、诊断、Agent 引用与 mv | LinkTests |
+| 投递 | `Record` 解析并保留原文，`Workspace.inbox` 发现记录，`ProcessingRun.process` 执行并回写 | Clewline 管理投递，App 和 process 共用处理锁 | ProcessingTests |
+| 决策 | `Workspace.review` 追加事件，`reviews` 重放，`Index.recall` 只搜范围内原记录 | DecisionView、inbox、recall | ProcessingTests |
+| 稍后读与阅读计划 | `Reading.swift` 原位勾选速记链接，`ReadingPlan` 按文档重放安排和回访 | 控制台、today、选文 | ProcessingTests、ReadingPlanTests |
+| 知识点与预算 | Catalog 识别卡片，`Learning` 合并事件并安排阅读与复习，Scheduling 调用 FSRS | 控制台、学习建议和评分，规则见 [学习设计](AGENT_LEARNING.md) | LearningTests、SchedulingTests |
+| 预设、进程与建议 | `AgentPreset` 读角色，`RecordAgent` 解释四家 CLI，`ProcessingRun` 持有进程和取消信号 | 投递与主动对话共用进程通道，消费方校验结构化答复 | LearningTests、ProcessingTests、ReadingPlanTests 的 fake-agent |
+| 桌面入口 | FacetApp 管窗口与命令，WorkspaceView 组合侧栏、编辑器和选择器，TodayView 组合控制台 | 主题在 NoteTheme，排版在 ReadingStyle，系统日历和提醒事项在 AgendaView | 编译、打包与本机交互 |
+
+## 状态所有权
+
+| 权威状态 | 写入者 | 派生状态及失效条件 |
+|---|---|---|
+| 领域库原文件 | 用户保存、显式 mv、知识投递 | BrowserModel 持有未保存缓冲和磁盘原文。保存要复核权限和原文，FSEvents 触发重新索引，外部更改不能覆盖编辑。 |
+| records 原文件 | Clewline 创建、撤回与改期，Facet 按协议追加处理字段 | `.facet/processing.json` 按路径、槽和时间识别同次投递。已有产出只能补回写，失败由用户重新投递。 |
+| `.facet/log` 各设备追加日志 | 决策、阅读、评分、暂存、建议、移动操作 | 按时间重放。设备快照可重建，手写计划独立保留。 |
+| 预设与建议 | 用户编辑 `.facet/presets`，应用只补缺失文件 | TodayModel 持有交互请求、待确认建议与会话。确认前不写入学习记录或提醒事项。 |
+| 本机偏好和系统数据 | UserDefaults 记录外观、排版、最近阅读、模型、会话 ID 和分钟预算。系统管理授权和日历 | 主题跟随 AppKit 外观。无日历权限时仍能浏览知识库。 |
+| 可丢弃缓存 | GRDB WAL 按真实库根和相对路径索引 | 修改时间、大小和数据库行号决定复用。MCP Session 串行刷新固定范围，App 重新发现库。数据库不回写笔记。 |
+
+## 决策记录
+
+1. **保留三层和本地编辑器。** SwiftPM 已隔离可执行程序和核心。继续用具体值类型与窄接口，按规则所有权组织源码，不增设通用仓储、服务容器或全局状态。Vendor 保持独立的 Swift 5 编译模式。上游基点见 [依赖记录](OPEN_SOURCE_REFERENCES.md)，本地补丁以 `git log -- App/Vendor` 为准。
+2. **按语义区分路径。** 对外检索和编辑器用库 ID 路径。记录链接、移动计划和阅读日志用工作区实际目录。卡片用库 ID、稳定标识或相对路径以及可选块 ID。换库 ID、换目录、换文件名是三个不同操作。
+3. **保留有契约的差异。** 编辑器增量语法树与知识索引的全文解析有不同的性能和原文需求。宽容索引可以跳过错误 YAML，严格记录回写必须保留字节和换行。手写计划、设备快照、稍后读清单各有写入者，不作格式迁移。

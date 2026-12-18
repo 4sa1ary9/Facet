@@ -4,7 +4,7 @@ import SwiftUI
 
 struct WorkspaceView: View {
     let model: BrowserModel
-    @Environment(\.openWindow) private var openWindow
+    let today: TodayModel
     private var themes = ThemeChoice()
     @Environment(\.openSettings) private var openSettings
 
@@ -44,7 +44,7 @@ struct WorkspaceView: View {
         } detail: {
             EditorView(editor: model.editor)
                 .background(background)
-                .overlay { if model.file == nil { startPage.background(background) } }
+                .overlay { if model.file == nil { TodayView(model: today, browser: model).background(background) } }
                 .allowsHitTesting(model.picker == nil)
                 .overlay { backdrop }
                 .overlay {
@@ -119,70 +119,6 @@ struct WorkspaceView: View {
         }
     }
 
-    @ViewBuilder private var startPage: some View {
-        if let library = model.library {
-            let recent = model.recent.compactMap { model.notes[$0] }.prefix(5)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "books.vertical.fill").foregroundStyle(.tint)
-                        Text(library.id)
-                    }
-                        .font(.system(size: 25, weight: .semibold, design: .rounded))
-                        .padding(.horizontal, 12).padding(.bottom, 20)
-                    Button { model.present(.notes) } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "magnifyingglass").foregroundStyle(.tint)
-                            Text("快速打开笔记").font(.title3)
-                            Spacer()
-                            Text("⌘O").foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 16).frame(height: 48)
-                        .background(.background.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
-                        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.separator, lineWidth: 0.5) }
-                        .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    HStack(spacing: 22) {
-                        Button { model.present(.fullText) } label: {
-                            HStack(spacing: 6) {
-                                Label("全文搜索", systemImage: "text.magnifyingglass")
-                                Text("⇧⌘F").foregroundStyle(.secondary)
-                            }
-                        }
-                        Button(Copy.today, systemImage: "calendar") { openWindow(id: "today") }
-                    }
-                    .buttonStyle(.borderless).padding(.horizontal, 12).padding(.top, 14)
-                    if !recent.isEmpty {
-                        Label("最近打开", systemImage: "clock")
-                            .font(.callout.weight(.medium)).foregroundStyle(.secondary)
-                            .padding(.horizontal, 12).padding(.top, 34).padding(.bottom, 8)
-                        ForEach(recent, id: \.path) { item in
-                            Button { model.resume(item.path) } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: "doc.text").font(.title3).foregroundStyle(.secondary)
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(item.title).fontWeight(.medium).lineLimit(1)
-                                        Text(item.path).font(.caption).foregroundStyle(.secondary)
-                                            .lineLimit(1).truncationMode(.middle)
-                                    }
-                                    Spacer()
-                                    if let line = model.readingLines[item.path] {
-                                        Text("读到第 \(line + 1) 行").font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }.padding(.horizontal, 12).padding(.vertical, 9).contentShape(Rectangle())
-                            }.buttonStyle(RecentButton()).help(item.path)
-                        }
-                    }
-                }
-                .frame(maxWidth: 510, alignment: .leading)
-                .padding(.horizontal, 28).padding(.vertical, 54)
-                .frame(maxWidth: .infinity)
-            }
-        } else {
-            ContentUnavailableView("没有可用的库", systemImage: "books.vertical")
-        }
-    }
-
     @ToolbarContentBuilder private var actions: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
             Button("后退", systemImage: "chevron.left") { model.navigate(backwards: true) }
@@ -193,7 +129,7 @@ struct WorkspaceView: View {
         if #available(macOS 26, *) { ToolbarSpacer(.fixed, placement: .navigation) }
         ToolbarItemGroup(placement: .navigation) {
             Button("快速打开", systemImage: "magnifyingglass") { model.present(.notes) }.help("快速打开 (⌘O)")
-            Button(Copy.today, systemImage: "calendar") { openWindow(id: "today") }.help(Copy.today)
+            Button("控制台", systemImage: "rectangle.grid.2x2") { model.showDashboard(model.library) }.help("控制台")
         }
         ToolbarItemGroup(placement: .primaryAction) {
             Button("大纲", systemImage: "list.bullet") { model.present(.outline) }
@@ -224,17 +160,6 @@ struct WorkspaceView: View {
                 Button("设置…", systemImage: "gearshape") { openSettings() }
             }.menuIndicator(.hidden).help("更多操作")
         }
-    }
-}
-
-private struct RecentButton: ButtonStyle {
-    @State private var hovering = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(.tint.opacity(configuration.isPressed ? 0.16 : hovering ? 0.08 : 0),
-                        in: RoundedRectangle(cornerRadius: 9))
-            .onHover { hovering = $0 }
     }
 }
 

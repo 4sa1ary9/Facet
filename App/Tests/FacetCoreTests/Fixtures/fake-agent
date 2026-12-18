@@ -13,6 +13,8 @@ case "$prompt" in
     *归档原始资料*) mkdir -p computer-vision/raw/web; echo 新 > computer-vision/raw/web/new.md; echo 索引 >> computer-vision/raw/README.md ;;
 esac
 case "$prompt" in
+    *选文*)
+        reply='推荐如下。\n```json\n{\"picks\":[{\"path\":\"computer-vision/wiki/frequency/频域.md\",\"reason\":\"复习频域特征。\"},{\"path\":\"llm/wiki/模型 A.md\",\"reason\":\"对比模型。\"},{\"path\":\"../outside.md\",\"reason\":\"越界\"},{\"path\":\"llm/wiki/链接.md\",\"reason\":\"符号链接\"},{\"path\":\"llm/wiki/缺失.md\",\"reason\":\"不存在\"},{\"path\":\"records/2026/12/20261215-213000-bridge.md\",\"reason\":\"记录\"}]}\n```' ;;
     *独立可读的记忆*) reply='{\"title\":\"编辑器偏好\",\"body\":\"优先使用原生编辑器。\"}' ;;
     *附带说明*)
         echo '[[records/2026/12/20261215-213000-bridge]]' > computer-vision/wiki/桥梁.md

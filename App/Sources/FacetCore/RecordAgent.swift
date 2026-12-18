@@ -27,23 +27,25 @@ package enum RecordAgent: String, CaseIterable, Sendable {
         return URL(fileURLWithPath: path)
     }
 
-    func arguments(writable: Bool) -> [String] {
+    func arguments(writable: Bool, localReading: Bool) -> [String] {
         switch self {
         case .claude:
             // 写入时只放行 defuddle 这一条命令，用来按库规则抓网页归档 raw。
-            let tools = "Read,Glob,Grep,Skill,WebFetch,WebSearch" + (writable ? ",Edit,Write" : "")
+            let tools = localReading ? "Read,Glob,Grep" : "Read,Glob,Grep,Skill,WebFetch,WebSearch" + (writable ? ",Edit,Write" : "")
             return ["-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--permission-mode", "dontAsk",
                     "--tools", tools + (writable ? ",Bash" : ""), "--allowedTools", tools + (writable ? ",Bash(defuddle:*)" : "")]
         case .codex:
             return ["exec", "--json", "--skip-git-repo-check", "--sandbox", writable ? "workspace-write" : "read-only",
-                    "-c", "approval_policy=\"never\"", "-c", "web_search=\"live\"",
+                    "-c", "approval_policy=\"never\"", "-c", localReading ? "web_search=\"disabled\"" : "web_search=\"live\"",
                     "-c", "sandbox_workspace_write.network_access=\(writable)", "-"]
         }
     }
 }
 
-struct AgentReply: Decodable {
+package struct AgentReply: Decodable {
     let path, reason, title, body: String?
+    package struct Pick: Decodable, Sendable { let path, reason: String? }
+    let picks: [Pick]?
 }
 
 private struct FinalReply {
@@ -83,9 +85,10 @@ package final class ProcessingRun: Sendable {
         }
     }
 
-    var cancelled: Bool { process.withLock { $0.cancelled } }
+    package var cancelled: Bool { process.withLock { $0.cancelled } }
 
-    func invoke(_ agent: RecordAgent, executable: URL, workspace: URL, prompt: String, writable: Bool) throws -> AgentReply {
+    func invoke(_ agent: RecordAgent, executable: URL, workspace: URL, prompt: String, writable: Bool,
+                localReading: Bool = false) throws -> AgentReply {
         let input = Pipe(), output = Pipe()
         let writer = input.fileHandleForWriting
         guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else { throw FacetError("准备启动 \(agent.name) 时出错，请稍后重新投递。") }
@@ -95,7 +98,7 @@ package final class ProcessingRun: Sendable {
         let pid = try process.withLock { [env] state in
             guard !state.cancelled else { throw CancellationError() }
             state.timedOut = false
-            state.pid = try Self.spawnAgent(executable: executable.path, arguments: agent.arguments(writable: writable),
+            state.pid = try Self.spawnAgent(executable: executable.path, arguments: agent.arguments(writable: writable, localReading: localReading),
                 environment: env, cwd: workspace.path, stdio: [input.fileHandleForReading, output.fileHandleForWriting, stderr])
             return state.pid
         }

@@ -20,6 +20,8 @@ private struct Row: Identifiable {
 
 struct TodayView: View {
     let model: TodayModel
+    let browser: BrowserModel
+    @State private var now = Date()
     private var themes = ThemeChoice()
     @State private var selection: String?
     @State private var decision: Record?
@@ -28,6 +30,18 @@ struct TodayView: View {
     var body: some View {
         let sections = groups()
         List(selection: $selection) {
+            HStack {
+                Text(now, format: .dateTime.month().day().weekday(.wide))
+                    .font(.title.bold()).environment(\.locale, Locale(identifier: "zh_CN"))
+                Spacer()
+                Button("快速打开", systemImage: "magnifyingglass") { browser.present(.notes) }
+                    .help("快速打开笔记 (⌘O)")
+                Button("全文搜索", systemImage: "text.magnifyingglass") { browser.present(.fullText) }
+                    .help("全文搜索 (⇧⌘F)")
+            }
+            .buttonStyle(.borderless).padding(.vertical, 10).selectionDisabled()
+            AgendaView(now: now).selectionDisabled()
+            ReadingSection(model: model, browser: browser, now: now)
             ForEach(sections, id: \.0) { title, items in
                 Section(title) {
                     ForEach(items) { row in
@@ -37,8 +51,33 @@ struct TodayView: View {
                     }
                 }
             }
+            let recent = browser.recent.compactMap { browser.notes[$0] }.prefix(5)
+            if !recent.isEmpty {
+                Section("最近打开") {
+                    ForEach(recent, id: \.path) { item in
+                        Button { browser.resume(item.path) } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "doc.text").font(.title3).foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(item.title).fontWeight(.medium).lineLimit(1)
+                                    Text(item.path).font(.caption).foregroundStyle(.secondary)
+                                        .lineLimit(1).truncationMode(.middle)
+                                }
+                                Spacer()
+                                if let line = browser.readingLines[item.path] {
+                                    Text("读到第 \(line + 1) 行").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }.padding(.horizontal, 12).padding(.vertical, 9).contentShape(Rectangle())
+                        }.buttonStyle(RecentButton()).help(item.path)
+                    }
+                }
+            }
         }
+        .scrollContentBackground(.hidden)
         .listStyle(.inset)
+        .padding(.horizontal, 12)
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in now = .now }
         .contextMenu(forSelectionType: String.self) { ids in
             ForEach(row(ids, in: sections)?.actions ?? [], id: \.title) { action in
                 Button(action.title, systemImage: action.symbol, action: action.perform)
@@ -49,22 +88,14 @@ struct TodayView: View {
         .focused($focused)
         .onAppear { focused = true }
         .onKeyPress(keys: [.space, .return]) { _ in
-            guard let selection, let action = row([selection], in: sections)?.actions.first else { return .ignored }
+            guard !(NSApp.keyWindow?.firstResponder is NSTextView), let selection, let action = row([selection], in: sections)?.actions.first else { return .ignored }
             action.perform()
             return .handled
-        }
-        .overlay {
-            if sections.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "checkmark.circle").font(.system(size: 34, weight: .light)).foregroundStyle(.tint)
-                    Text(Copy.empty).font(.headline).foregroundStyle(.secondary)
-                }
-            }
         }
         .tint(themes.active.palette.accent)
         .frame(minWidth: 370, minHeight: 350)
         .toolbar {
-            Button(Copy.process, systemImage: "play", action: model.process)
+            Button("处理投递", systemImage: "play", action: model.process)
                 .labelStyle(.titleAndIcon).keyboardShortcut("r").disabled(model.run != nil)
         }
         .sheet(isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })) {
@@ -173,5 +204,16 @@ private struct TodayRow: View {
         ForEach(row.actions, id: \.title) { action in
             Button(action.title, systemImage: action.symbol, action: action.perform).help(action.title)
         }
+    }
+}
+
+private struct RecentButton: ButtonStyle {
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(.tint.opacity(configuration.isPressed ? 0.16 : hovering ? 0.08 : 0),
+                        in: RoundedRectangle(cornerRadius: 9))
+            .onHover { hovering = $0 }
     }
 }

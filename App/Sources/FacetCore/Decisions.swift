@@ -7,6 +7,8 @@ package struct Review: Sendable {
     package var updated: String?
 }
 
+private struct Kind: Decodable { let type: String }
+
 private struct ReviewEvent: Codable {
     let type: String
     let at: Date
@@ -20,39 +22,54 @@ extension Workspace {
         guard record["type"] == "decision", records != nil else { throw FacetError.denied }
         let event = ReviewEvent(type: "decision.review", at: at, path: record.path,
                                 next: next.map(localDay), conclusion: conclusion, reason: reason)
-        let device = ProcessInfo.processInfo.hostName.replacingOccurrences(of: "/", with: "-")
+        try appendLog([event], at: at)
+    }
+
+    var logDevice: String { ProcessInfo.processInfo.hostName.replacingOccurrences(of: "/", with: "-") }
+
+    func appendLog(_ events: [some Encodable], at: Date) throws {
+        let device = logDevice
         let url = try file(".facet/log/\(localDay(at).prefix(7))/\(device).jsonl")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .millisecondsSince1970
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
-        let data = try encoder.encode(event) + Data([10])
+        var data = Data()
+        for event in events {
+            data.append(try encoder.encode(event))
+            data.append(10)
+        }
         let fd = open(url.path, O_APPEND | O_WRONLY | O_CREAT | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw FacetError("无法保存复查记录，请检查 .facet/log 文件夹的写入权限。") }
+        guard fd >= 0 else { throw FacetError("无法保存学习日志，请检查 .facet/log 文件夹的写入权限。") }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         try handle.write(contentsOf: data)
         try handle.close()
     }
 
-    func reviews() throws -> [String: Review] {
+    func logEvents<Event: Decodable>(_ type: String) throws -> [Event] {
         let log = try file(".facet/log")
         let fm = FileManager.default
-        guard fm.fileExists(atPath: log.path) else { return [:] }
+        guard fm.fileExists(atPath: log.path) else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .millisecondsSince1970
-        var events = [ReviewEvent]()
-        struct Kind: Decodable { let type: String }
+        var events = [Event]()
+
         for month in try fm.contentsOfDirectory(atPath: log.path).sorted() where month.wholeMatch(of: /\d{4}-\d{2}/) != nil {
             let folder = try file(".facet/log/" + month)
             for name in try fm.contentsOfDirectory(atPath: folder.path).sorted() where name.hasSuffix(".jsonl") {
                 let url = try file(".facet/log/\(month)/\(name)")
                 for line in try Data(contentsOf: url).split(separator: 10) {
-                    if try decoder.decode(Kind.self, from: line).type == "decision.review" {
-                        events.append(try decoder.decode(ReviewEvent.self, from: line))
+                    if try decoder.decode(Kind.self, from: line).type == type {
+                        events.append(try decoder.decode(Event.self, from: line))
                     }
                 }
             }
         }
+        return events
+    }
+
+    func reviews() throws -> [String: Review] {
+        let events: [ReviewEvent] = try logEvents("decision.review")
         var states = [String: Review]()
         for event in events.sorted(by: { $0.at < $1.at }) {
             var state = states[event.path] ?? Review()

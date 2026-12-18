@@ -289,7 +289,12 @@ final class BrowserModel {
     }
 
     func select(_ library: FacetCore.Library) {
-        guard library.id != self.library?.id, canLeave() else { return }
+        guard library.id != self.library?.id else { return }
+        showDashboard(library)
+    }
+
+    func showDashboard(_ library: FacetCore.Library?) {
+        guard canLeave() else { return }
         rememberReadingLine()
         if let visit { back.append(visit) }
         forward.removeAll()

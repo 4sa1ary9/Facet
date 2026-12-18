@@ -9,19 +9,12 @@ struct FacetApp: App {
 
     var body: some Scene {
         Window("Facet", id: "main") {
-            WorkspaceView(model: delegate.browser)
+            WorkspaceView(model: delegate.browser, today: delegate.model)
                 .onAppear { delegate.reopen = { openWindow(id: "main") } }
         }
         .defaultSize(width: 1160, height: 760)
         .windowToolbarStyle(.unified)
         .commands { WorkspaceCommands() }
-        Window(Copy.today, id: "today") {
-            TodayView(model: delegate.model)
-                .onAppear { delegate.model.start() }
-        }
-        .defaultLaunchBehavior(.suppressed)
-        .defaultSize(width: 460, height: 620)
-        .windowToolbarStyle(.unified)
         Settings { SettingsView(browser: delegate.browser, today: delegate.model) }
     }
 }
@@ -77,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     var reopen: (() -> Void)?
 
-    // 启动时就开始按时处理投递，不依赖「今天」窗口是否打开。
+    // 启动时就开始按时处理投递，不依赖控制台是否打开。
     func applicationDidFinishLaunching(_ notification: Notification) {
         model.openNote = { [weak self] file in
             guard let self else { return }
@@ -94,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         browser.rememberReadingLine()
         model.run?.cancel()
+        model.selectionRun?.cancel()
     }
 }
 
@@ -104,13 +98,18 @@ final class TodayModel {
     var inbox = Inbox()
     var names = [String: String]()
     var run: ProcessingRun?
+    var selectionRun: ProcessingRun?
+    var selectionMessage: String?
+    var wish = ""
+    var tomorrow = true
+    var plan: ReadingPlan?
     var active: String?
     var message: String?
     private var timer: Timer?
     private var refreshing = false
     private var queuedRefresh: [String]?
     private var automatic: Bool { UserDefaults.standard.bool(forKey: "automatic") }
-    private var agent: RecordAgent { RecordAgent(rawValue: UserDefaults.standard.string(forKey: "agent") ?? "") ?? .claude }
+    var agent: RecordAgent { RecordAgent(rawValue: UserDefaults.standard.string(forKey: "agent") ?? "") ?? .claude }
 
     func start() {
         guard timer == nil else { refresh(); return }
@@ -237,7 +236,7 @@ struct GeneralPreferences: View {
         VStack(alignment: .leading, spacing: 16) {
             LabeledContent("启动时打开") {
                 Picker("启动时打开", selection: $resume) {
-                    Text("首页").tag(false)
+                    Text("控制台").tag(false)
                     Text("上次阅读的笔记").tag(true)
                 }.labelsHidden().frame(width: 170)
             }
@@ -248,7 +247,7 @@ struct GeneralPreferences: View {
             if let message { Text(message).foregroundStyle(.red) }
             Toggle("打开笔记时展开属性", isOn: $expandProperties)
             Divider().padding(.vertical, 4)
-            Text("Clewline 投递").fontWeight(.medium)
+            Text("AI 选文与 Clewline 投递").fontWeight(.medium)
             LabeledContent(Copy.agent) {
                 Picker(Copy.agent, selection: $agent) {
                     ForEach(RecordAgent.allCases, id: \.self) { Text($0.name) }

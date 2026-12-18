@@ -11,8 +11,8 @@
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
-    <key>NSCalendarsFullAccessUsageDescription</key><string>在控制台显示今天的日程。</string>
-    <key>NSRemindersFullAccessUsageDescription</key><string>在控制台显示今天到期和逾期的待办，并将你勾选的事项标为完成。</string>
+    <key>NSCalendarsFullAccessUsageDescription</key><string>在控制台显示今天的日程。你使用“规划待办”时，Facet 会把今天的日程标题和时间发给你选择的 Agent。</string>
+    <key>NSRemindersFullAccessUsageDescription</key><string>显示今天到期和逾期的待办，将你勾选的事项标为完成。你使用“规划待办”时，Facet 会把这些待办的标题和到期时间发给你选择的 Agent。你确认后才会添加新提醒。</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
 </dict>
 </plist>

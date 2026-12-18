@@ -5,6 +5,38 @@ import Testing
 
 @MainActor
 struct WorkspaceTests {
+    @Test(.timeLimit(.minutes(1))) func watchesNewExternalLibrary() async throws {
+        let fm = FileManager.default
+        let parent = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = parent.appendingPathComponent("Knowledge")
+        let external = parent.appendingPathComponent("Books")
+        try fm.createDirectory(at: root.appendingPathComponent(".facet"), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: parent) }
+        try fm.createDirectory(at: external, withIntermediateDirectories: true)
+        let workspace = try Workspace(root)
+        let events = AsyncStream<Bool>.makeStream()
+        let watcher = WorkspaceWatcher(root: workspace.root) { events.continuation.yield($0) }
+        defer { withExtendedLifetime(watcher) {} }
+        try watcher.watch(workspace.libraries)
+        var changes = events.stream.makeAsyncIterator()
+        let config = root.appendingPathComponent(".facet/workspace.json")
+        try Data(#"{"libraries":[{"path":"../Books"}]}"#.utf8).write(to: config)
+        let configuration = await changes.next()
+        #expect(configuration == true)
+
+        try watcher.watch(Workspace(root).libraries)
+        let file = external.appendingPathComponent("笔记.md")
+        try Data("正文".utf8).write(to: file)
+        let note = await changes.next()
+        #expect(note == false)
+        try Data("附件".utf8).write(to: external.appendingPathComponent("说明.txt"))
+        let attachment = await changes.next()
+        #expect(attachment == true)
+        try fm.removeItem(at: file)
+        let removed = await changes.next()
+        #expect(removed == false)
+    }
+
     @Test func effectiveModelOwnsTheConversation() throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))

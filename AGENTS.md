@@ -48,7 +48,7 @@ Facet 是 macOS 原生的个人知识系统，面向本机单用户：读取本�
 ## 6. 验证政策：最少必要验证
 
 - 纯文档、文案或资源修改，不编译也不测试。普通代码修改，用现有构建命令做一次编译检查。
-- 本机只有 Command Line Tools。Facet 部署目标 macOS 15，`Scripts/swiftpm.sh` 指定 26.5 SDK，测试时检查模块导入并为 CLT 加载 Testing 宏插件。从仓库根执行对应命令即可，打包会自行构建。
+- 本机只有 Command Line Tools。Facet 部署目标 macOS 15，`Scripts/swiftpm.sh` 指定 26.5 SDK，测试时检查模块导入并为 CLT 加载 Testing 宏插件。从仓库根执行对应命令即可，打包会自行构建。完整测试会在临时目录使用 macOS FSEvents，需要运行环境允许注册本机文件监听。
 
 ```zsh
 Scripts/swiftpm.sh build

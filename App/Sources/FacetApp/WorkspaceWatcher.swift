@@ -5,11 +5,11 @@ import Foundation
 @MainActor
 final class WorkspaceWatcher {
     private let root: URL
-    private let changed: (Bool) -> Void
+    private let changed: (_ reloadImages: Bool) -> Void
     private var scope: Workspace.WatchScope?
     private var stream: FSEventStreamRef?
 
-    init(root: URL, changed: @escaping (Bool) -> Void) {
+    init(root: URL, changed: @escaping (_ reloadImages: Bool) -> Void) {
         self.root = root
         self.changed = changed
     }

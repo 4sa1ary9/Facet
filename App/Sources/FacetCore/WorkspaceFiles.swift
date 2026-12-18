@@ -73,18 +73,27 @@ extension Library {
 extension Workspace {
     package struct WatchScope: Equatable, Sendable {
         package let paths: [String]
-        private let config: String
+        private let roots: Set<String>
+        private let configs: Set<String>
 
         package init(root: URL, libraries: [Library]) {
-            let external = libraries.map(\.root.path).filter { $0 != root.path && !$0.hasPrefix(root.path + "/") }
-            paths = [root.path] + external.sorted()
-            config = root.appendingPathComponent(Workspace.configPath).path
+            // Foundation 可能使用 /var，而 FSEvents 返回 /private/var。删除事件到达时文件已不存在。
+            func names(_ url: URL) -> Set<String> {
+                var paths = Set([url.path])
+                if let actual = try? url.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath { paths.insert(actual) }
+                return paths
+            }
+            let external = libraries.map(\.root).filter { $0.path != root.path && !$0.path.hasPrefix(root.path + "/") }
+            paths = [root.path] + external.map(\.path).sorted()
+            let workspace = names(root)
+            roots = workspace.union(external.flatMap(names))
+            configs = Set(workspace.map { $0 + "/" + Workspace.configPath })
         }
 
         package func includes(_ path: String) -> Bool {
-            if path == config { return true }
+            if configs.contains(path) { return true }
             // 显式接入的外部库可能位于隐藏父目录，只检查各个库根以内的路径。
-            return paths.contains { root in
+            return roots.contains { root in
                 path == root || (path.hasPrefix(root + "/") && !path.dropFirst(root.count).contains("/."))
             }
         }

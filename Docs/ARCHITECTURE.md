@@ -20,7 +20,7 @@ flowchart LR
     core --> system["Foundation / os / POSIX"]
 ```
 
-自有源码在 `App/Sources`。公开的检索接口属于 `Index`，同包的界面和命令用 `package` 接口，文件格式、数据库行、进程细节留在模块内。两个可执行程序互不调用。FacetCoreTests 可直接使用 FloCore 检查编辑行为，用 FSRS 检查排期。FacetCLITests 导入 FacetCLI、MCP 和 ArgumentParser，覆盖范围与传输协议。FacetAppTests 在临时工作区和独立偏好域验证 App 的状态变化。
+自有源码在 `App/Sources`。公开的检索接口属于 `Index`，同包的界面和命令用 `package` 接口，文件格式、数据库行、进程细节留在模块内。两个可执行程序互不调用。FacetCoreTests 可直接使用 FloCore 检查编辑行为，用 FSRS 检查排期。FacetCLITests 导入 FacetCLI、MCP 和 ArgumentParser，覆盖范围与传输协议。FacetAppTests 在临时工作区和独立偏好域验证会话状态与真实的 FSEvents 通知。
 
 ## 改一条规则时从哪里开始
 
@@ -78,6 +78,6 @@ flowchart LR
 26. **检索随共享缓存更新。** 已打开的 Index 可搜到同一库、同一路径的最新片段。返回的标题必须和命中行属于同一版文档。库集合与权限仍取打开时的范围，目录和链接表随 refresh 更新。
 27. **保留一个评分枚举。** `Scheduling.swift` 是生产代码唯一导入 FSRS 的位置，以 `Learning.Grade` 命名已有的 Rating，保持日志的 1 到 4。App 只决定中文标签，不根据按钮位置推断分数。
 28. **打开时通过只代表当时可编辑。** 保存从磁盘重读清单，用 `Workspace.saveNote` 核对库 ID 与根、权限、内容，再更新文件。App 仅在成功后替换缓冲基准。这里没有对其他编辑器加锁。
-29. **监听范围随工作区刷新。** `Workspace.WatchScope` 只判断监听目录和可见路径。WorkspaceWatcher 区分笔记变更与需要重载附件的变更。BrowserModel 合并刷新，窗口停止时释放监听。
+29. **监听范围随工作区刷新。** `Workspace.WatchScope` 只判断监听目录和可见路径。WorkspaceWatcher 区分笔记变更与需要重载附件的变更。注册时保存系统路径和物理路径，删除通知也能匹配。BrowserModel 合并刷新，窗口停止时释放监听。
 30. **先解析根目录，再固定访问目标。** 打开工作区时解析显式配置的路径。旧实例再次枚举或访问时，若已解析的根被符号链接替换则拒绝访问。新文件路径继续逐级检查，文件名的大小写和相对路径规则保持原有语义。
 31. **会话由生效的选择决定。** TodayModel 统一比较变更前后的选择。实际对话后端或模型改变才重置会话，投递后端改变才需要刷新可用性。多个窗口或面板不各自处理同一次偏好更改。

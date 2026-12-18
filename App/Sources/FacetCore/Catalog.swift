@@ -117,8 +117,7 @@ extension Index {
         }
         let file = try workspace.file(".facet/plans/" + result.date + ".md")
         guard FileManager.default.fileExists(atPath: file.path) else { return result }
-        let lines = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "\r\n", with: "\n")
-            .components(separatedBy: "\n")
+        let lines = try Markdown.lines(in: String(contentsOf: file, encoding: .utf8))
         var i = 0
         while i < lines.count {
             let line = lines[i]

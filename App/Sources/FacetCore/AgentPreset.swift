@@ -26,14 +26,14 @@ package struct AgentPreset: Identifiable, Equatable, Sendable {
     package let output: Output
 
     init(id: String, source: String) throws {
-        let lines = source.replacing("\r\n", with: "\n").components(separatedBy: "\n")
-        guard lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---"),
-              let h = try? YAMLDecoder().decode(Header.self, from: lines[1..<end].joined(separator: "\n")),
+        let lines = Markdown.lines(in: source)
+        guard let header = Markdown.frontmatter(in: lines),
+              let h = try? YAMLDecoder().decode(Header.self, from: header.yaml),
               !h.name.isEmpty, !h.scope.isEmpty, !h.tools.isEmpty,
               h.permission == h.output.permission,
               (h.output == .records) == (id == "records")
         else { throw FacetError("请检查预设 \(id).md 的头部、权限和输出类型。") }
-        body = lines.dropFirst(end + 1).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        body = lines.dropFirst(header.bodyStart).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { throw FacetError("预设 \(id).md 缺少系统提示词。") }
         self.id = id
         name = h.name

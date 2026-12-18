@@ -29,10 +29,11 @@ package struct Record: Sendable {
     package let body: String
     let source: String
     private let closing: String.Index
+    private let newline: String
     private let fields: [String: String]
 
     init(path: String, source: String) throws {
-        let newline = source.hasPrefix("---\r\n") ? "\r\n" : "\n"
+        newline = source.hasPrefix("---\r\n") ? "\r\n" : "\n"
         let marker = newline + "---"
         guard source.hasPrefix("---" + newline),
               let end = source.range(of: marker + newline) ?? source.range(of: marker, options: [.anchored, .backwards]),
@@ -66,7 +67,6 @@ package struct Record: Sendable {
     var link: String { "[[\((path as NSString).deletingPathExtension)]]" }
 
     func processed(_ outcome: DeliveryOutcome) throws -> String {
-        let newline = source.hasPrefix("---\r\n") ? "\r\n" : "\n"
         let field: String
         switch outcome {
         case .processed(let link): field = "result: " + (try quoted(link))

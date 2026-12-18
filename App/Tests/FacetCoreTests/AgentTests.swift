@@ -47,6 +47,12 @@ struct AgentTests {
             let text = try String(contentsOf: url, encoding: .utf8).replacing("agent: claude", with: "agent: agy")
             try text.write(to: url, atomically: true, encoding: .utf8)
             #expect(try ws.presets().first { $0.id == "ask" }?.agent == .agy)
+            let crlf = (text + "\n---\n补充要求").replacing("\n", with: "\r\n")
+            let preset = try AgentPreset(id: "ask", source: crlf)
+            #expect(preset.agent == .agy && preset.body.hasSuffix("\n---\n补充要求"))
+            let note = Markdown(crlf, filename: "ask")
+            #expect(crlf.components(separatedBy: "\r\n").dropFirst(note.bodyStart).joined(separator: "\n") == preset.body)
+            #expect(note.navigation.first?.path == ["笔记属性"])
             #expect(throws: FacetError.self) { try AgentPreset(id: "ask", source: text.replacing("permission: read", with: "permission: write")) }
             #expect(throws: FacetError.self) { try AgentPreset(id: "broken", source: "---\n---\n") }
         }

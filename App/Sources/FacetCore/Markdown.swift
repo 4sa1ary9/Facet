@@ -58,15 +58,21 @@ package struct Markdown {
         return rows.sorted { $0.line < $1.line }
     }
 
+    static func lines(in source: String) -> [String] {
+        source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+    }
+
+    static func frontmatter(in lines: [String]) -> (yaml: String, bodyStart: Int)? {
+        guard lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") else { return nil }
+        return (lines[1..<end].joined(separator: "\n"), end + 1)
+    }
+
     package init(_ source: String, filename: String, record: Bool = false) {
-        var lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        var lines = Self.lines(in: source)
         original = lines
-        var metadata: [String: Any] = [:]
-        var start = 0
-        if lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") {
-            metadata = (try? Yams.load(yaml: lines[1..<end].joined(separator: "\n")) as? [String: Any]) ?? [:]
-            start = end + 1
-        }
+        let header = Self.frontmatter(in: lines)
+        let start = header?.bodyStart ?? 0
+        let metadata = header.flatMap { try? Yams.load(yaml: $0.yaml) as? [String: Any] } ?? [:]
         fields = record ? ["title", "conclusion", "reason", "options", "source", "url"].compactMap { key in
             if let values = metadata[key] as? [String] { return values.joined(separator: " ") }
             return metadata[key] as? String

@@ -65,3 +65,4 @@ flowchart LR
 13. **锁住进度文件所在目录。** 原子替换会改变文件描述符对应的对象。投递执行、人工核对与已有 .facet 的实际移动共用同一目录锁。空工作区的移动不会为取锁新建 .facet。稍后读使用文件原位追加和勾选，保留自身的文件锁。
 14. **区分执行结果和回写状态。** `DeliveryOutcome` 只表示产出链接或处理错误。回写本身失败时 `ProcessingResult.Status.check` 可同时带原链接和新错误。保留 processing.json 的可空字段和独立的 finished 标记。
 15. **传输层只收最终回复。** RecordAgent 收集各 CLI 的结果和会话，`AgentResponse.decode` 处理说明文字。ReadingPlan、RecordDelivery 和 StudyAdvice 分别解释各自的结构，不共用可选字段全集。
+16. **由操作决定写权限。** `ProcessingRun.ask` 没有写入参数。只有 records 预设与 knowledge 投递配对才能请求写操作。Claude 使用固定白名单，其他后端传各自的只读或写入模式。配置与实际约束见 [Agent 设计](AGENT_LEARNING.md)，未假设它们能提供相同的文件系统隔离。

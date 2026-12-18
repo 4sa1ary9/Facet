@@ -2,7 +2,15 @@ import Foundation
 import Yams
 
 package struct AgentPreset: Identifiable, Equatable, Sendable {
-    package enum Output: String, Codable, Sendable { case text, picks, study, reminders, records }
+    static let readTools = ["Read", "Glob", "Grep"]
+    static let knowledgeTools = ["Edit", "Write", "WebFetch", "WebSearch"]
+
+    package enum Output: String, Codable, Sendable {
+        case text, picks, study, reminders, records
+        var permission: String { self == .records ? "write" : "read" }
+        var defaultTools: [String] { readTools + (self == .records ? knowledgeTools + ["defuddle"] : []) }
+    }
+
     private struct Header: Decodable {
         let name, icon, model, permission, scope: String
         let agent: RecordAgent
@@ -22,7 +30,7 @@ package struct AgentPreset: Identifiable, Equatable, Sendable {
         guard lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---"),
               let h = try? YAMLDecoder().decode(Header.self, from: lines[1..<end].joined(separator: "\n")),
               !h.name.isEmpty, !h.scope.isEmpty, !h.tools.isEmpty,
-              h.permission == (h.output == .records ? "write" : "read"),
+              h.permission == h.output.permission,
               (h.output == .records) == (id == "records")
         else { throw FacetError("请检查预设 \(id).md 的头部、权限和输出类型。") }
         body = lines.dropFirst(end + 1).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -40,7 +48,7 @@ package struct AgentPreset: Identifiable, Equatable, Sendable {
     }
 
     func guidance(writable: Bool) -> String {
-        let available = writable ? tools : tools.filter { ["Read", "Glob", "Grep"].contains($0) }
+        let available = writable ? tools : tools.filter(Self.readTools.contains)
         return """
         在工作区根目录运行，先读目标库 AGENTS.md。范围：\(scope)。工具：\(available.joined(separator: "、"))。
         可选技能：\(skills.joined(separator: "、"))。按需读取 ~/.agents/skills 或 ~/.claude/skills 下对应的 SKILL.md，遵守本次权限。
@@ -59,10 +67,10 @@ package struct AgentPreset: Identifiable, Equatable, Sendable {
             icon: \(icon)
             agent: claude
             model: ""
-            permission: \(output == .records ? "write" : "read")
+            permission: \(output.permission)
             scope: 工作区内的知识库
             skills: [\(skills)]
-            tools: [Read, Glob, Grep\(output == .records ? ", Edit, Write, WebFetch, WebSearch, defuddle" : "")]
+            tools: [\(output.defaultTools.joined(separator: ", "))]
             quick: \(output != .text)
             output: \(output.rawValue)
             ---

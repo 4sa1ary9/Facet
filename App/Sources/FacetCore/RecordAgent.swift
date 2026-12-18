@@ -35,14 +35,21 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
         return URL(fileURLWithPath: path)
     }
 
-    func arguments(writable: Bool, model: String, session: String?, system: String, tools: [String]) throws -> [String] {
+    func command(preset: AgentPreset, prompt: String, model: String, session: String?, delivery: DeliveryMethod?) throws
+        -> (arguments: [String], request: String) {
+        guard (preset.output == .records) == (delivery != nil), delivery != .later else { throw FacetError.denied }
+        let writable = delivery == .knowledge
+        let system = preset.guidance(writable: writable)
+        let content = self == .agy || self == .opencode ? system + "\n\n任务\n" + prompt : prompt
+        let request = self == .agy
+            ? #"{"event":"user","message":{"content":\#(try quoted(content))}}"# + "\n" : content
         var args = [String]()
         let selection = model.isEmpty ? [] : ["--model", model]
         switch self {
         case .claude:
             // Skill 只加载 ~/.claude/skills 的说明，没有写入工具时也是只读的，预设里的技能才能用上。
-            var allowed = ["Read", "Glob", "Grep"].filter(tools.contains) + ["Skill"]
-            if writable { allowed += ["WebFetch", "WebSearch", "Edit", "Write"] }
+            var allowed = AgentPreset.readTools.filter(preset.tools.contains) + ["Skill"]
+            if writable { allowed += AgentPreset.knowledgeTools }
             args = ["-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config",
                     "--permission-mode", "dontAsk", "--append-system-prompt", system,
                     "--tools", (allowed + (writable ? ["Bash"] : [])).joined(separator: ","),
@@ -54,7 +61,7 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
                     "-c", "sandbox_workspace_write.network_access=\(writable)", "-c", "developer_instructions=" + (try quoted(system))]
             args += selection
             if let session { args += ["resume", session] }
-            return args + ["-"]
+            return (args + ["-"], request)
         case .agy:
             args = ["--input-format", "stream-json", "--output-format", "stream-json",
                     "--sandbox", "--mode", writable ? "accept-edits" : "plan"]
@@ -63,7 +70,7 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
             args = ["run", "--standalone", "--format", "json", "--agent", writable ? "build" : "plan"]
             if let session { args += ["--session", session] }
         }
-        return args + selection
+        return (args + selection, request)
     }
 }
 
@@ -137,19 +144,15 @@ package final class ProcessingRun: Sendable {
 
     package func ask(_ agent: RecordAgent, workspace: URL, preset: AgentPreset, prompt: String,
                      model: String = "", session: String? = nil, executable: URL? = nil) throws -> AgentResponse {
-        guard preset.output != .records else { throw FacetError.denied }
-        return try invoke(agent, workspace: workspace, preset: preset, prompt: prompt, model: model,
-                          session: session, executable: executable, writable: false)
+        try invoke(agent, workspace: workspace, preset: preset, prompt: prompt, model: model,
+                   session: session, executable: executable, delivery: nil)
     }
 
     func invoke(_ agent: RecordAgent, workspace: URL, preset: AgentPreset, prompt: String, model: String,
-                session: String? = nil, executable: URL?, writable: Bool) throws -> AgentResponse {
+                session: String? = nil, executable: URL?, delivery: DeliveryMethod?) throws -> AgentResponse {
+        let (arguments, request) = try agent.command(preset: preset, prompt: prompt, model: model,
+                                                     session: session, delivery: delivery)
         guard let executable = executable ?? agent.executable else { throw FacetError(agent.missing) }
-        let system = preset.guidance(writable: writable)
-        let arguments = try agent.arguments(writable: writable, model: model, session: session, system: system, tools: preset.tools)
-        let content = agent == .agy || agent == .opencode ? system + "\n\n任务\n" + prompt : prompt
-        let request = agent == .agy
-            ? #"{"event":"user","message":{"content":\#(try quoted(content))}}"# + "\n" : content
         let input = Pipe(), output = Pipe()
         let writer = input.fileHandleForWriting
         guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else { throw FacetError("准备启动 \(agent.name) 时出错，请稍后重新投递。") }

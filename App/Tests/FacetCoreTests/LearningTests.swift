@@ -57,6 +57,47 @@ struct LearningTests {
         }
     }
 
+    @Test(arguments: RecordAgent.allCases)
+    func permissionsFollowTheDelivery(agent: RecordAgent) throws {
+        try withWorkspace { root, _ in
+            let workspace = try Workspace(root)
+            let records = try workspace.preset("records")
+            let source = try #require(AgentPreset.defaults["ask"])
+            let query = try AgentPreset(id: "ask", source: source.replacing("[Read, Glob, Grep]", with: "[Read, Write, Bash]"))
+            func arguments(_ preset: AgentPreset, delivery: DeliveryMethod?) throws -> [String] {
+                try agent.command(preset: preset, prompt: "任务", model: "", session: nil, delivery: delivery).arguments
+            }
+            let reading = try arguments(query, delivery: nil)
+            let memory = try arguments(records, delivery: .memory)
+            let knowledge = try arguments(records, delivery: .knowledge)
+            #expect(throws: FacetError.self) { try arguments(query, delivery: .knowledge) }
+            #expect(throws: FacetError.self) { try arguments(records, delivery: .later) }
+            for args in [reading, memory] {
+                switch agent {
+                case .claude:
+                    let i = try #require(args.firstIndex(of: "--allowedTools"))
+                    #expect(args[i + 1] == (args == reading ? "Read,Skill" : "Read,Glob,Grep,Skill"))
+                case .codex:
+                    #expect(args.contains("read-only") && args.contains("sandbox_workspace_write.network_access=false"))
+                    #expect(args.contains(#"web_search="disabled""#))
+                case .agy, .opencode: #expect(args.contains("plan"))
+                }
+            }
+            switch agent {
+            case .claude:
+                let i = try #require(knowledge.firstIndex(of: "--allowedTools"))
+                let allowed = Set(knowledge[i + 1].split(separator: ","))
+                #expect(allowed == ["Read", "Glob", "Grep", "Skill", "Edit", "Write", "WebFetch", "WebSearch", "Bash(defuddle:*)"])
+            case .codex: #expect(knowledge.contains("workspace-write") && knowledge.contains("sandbox_workspace_write.network_access=true"))
+            case .agy: #expect(knowledge.contains("accept-edits"))
+            case .opencode: #expect(knowledge.contains("build"))
+            }
+            #expect(throws: FacetError.self) {
+                try ProcessingRun().ask(agent, workspace: root, preset: records, prompt: "禁止直接调用", executable: workspace.file("fake-agent"))
+            }
+        }
+    }
+
     @Test func replayAndRecall() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)

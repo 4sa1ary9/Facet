@@ -1,14 +1,22 @@
 import Foundation
 import os
 
-package enum RecordAgent: String, CaseIterable, Sendable {
-    case claude, codex
+package enum RecordAgent: String, CaseIterable, Codable, Sendable {
+    case claude, codex, agy, opencode
 
-    package var name: String { self == .claude ? "Claude Code" : "Codex" }
+    package var name: String {
+        switch self {
+        case .claude: "Claude Code"
+        case .codex: "Codex"
+        case .agy: "Antigravity"
+        case .opencode: "OpenCode"
+        }
+    }
 
     var executable: URL? {
         let env = ProcessInfo.processInfo.environment
-        for directory in (env["PATH"] ?? "").split(separator: ":") where directory.hasPrefix("/") {
+        let paths = (env["PATH"] ?? "") + ":" + NSHomeDirectory() + "/.local/bin:/opt/homebrew/bin"
+        for directory in paths.split(separator: ":") where directory.hasPrefix("/") {
             let path = directory + "/" + rawValue
             if FileManager.default.isExecutableFile(atPath: path) { return URL(fileURLWithPath: path) }
         }
@@ -27,41 +35,79 @@ package enum RecordAgent: String, CaseIterable, Sendable {
         return URL(fileURLWithPath: path)
     }
 
-    func arguments(writable: Bool, localReading: Bool) -> [String] {
+    func arguments(writable: Bool, model: String, session: String?, system: String, tools: [String]) throws -> [String] {
+        var args = [String]()
+        let selection = model.isEmpty ? [] : ["--model", model]
         switch self {
         case .claude:
-            // 写入时只放行 defuddle 这一条命令，用来按库规则抓网页归档 raw。
-            let tools = localReading ? "Read,Glob,Grep" : "Read,Glob,Grep,Skill,WebFetch,WebSearch" + (writable ? ",Edit,Write" : "")
-            return ["-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--permission-mode", "dontAsk",
-                    "--tools", tools + (writable ? ",Bash" : ""), "--allowedTools", tools + (writable ? ",Bash(defuddle:*)" : "")]
+            // Skill 只加载 ~/.claude/skills 的说明，没有写入工具时也是只读的，预设里的技能才能用上。
+            var allowed = ["Read", "Glob", "Grep"].filter(tools.contains) + ["Skill"]
+            if writable { allowed += ["WebFetch", "WebSearch", "Edit", "Write"] }
+            args = ["-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config",
+                    "--permission-mode", "dontAsk", "--append-system-prompt", system,
+                    "--tools", (allowed + (writable ? ["Bash"] : [])).joined(separator: ","),
+                    "--allowedTools", (allowed + (writable ? ["Bash(defuddle:*)"] : [])).joined(separator: ",")]
+            if let session { args += ["--resume", session] }
         case .codex:
-            return ["exec", "--json", "--skip-git-repo-check", "--sandbox", writable ? "workspace-write" : "read-only",
-                    "-c", "approval_policy=\"never\"", "-c", localReading ? "web_search=\"disabled\"" : "web_search=\"live\"",
-                    "-c", "sandbox_workspace_write.network_access=\(writable)", "-"]
+            args = ["exec", "--json", "--skip-git-repo-check", "--sandbox", writable ? "workspace-write" : "read-only",
+                    "-c", "approval_policy=\"never\"", "-c", writable ? "web_search=\"live\"" : "web_search=\"disabled\"",
+                    "-c", "sandbox_workspace_write.network_access=\(writable)", "-c", "developer_instructions=" + (try quoted(system))]
+            args += selection
+            if let session { args += ["resume", session] }
+            return args + ["-"]
+        case .agy:
+            args = ["-p", "--output-format", "stream-json", "--sandbox", "--mode", writable ? "accept-edits" : "plan"]
+            if let session { args += ["--conversation", session] }
+        case .opencode:
+            args = ["run", "--standalone", "--format", "json", "--agent", writable ? "build" : "plan"]
+            if let session { args += ["--session", session] }
         }
+        return args + selection
+    }
+}
+
+package struct AgentResponse: Sendable {
+    package let text: String
+    package let session: String?
+
+    package func decode<T: Decodable>(_ type: T.Type) throws -> T {
+        guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end,
+              let result = try? JSONDecoder().decode(T.self, from: Data(text[start...end].utf8))
+        else { throw FacetError("Agent 返回的 JSON 格式无效，请核对结果。") }
+        return result
     }
 }
 
 package struct AgentReply: Decodable {
     let path, reason, title, body: String?
-    package struct Pick: Decodable, Sendable { let path, reason: String? }
+    package struct Pick: Decodable, Sendable { package let path, reason: String? }
     let picks: [Pick]?
 }
 
 private struct FinalReply {
     var text: String?
     var final = false
+    var session: String?
+    var step = ""
 
     mutating func consume(_ line: Data, agent: RecordAgent) throws {
         guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let type = event["type"] as? String else { return }
+        if type == "error" || event["is_error"] as? Bool == true {
+            throw FacetError("\(agent.name) 调用失败，请检查模型、额度和登录状态。")
+        }
         switch agent {
-        case .claude:
-            if type == "result" {
-                guard event["is_error"] as? Bool != true else { throw FacetError("Claude Code 未能完成处理，请检查登录状态、额度或网络后重新投递。") }
-                text = event["result"] as? String
-            }
+        case .agy, .claude:
+            session = event["conversation_id"] as? String ?? event["session_id"] as? String ?? session
+            if type == "result" { text = event["result"] as? String ?? event["response"] as? String }
+        case .opencode:
+            session = event["sessionID"] as? String ?? session
+            let part = event["part"] as? [String: Any]
+            if type == "step_start" { step = ""; text = nil }
+            if type == "text", let value = part?["text"] as? String { step += value }
+            if type == "step_finish", part?["reason"] as? String == "stop" { text = step }
         case .codex:
+            if type == "thread.started" { session = event["thread_id"] as? String }
             if type == "turn.failed" { throw FacetError("Codex 未能完成处理，请检查登录状态、额度或网络后重新投递。") }
             guard type == "item.completed", let item = event["item"] as? [String: Any],
                   item["type"] as? String == "agent_message" else { return }
@@ -87,8 +133,19 @@ package final class ProcessingRun: Sendable {
 
     package var cancelled: Bool { process.withLock { $0.cancelled } }
 
-    func invoke(_ agent: RecordAgent, executable: URL, workspace: URL, prompt: String, writable: Bool,
-                localReading: Bool = false) throws -> AgentReply {
+    package func ask(_ agent: RecordAgent, workspace: URL, preset: AgentPreset, prompt: String,
+                     model: String = "", session: String? = nil, executable: URL? = nil) throws -> AgentResponse {
+        guard preset.output != .records else { throw FacetError.denied }
+        return try invoke(agent, workspace: workspace, preset: preset, prompt: prompt, model: model,
+                          session: session, executable: executable, writable: false)
+    }
+
+    func invoke(_ agent: RecordAgent, workspace: URL, preset: AgentPreset, prompt: String, model: String,
+                session: String? = nil, executable: URL?, writable: Bool) throws -> AgentResponse {
+        guard let executable = executable ?? agent.executable else { throw FacetError(agent.missing) }
+        let system = preset.guidance(writable: writable)
+        let arguments = try agent.arguments(writable: writable, model: model, session: session, system: system, tools: preset.tools)
+        let request = agent == .agy || agent == .opencode ? system + "\n\n任务\n" + prompt : prompt
         let input = Pipe(), output = Pipe()
         let writer = input.fileHandleForWriting
         guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else { throw FacetError("准备启动 \(agent.name) 时出错，请稍后重新投递。") }
@@ -98,7 +155,7 @@ package final class ProcessingRun: Sendable {
         let pid = try process.withLock { [env] state in
             guard !state.cancelled else { throw CancellationError() }
             state.timedOut = false
-            state.pid = try Self.spawnAgent(executable: executable.path, arguments: agent.arguments(writable: writable, localReading: localReading),
+            state.pid = try Self.spawnAgent(executable: executable.path, arguments: arguments,
                 environment: env, cwd: workspace.path, stdio: [input.fileHandleForReading, output.fileHandleForWriting, stderr])
             return state.pid
         }
@@ -126,7 +183,7 @@ package final class ProcessingRun: Sendable {
             try output.fileHandleForWriting.close()
             DispatchQueue.global().async(group: group) {
                 defer { try? writer.close() }
-                do { try writer.write(contentsOf: Data(prompt.utf8)) }
+                do { try writer.write(contentsOf: Data(request.utf8)) }
                 catch { inputFailed.withLock { $0 = true } }
             }
             try Self.readLines(output.fileHandleForReading) { try reply.consume($0, agent: agent) }
@@ -141,11 +198,10 @@ package final class ProcessingRun: Sendable {
         if process.withLock({ $0.timedOut }) { throw FacetError("\(agent.name) 处理超时（超过 20 分钟），请核对是否已有部分生成内容后再重新投递。") }
         guard status == 0 else { throw FacetError("\(agent.name) 异常退出（退出码 \(status)），请检查登录状态与网络后重新投递。") }
         guard !inputFailed.withLock({ $0 }) else { throw FacetError("无法向 \(agent.name) 传递记录内容，请稍后重新投递。") }
-        // 模型常把 JSON 包在代码块或说明文字里，只取第一个 { 到最后一个 }。
-        guard let text = reply.text, let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end,
-              let result = try? JSONDecoder().decode(AgentReply.self, from: Data(text[start...end].utf8))
-        else { throw FacetError("\(agent.name) 返回的结果格式无效，请核对是否已有部分生成内容后再重新投递。") }
-        return result
+        guard let text = reply.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw FacetError("\(agent.name) 没有返回完整答复。")
+        }
+        return AgentResponse(text: text, session: reply.session ?? session)
     }
 
     private static func spawnAgent(

@@ -1,0 +1,161 @@
+import Foundation
+import Testing
+@testable import FacetCore
+
+private let start = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 12))!
+private let model = "llm:wiki/模型 A.md"
+private let note = "agent/wiki/工具.md"
+
+@Suite(.serialized)
+struct LearningTests {
+    @Test(arguments: RecordAgent.allCases)
+    func conversation(agent: RecordAgent) throws {
+        try withWorkspace { root, db in
+            let workspace = try Workspace(root)
+            let preset = try workspace.preset("ask")
+            let fake = try workspace.file("fake-agent")
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+            let run = ProcessingRun()
+            let first = try run.ask(agent, workspace: root, preset: preset, prompt: "测试对话", model: "test", executable: fake)
+            #expect(first.session == "fixture")
+            #expect(first.text == "请看[[@llm/wiki/模型 A]]")
+            let index = try Index(workspace: root, databaseURL: db)
+            #expect(index.citations(first.text, from: nil).first?.path == "llm/wiki/模型 A.md")
+            _ = try run.ask(agent, workspace: root, preset: preset, prompt: "测试对话", session: first.session, executable: fake)
+            let args = try String(contentsOf: workspace.file("calls"), encoding: .utf8)
+            let flag: [RecordAgent: String] = [.claude: "--resume", .agy: "--conversation", .opencode: "--session", .codex: "resume"]
+            #expect(args.contains(flag[agent]! + " fixture"))
+            #expect(args.contains("--model test"))
+            #expect(!args.contains("skip-permissions"))
+        }
+    }
+
+    @Test func editablePresets() throws {
+        try withWorkspace { root, _ in
+            let ws = try Workspace(root)
+            let roles = try ws.presets()
+            #expect(roles.filter(\.quick).count == 4)
+            let url = try ws.file(".facet/presets/ask.md")
+            let text = try String(contentsOf: url, encoding: .utf8).replacing("agent: claude", with: "agent: agy")
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            #expect(try ws.presets().first { $0.id == "ask" }?.agent == .agy)
+            #expect(throws: FacetError.self) { try AgentPreset(id: "ask", source: text.replacing("permission: read", with: "permission: write")) }
+            #expect(throws: FacetError.self) { try AgentPreset(id: "broken", source: "---\n---\n") }
+        }
+    }
+
+    @Test func replayAndRecall() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            func day(_ days: Int) throws -> Learning {
+                try Learning(index, plan: ReadingPlan(index), at: start + Double(days * 86400))
+            }
+            let first = try day(0)
+            #expect(first.points["cv-crack:skeleton"] != nil)
+            #expect(first.points["artificial-intelligence:career/qbank.md#^q-cache"]?.line == 2)
+            try first.pin(note, to: model, enabled: true, at: start)
+            try first.learn([model], at: start)
+            try first.learn([model], at: start)
+            let today = try day(0)
+            #expect(today.history[today.day] == [model])
+            #expect(today.topics["llm"] == 1)
+            #expect(!today.selected.contains { $0.id == model })
+            let tomorrow = try day(1)
+            #expect(tomorrow.selected.first?.id == model)
+            #expect(tomorrow.selected.first?.pins == [note])
+            try tomorrow.rate(model, grade: 1, at: start + 86400)
+            #expect(try day(1).selected.allSatisfy { $0.id != model })
+            let later = try day(4)
+            #expect(later.selected.filter { $0.id == model }.count == 1)
+            #expect(later.selected.first?.forgot == true)
+            try later.pin(note, to: model, enabled: false, at: start + 4 * 86400)
+            try later.rate(model, grade: 4, at: start + 4 * 86400)
+            let result = try day(5)
+            let card = try #require(replay([(start + 86400, .again), (start + 4 * 86400, .easy)]))
+            #expect(result.points[model]?.due == max(result.day, localDay(card.due)))
+            #expect(result.points[model]?.pins.isEmpty == true)
+            #expect(try day(12).topics.isEmpty)
+        }
+    }
+
+    @Test func budgetAndCarry() throws {
+        try withWorkspace { root, db in
+            for i in 0..<8 {
+                try String(repeating: "大", count: 4100).write(to: root.appendingPathComponent("llm/wiki/长文\(i).md"), atomically: true, encoding: .utf8)
+            }
+            let index = try Index(workspace: root, databaseURL: db)
+            let plan = try ReadingPlan(index)
+            func study(_ date: Date, _ minutes: Int) throws -> Learning { try Learning(index, plan: plan, at: date, minutes: minutes) }
+            let first = try study(start, 200)
+            let long = Set(first.points.keys.filter { $0.contains("长文") })
+            #expect(first.selected.filter { long.contains($0.id) }.count == 5)
+            try first.learn(long, at: start)
+            let next = start + 86400
+            let small = try study(next, 6)
+            #expect(small.planned == 6)
+            #expect(small.deferred == 5)
+            #expect(small.selected.allSatisfy { $0.due != nil })
+            for point in small.selected { try small.rate(point.id, grade: 4, at: next) }
+            #expect(try study(next, 6).selected.isEmpty)
+            let later = try study(next + 86400, 45)
+            #expect(later.selected.count == 5)
+            #expect(later.deferred == 0)
+            #expect(later.selected.allSatisfy { $0.due == small.day })
+            #expect(later.topics["llm"] == 11)
+            #expect(try study(next, 120).selected.first { $0.due == nil }?.library != "llm")
+        }
+    }
+
+    @Test func readingAndReviewShareOneSlot() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            var plan = try ReadingPlan(index)
+            try Learning(index, plan: plan, at: start).learn([model], at: start)
+            let date = start + 86400
+            _ = try plan.add([.init(path: "llm/wiki/模型 A.md", reason: "重读")], day: localDay(date), wish: nil, at: date)
+            let study = try Learning(index, plan: plan, at: date, minutes: 8)
+            #expect(study.reading.isEmpty)
+            #expect(study.selected.map(\.id) == [model])
+            #expect(study.selected.first?.assignment?.reason == "重读")
+            try study.rate(model, grade: 3, at: date)
+            let updated = try ReadingPlan(index)
+            #expect(updated.items.isEmpty)
+            let after = try Learning(index, plan: updated, at: date, minutes: 8)
+            #expect(after.spent == 8)
+            #expect(after.selected.isEmpty)
+        }
+    }
+
+    @Test func movePreservesPointsAndPins() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let study = try Learning(index, plan: ReadingPlan(index))
+            try study.pin(note, to: model, enabled: true)
+            try study.learn([model])
+            _ = try index.move([("llm/wiki/模型 A.md", "llm/wiki/改名.md"), (note, "agent/wiki/新工具.md")], apply: true)
+            let next = try Index(workspace: root, databaseURL: db)
+            let result = try Learning(next, plan: ReadingPlan(next))
+            #expect(result.history[study.day] == ["llm:wiki/改名.md"])
+            #expect(result.points["llm:wiki/改名.md"]?.pins == ["agent/wiki/新工具.md"])
+        }
+    }
+
+    @Test func adviceValidation() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let plan = try ReadingPlan(index)
+            try Learning(index, plan: plan, at: start).learn([model], at: start)
+            let study = try Learning(index, plan: plan, at: start + 86400, minutes: 5)
+            #expect(try index.studyPrompt(study).contains("核心理解"))
+            let valid = StudyAdvice.Group(ids: [model], materials: ["llm/wiki/模型 A.md"], keyPoints: ["核心"], question: "是什么", reason: "复习")
+            try StudyAdvice(items: [valid]).validate(study)
+            #expect(throws: FacetError.self) { try StudyAdvice(items: []).validate(study) }
+            #expect(throws: FacetError.self) { try StudyAdvice(items: [valid, valid]).validate(study) }
+            for (id, path) in [("unknown", note), (model, "../outside.md"), (model, note)] {
+                let item = StudyAdvice.Group(ids: [id], materials: [path], keyPoints: ["核心"], question: "是什么", reason: "复习")
+                #expect(throws: FacetError.self) { try StudyAdvice(items: [item]).validate(study) }
+            }
+            #expect(throws: FacetError.self) { try ReminderAdvice(reminders: ["重复", "重复"]).validate() }
+        }
+    }
+}

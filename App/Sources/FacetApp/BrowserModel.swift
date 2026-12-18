@@ -63,6 +63,7 @@ final class BrowserModel {
         }
     }
     private(set) var notes = [String: LinkDestination]()
+    var agentPage = false
     var picker: PickerMode?
     @ObservationIgnored var lastSearch: (term: String, path: String, line: Int?)?
     var title: String {
@@ -294,6 +295,7 @@ final class BrowserModel {
     }
 
     func showDashboard(_ library: FacetCore.Library?) {
+        agentPage = false
         guard canLeave() else { return }
         rememberReadingLine()
         if let visit { back.append(visit) }
@@ -354,6 +356,7 @@ final class BrowserModel {
     }
 
     private func show(_ url: URL, in destination: FacetCore.Library, line: Int?, restoring position: Visit?) throws -> Bool {
+        agentPage = false
         let previous = visit
         if url != file {
             let data = try Data(contentsOf: url)

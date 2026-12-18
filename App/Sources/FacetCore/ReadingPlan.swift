@@ -13,6 +13,7 @@ package struct PlannedReading: Codable, Sendable {
     package var action: Action
     var siblings: [String]?
     var wish: String?
+    package var minutes: Int?
 
     package var pending: Bool { action != .done && action != .dismiss && action != .similar }
 }
@@ -21,6 +22,7 @@ package struct ReadingPlan: Sendable {
     private let workspace: Workspace
     // 日志和 Agent 用磁盘路径，编辑器用库 ID。两者未必相同。
     package let targets: [String: String]
+    private(set) var completed = [PlannedReading]()
     private(set) var latest: [String: PlannedReading] = [:]
 
     package init(_ index: Index) throws {
@@ -35,6 +37,7 @@ package struct ReadingPlan: Sendable {
         }
         targets = paths
         let events: [PlannedReading] = try workspace.logEvents("reading.plan")
+        completed = events.filter { $0.action == .done }
         for event in events.sorted(by: { $0.at < $1.at }) { latest[event.path] = event }
     }
 
@@ -56,6 +59,10 @@ package struct ReadingPlan: Sendable {
     }
 
     package mutating func change(_ item: PlannedReading, to action: PlannedReading.Action, at: Date = .now) throws {
+        try change(item, to: action, points: [], at: at)
+    }
+
+    mutating func change(_ item: PlannedReading, to action: PlannedReading.Action, points: [PointEvent], at: Date) throws {
         guard let current = latest[item.path], current.action == item.action, current.day == item.day, item.pending else {
             throw FacetError("阅读计划已更新，请刷新后重试。")
         }
@@ -68,10 +75,15 @@ package struct ReadingPlan: Sendable {
             event.day = localDay(Calendar.current.date(byAdding: .day, value: Int.random(in: 3...7), to: at)!)
             event.reason = "有价值，再读一次"
         case .similar: event.siblings = siblings(of: item.path)
-        case .done, .dismiss: break
+        case .done: event.minutes = item.minutes
+        case .dismiss: break
         case .add, .matched: throw FacetError.denied
         }
-        try save([event])
+        try save([event], points: points)
+    }
+
+    package mutating func finish(_ item: PlannedReading, learned: Set<String>, at: Date = .now) throws {
+        try change(item, to: .done, points: learned.sorted().map { PointEvent(type: "point.learn", at: at, id: $0, minutes: 0) }, at: at)
     }
 
     package mutating func matchNewNotes(at: Date = .now) throws {
@@ -91,12 +103,13 @@ package struct ReadingPlan: Sendable {
         try save(changes)
     }
 
-    private mutating func save(_ events: [PlannedReading]) throws {
+    private mutating func save(_ events: [PlannedReading], points: [PointEvent] = []) throws {
         guard let at = events.first?.at else { return }
-        try workspace.appendLog(events, at: at)
+        try workspace.appendLog((events as [any Encodable]) + points, at: at)
         var days = Set<String>()
         for event in events {
             if let old = latest[event.path], old.pending { days.insert(old.day) }
+            if event.action == .done { completed.append(event) }
             latest[event.path] = event
             if event.pending || event.action == .done { days.insert(event.day) }
         }
@@ -121,7 +134,7 @@ package struct ReadingPlan: Sendable {
     }
 
     package func suggest(using run: ProcessingRun, agent: RecordAgent, recent: [String], wish: String?,
-                         day: String, executable: URL? = nil) throws -> [AgentReply.Pick] {
+                         day: String, model: String = "", preset: AgentPreset? = nil, executable: URL? = nil) throws -> [AgentReply.Pick] {
         guard let executable = executable ?? agent.executable else { throw FacetError("未找到 \(agent.name)，请检查安装路径。") }
         let history = latest.values.sorted { $0.at > $1.at }
         let exclude = history.filter { $0.pending || $0.action == .similar || localDay($0.at) == day }
@@ -139,24 +152,29 @@ package struct ReadingPlan: Sendable {
         已安排或已处理，不要重复：\(exclude.map(\.path))
         最终只返回 JSON，格式 {"picks":[{"path":"库目录/相对路径.md","reason":"一句中文推荐理由"}]}。
         """
-        let reply = try run.invoke(agent, executable: executable, workspace: workspace.root, prompt: prompt, writable: false, localReading: true)
+        let reply = try run.ask(agent, workspace: workspace.root, preset: preset ?? workspace.preset("reading"),
+                                prompt: prompt, model: model, executable: executable).decode(AgentReply.self)
         guard let picks = reply.picks else { throw FacetError(reply.reason ?? "选文结果缺少 picks 列表。") }
         return picks
     }
 
-    package mutating func add(_ picks: [AgentReply.Pick], day: String, wish: String?, at: Date = .now) throws -> (count: Int, message: String) {
-        var events = [PlannedReading]()
-        var skipped = [String]()
-        for pick in picks {
+    package func validPicks(_ picks: [AgentReply.Pick], day: String) -> [AgentReply.Pick] {
+        var seen = Set<String>()
+        return Array(picks.filter { pick in
             guard let path = pick.path, valid(path), let reason = pick.reason?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !reason.isEmpty, !reason.contains(where: \.isNewline), events.count < 5,
-                  !events.contains(where: { $0.path == path }), latest[path]?.pending != true,
-                  latest[path]?.action != .similar, latest[path].map({ localDay($0.at) != day }) ?? true else {
-                skipped.append(pick.path ?? "缺少路径")
-                continue
-            }
-            events.append(PlannedReading(type: "reading.plan", at: at, path: path, day: day,
-                                         reason: reason, action: .add, wish: wish))
+                  !reason.isEmpty, !reason.contains(where: \.isNewline), latest[path]?.pending != true,
+                  latest[path]?.action != .similar, latest[path].map({ localDay($0.at) != day }) ?? true else { return false }
+            return seen.insert(path).inserted
+        }.prefix(5))
+    }
+
+    package mutating func add(_ picks: [AgentReply.Pick], day: String, wish: String?, at: Date = .now) throws -> (count: Int, message: String) {
+        let accepted = validPicks(picks, day: day)
+        var paths = Set(accepted.compactMap(\.path))
+        let skipped = picks.filter { paths.remove($0.path ?? "") == nil }.map { $0.path ?? "缺少路径" }
+        let events = accepted.map {
+            PlannedReading(type: "reading.plan", at: at, path: $0.path!, day: day,
+                           reason: $0.reason!.trimmingCharacters(in: .whitespacesAndNewlines), action: .add, wish: wish)
         }
         try save(events)
         var message = "已为 \(day) 添加 \(events.count) 篇。"

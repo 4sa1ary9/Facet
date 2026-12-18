@@ -1,3 +1,4 @@
+import FacetCore
 import EventKit
 import SwiftUI
 
@@ -144,5 +145,44 @@ struct AgendaView: View {
             reminder.isCompleted = false
             self.error = error.localizedDescription
         }
+    }
+}
+
+extension TodayModel {
+    func agendaContext() async throws -> String {
+        let store = EKEventStore()
+        let day = Calendar.current.dateInterval(of: .day, for: Date())!
+        var context = "日期 \(localDay(day.start))。"
+        if EKEventStore.authorizationStatus(for: .event) == .fullAccess {
+            let events = store.events(matching: store.predicateForEvents(withStart: day.start, end: day.end, calendars: nil))
+            context += "日程 " + events.filter { $0.status != .canceled }.map {
+                ($0.isAllDay ? "全天" : $0.startDate.formatted(date: .omitted, time: .shortened) + "–" + $0.endDate.formatted(date: .omitted, time: .shortened)) + " " + ($0.title ?? "")
+            }.joined(separator: "\n")
+        } else { context += "未授权日历。" }
+        guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else {
+            throw FacetError("请先在控制台允许访问提醒事项。")
+        }
+        let predicate = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: day.end, calendars: nil)
+        let titles: [String] = try await withCheckedThrowingContinuation { continuation in
+            store.fetchReminders(matching: predicate) { items in
+                guard let items else { continuation.resume(throwing: FacetError("无法读取提醒事项。")); return }
+                continuation.resume(returning: items.map { ($0.dueDateComponents?.date?.formatted() ?? "") + " " + ($0.title ?? "") })
+            }
+        }
+        return context + "\n今日及逾期待办\n" + titles.joined(separator: "\n")
+    }
+
+    func addReminders(_ titles: [String]) throws {
+        let store = EKEventStore()
+        guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess,
+              let calendar = store.defaultCalendarForNewReminders() else { throw FacetError("无法访问默认提醒事项列表。") }
+        for title in titles {
+            let reminder = EKReminder(eventStore: store)
+            reminder.calendar = calendar
+            reminder.title = title
+            reminder.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day], from: .now)
+            try store.save(reminder, commit: false)
+        }
+        try store.commit()
     }
 }

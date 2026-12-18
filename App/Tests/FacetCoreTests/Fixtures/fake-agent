@@ -1,8 +1,26 @@
 #!/bin/sh
 set -eu
 prompt=$(cat)
-echo "$*" >> calls
+printf '%s' "$*" | tr '\n' ' ' >> calls
+printf '\n' >> calls
 case "$prompt" in
+    *测试对话*)
+        case "$*" in
+            exec*) echo '{"type":"thread.started","thread_id":"fixture"}'
+                echo '{"type":"item.completed","item":{"type":"agent_message","phase":"commentary","text":"不要采用"}}'
+                echo '{"type":"item.completed","item":{"type":"agent_message","phase":"final_answer","text":"请看[[@llm/wiki/模型 A]]"}}'
+                echo '{"type":"turn.completed"}' ;;
+            run*) echo '{"type":"step_start","sessionID":"fixture"}'
+                echo '{"type":"text","part":{"text":"中间结果"}}'
+                echo '{"type":"step_finish","part":{"reason":"tool-calls"}}'
+                echo '{"type":"step_start","sessionID":"fixture"}'
+                echo '{"type":"text","part":{"text":"请看"}}'
+                echo '{"type":"text","part":{"text":"[[@llm/wiki/模型 A]]"}}'
+                echo '{"type":"step_finish","part":{"reason":"stop"}}' ;;
+            *--conversation*|*--sandbox*) echo '{"type":"result","conversation_id":"fixture","result":"请看[[@llm/wiki/模型 A]]"}' ;;
+            *) echo '{"type":"result","session_id":"fixture","is_error":false,"result":"请看[[@llm/wiki/模型 A]]"}' ;;
+        esac
+        exit ;;
     *非零退出*) exit 7 ;;
     *无效回复*) echo '{"type":"result","is_error":false,"result":"无 JSON"}'; exit ;;
     *不适合*) echo '{"type":"result","is_error":false,"result":"{\"reason\":\"没有对应主题。\"}"}'; exit ;;

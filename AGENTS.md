@@ -17,6 +17,7 @@ Facet 是 macOS 原生的个人知识系统，面向本机单用户：读取本�
 - `Docs/ECOSYSTEM_RESEARCH.md`：应用联动、产品形态与知识库结构的调研，PLAN 的 D1、D4 出自这里。
 - `~/Projects/Clewline/Docs/PLAN.md` §5：记录库的文件格式，Clewline 与 Facet 共同遵守。
 - `Docs/MCP.md`：M1 命令行与 stdio MCP 接入、工作区配置、范围和返回值。
+- `Docs/AGENT_LEARNING.md`：统一 Agent 入口、预设与权限、知识点日志、FSRS 排期、推荐预算和暂存召回。
 - 其他专项文档在对应里程碑开始时新建，并在本节登记。
 - 新接手项目或开始新阶段时，先读 PLAN 和相关专项文档。普通修改只读相关内容。
 

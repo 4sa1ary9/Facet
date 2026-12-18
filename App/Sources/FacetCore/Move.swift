@@ -235,6 +235,20 @@ extension Index {
         }
 
         if apply {
+            var redirects = [String: String]()
+            if fm.fileExists(atPath: try workspace.file(".facet/log").path) {
+                for (key, doc) in documents {
+                    let new = project(key)
+                    guard key != new else { continue }
+                    redirects[key] = new
+                    let parts = new.split(separator: "/", maxSplits: 1)
+                    let base = String(parts[0]) + ":" + (doc.note.id ?? String(parts[1]))
+                    for card in doc.cards {
+                        guard let id = card.id else { continue }
+                        redirects[id] = base + (card.block.map { "#^" + $0 } ?? "")
+                    }
+                }
+            }
             for (src, dst) in moves {
                 let to = try workspace.file(dst)
                 try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -242,6 +256,10 @@ extension Index {
             }
             for (path, data) in writes {
                 try data.write(to: workspace.file(path), options: .atomic)
+            }
+            if !redirects.isEmpty {
+                let now = Date()
+                try workspace.appendLog([PointEvent(type: "point.move", at: now, id: "", redirects: redirects)], at: now)
             }
         }
         return report

@@ -40,6 +40,18 @@ struct TodayView: View {
                     .help("全文搜索 (⇧⌘F)")
             }
             .buttonStyle(.borderless).padding(.vertical, 10).selectionDisabled()
+            VStack(alignment: .leading, spacing: 10) {
+                AgentChoice(model: model)
+                ScrollView(.horizontal) {
+                    HStack(spacing: 14) {
+                        ForEach(model.presets.filter(\.quick)) { role in
+                            Button(role.name, systemImage: role.icon) { model.send(role, browser: browser) }
+                                .help(role.body)
+                        }
+                    }.buttonStyle(.borderless).disabled(model.busy)
+                }
+                AgentResult(model: model, browser: browser, compact: true)
+            }.padding(.vertical, 6).selectionDisabled()
             AgendaView(now: now).selectionDisabled()
             ReadingSection(model: model, browser: browser, now: now)
             ForEach(sections, id: \.0) { title, items in
@@ -96,7 +108,7 @@ struct TodayView: View {
         .frame(minWidth: 370, minHeight: 350)
         .toolbar {
             Button("处理投递", systemImage: "play", action: model.process)
-                .labelStyle(.titleAndIcon).keyboardShortcut("r").disabled(model.run != nil)
+                .labelStyle(.titleAndIcon).keyboardShortcut("r").disabled(model.busy)
         }
         .sheet(isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })) {
             if let decision { DecisionView(record: decision, model: model) }

@@ -70,7 +70,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     var reopen: (() -> Void)?
 
-    // 启动时就开始按时处理投递，不依赖控制台是否打开。
     func applicationDidFinishLaunching(_ notification: Notification) {
         model.openNote = { [weak self] file in
             guard let self else { return }
@@ -100,6 +99,25 @@ final class TodayModel {
     var run: ProcessingRun?
     var selectionRun: ProcessingRun?
     var selectionMessage: String?
+    var learning: Learning?
+    var minutes = UserDefaults.standard.object(forKey: "studyMinutes") as? Int ?? 45 {
+        didSet { UserDefaults.standard.set(minutes, forKey: "studyMinutes") }
+    }
+    var materials: MaterialRequest?
+    var presets = [AgentPreset]()
+    var presetID = "ask"
+    var draft = ""
+    var conversation = [Turn]()
+    var pending: Proposal?
+    var advice: StudyAdvice?
+    var adviceDay = ""
+    var session: String?
+    var agent = UserDefaults.standard.string(forKey: "agent").flatMap(RecordAgent.init) {
+        didSet { UserDefaults.standard.set(agent?.rawValue, forKey: "agent") }
+    }
+    var models = UserDefaults.standard.dictionary(forKey: "agentModels") as? [String: String] ?? [:] {
+        didSet { UserDefaults.standard.set(models, forKey: "agentModels") }
+    }
     var wish = ""
     var tomorrow = true
     var plan: ReadingPlan?
@@ -109,18 +127,20 @@ final class TodayModel {
     private var refreshing = false
     private var queuedRefresh: [String]?
     private var automatic: Bool { UserDefaults.standard.bool(forKey: "automatic") }
-    var agent: RecordAgent { RecordAgent(rawValue: UserDefaults.standard.string(forKey: "agent") ?? "") ?? .claude }
 
+    // 启动时就开始按时处理投递，不依赖控制台是否打开。
     func start() {
         guard timer == nil else { refresh(); return }
         timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
             Task { @MainActor in self.tick() }
         }
+        loadPresets()
         tick()
     }
 
+    // 只在有到期投递时自动处理，避免每分钟覆盖控制台上的提示。
     func tick() {
-        if automatic { process() } else { refresh() }
+        if automatic, inbox.pending.contains(where: { $0.scheduled.map { $0 <= .now } ?? false }) { process() } else { refresh() }
     }
 
     func refresh(hints: [String] = []) {
@@ -138,7 +158,7 @@ final class TodayModel {
                 }
             }
             do {
-                let (snapshot, slots) = try await Task.detached(priority: .utility) { [root, agent] in
+                let (snapshot, slots) = try await Task.detached(priority: .utility) { [root, agent = agent ?? .claude] in
                     struct Slot: Decodable { let id, name: String }
                     let url = URL.applicationSupportDirectory.appendingPathComponent("Clewline/slots.json")
                     let slots = (try? JSONDecoder().decode([Slot].self, from: Data(contentsOf: url))) ?? []
@@ -153,32 +173,38 @@ final class TodayModel {
     }
 
     func process() {
-        guard run == nil else { return }
+        guard run == nil, selectionRun == nil else { return }
+        let (agent, model) = choice(presets.first { $0.id == "records" })
+        selectionMessage = nil
         let current = ProcessingRun()
         run = current
         message = nil
         refresh()
         Task {
             var hints = [String]()
+            var summary = ""
             do {
-                hints = try await Task.detached(priority: .utility) { [root, agent] in
+                (hints, summary) = try await Task.detached(priority: .utility) { [root] in
+                    var results = [String]()
                     var issues = [String]()
-                    let hints = try current.process(Workspace(root), agent: agent) { path in
+                    let hints = try current.process(Workspace(root), agent: agent, model: model) { path in
                         Task { @MainActor in
                             guard self.run === current else { return }
                             self.active = path
                             if !self.inbox.pending.contains(where: { $0.path == path }) { self.refresh() }
                         }
                     } report: { result in
+                        results.append(result.path + " · " + (result.error ?? result.result ?? "待处理"))
                         if result.status == "check", let error = result.error { issues.append(error) }
                         Task { @MainActor in
                             guard self.run === current else { return }
                             self.inbox.pending.removeAll { $0.path == result.path && result.status != "pending" }
                         }
                     }
-                    return hints + issues
+                    return (hints + issues, (results + hints).joined(separator: "\n"))
                 }.value
-            } catch { message = error.localizedDescription }
+            } catch { summary = error.localizedDescription }
+            selectionMessage = current.cancelled ? "已取消处理，请核对已生成的内容。" : summary.isEmpty ? "没有到期投递。" : summary
             active = nil
             run = nil
             refresh(hints: hints)
@@ -224,9 +250,8 @@ final class TodayModel {
 }
 
 struct GeneralPreferences: View {
-    let model: TodayModel
+    @Bindable var model: TodayModel
     @AppStorage("automatic") private var automatic = false
-    @AppStorage("agent") private var agent = RecordAgent.claude
     @AppStorage("resumeOnLaunch") private var resume = false
     @AppStorage("expandProperties") private var expandProperties = false
     @State private var login = SMAppService.mainApp.status
@@ -247,12 +272,8 @@ struct GeneralPreferences: View {
             if let message { Text(message).foregroundStyle(.red) }
             Toggle("打开笔记时展开属性", isOn: $expandProperties)
             Divider().padding(.vertical, 4)
-            Text("AI 选文与 Clewline 投递").fontWeight(.medium)
-            LabeledContent(Copy.agent) {
-                Picker(Copy.agent, selection: $agent) {
-                    ForEach(RecordAgent.allCases, id: \.self) { Text($0.name) }
-                }.labelsHidden().frame(width: 170).onChange(of: agent) { model.refresh() }
-            }
+            Text("Agent 与 Clewline 投递").fontWeight(.medium)
+            AgentChoice(model: model)
             Toggle(Copy.automatic, isOn: $automatic).onChange(of: automatic) { model.tick() }
             Text(Copy.automaticNote).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }

@@ -25,9 +25,17 @@ extension Workspace {
         try appendLog([event], at: at)
     }
 
-    var logDevice: String { ProcessInfo.processInfo.hostName.replacingOccurrences(of: "/", with: "-") }
+    private static let deviceID: String = {
+        let defaults = UserDefaults.standard
+        if let id = defaults.string(forKey: "logDeviceID"), UUID(uuidString: id) != nil { return id }
+        let id = UUID().uuidString
+        defaults.set(id, forKey: "logDeviceID")
+        return id
+    }()
 
-    func appendLog(_ events: [some Encodable], at: Date) throws {
+    var logDevice: String { Self.deviceID }
+
+    func appendLog(_ events: [any Encodable], at: Date) throws {
         let device = logDevice
         let url = try file(".facet/log/\(localDay(at).prefix(7))/\(device).jsonl")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -59,7 +67,8 @@ extension Workspace {
             for name in try fm.contentsOfDirectory(atPath: folder.path).sorted() where name.hasSuffix(".jsonl") {
                 let url = try file(".facet/log/\(month)/\(name)")
                 for line in try Data(contentsOf: url).split(separator: 10) {
-                    if try decoder.decode(Kind.self, from: line).type == type {
+                    let kind = try decoder.decode(Kind.self, from: line).type
+                    if kind == type || (type.hasSuffix(".") && kind.hasPrefix(type)) {
                         events.append(try decoder.decode(Event.self, from: line))
                     }
                 }

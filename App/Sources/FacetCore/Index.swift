@@ -4,6 +4,7 @@ import NaturalLanguage
 
 struct Document: Sendable {
     let rowID: Int64
+    let bytes: Int
     let library: Library
     let relative: String
     let note: Note
@@ -180,7 +181,7 @@ public struct Index: Sendable {
                         }
                         stats.updated += 1
                     }
-                    let doc = Document(rowID: rowID, library: library, relative: relative, note: note)
+                    let doc = Document(rowID: rowID, bytes: size, library: library, relative: relative, note: note)
                     docs[doc.path] = doc
                 }
                 if let failure { throw failure }

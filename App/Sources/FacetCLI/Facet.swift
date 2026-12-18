@@ -113,11 +113,12 @@ struct Recall: ParsableCommand {
 struct ProcessRecords: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "process", abstract: "按计划时间逐条处理记录库中的到期投递。")
     @Option(help: "工作区根目录") var workspace = "~/Documents/Knowledge"
-    @Option(help: "本机 Agent（claude 或 codex）") var agent = "claude"
+    @Option(help: "本机 Agent（claude、codex、agy 或 opencode）") var agent = "claude"
+    @Option(help: "模型 ID，留空使用 CLI 默认值") var model = ""
     @Flag(help: "仅列出待处理记录（含未到期），不实际执行") var list = false
 
     func run() throws {
-        guard let agent = RecordAgent(rawValue: agent) else { throw ValidationError("无效的 --agent 值“\(self.agent)”，仅支持 claude 或 codex。") }
+        guard let agent = RecordAgent(rawValue: agent) else { throw ValidationError("无效的 --agent 值“\(self.agent)”，仅支持 claude、codex、agy 或 opencode。") }
         let root = URL(fileURLWithPath: (workspace as NSString).expandingTildeInPath)
         let run = ProcessingRun()
         let signals = [SIGINT, SIGTERM].map { number in
@@ -128,7 +129,7 @@ struct ProcessRecords: ParsableCommand {
             return source
         }
         defer { signals.forEach { $0.cancel() } }
-        let hints = try run.process(Workspace(root), agent: agent, list: list) { result in
+        let hints = try run.process(Workspace(root), agent: agent, model: model, list: list) { result in
             try FileHandle.standardOutput.write(contentsOf: Data((try json(result) + "\n").utf8))
         }
         for hint in hints { try FileHandle.standardError.write(contentsOf: Data((hint + "\n").utf8)) }

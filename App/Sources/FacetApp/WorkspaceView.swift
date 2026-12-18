@@ -4,7 +4,7 @@ import SwiftUI
 
 struct WorkspaceView: View {
     let model: BrowserModel
-    let today: TodayModel
+    @Bindable var today: TodayModel
     private var themes = ThemeChoice()
     @Environment(\.openSettings) private var openSettings
 
@@ -32,10 +32,20 @@ struct WorkspaceView: View {
         let accent = palette.accent
         NavigationSplitView {
             VStack(spacing: 0) {
-                libraryMenu
-                if let library = model.library {
-                    NoteList(library: library, model: model).id(library.root)
-                } else { List { } }
+                if model.agentPage {
+                    List(today.presets, selection: Binding<String?>(get: { today.presetID }, set: { id in
+                        guard let id, id != today.presetID else { return }
+                        today.newChat()
+                        today.presetID = id
+                    })) { role in Label(role.name, systemImage: role.icon).tag(role.id) }
+                    .disabled(today.busy)
+                    Button("重新加载预设") { today.loadPresets() }.disabled(today.busy).padding()
+                } else {
+                    libraryMenu
+                    if let library = model.library {
+                        NoteList(library: library, model: model, today: today).id(library.root)
+                    } else { List { } }
+                }
             }
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 190, ideal: 265, max: 450)
@@ -44,7 +54,11 @@ struct WorkspaceView: View {
         } detail: {
             EditorView(editor: model.editor)
                 .background(background)
-                .overlay { if model.file == nil { TodayView(model: today, browser: model).background(background) } }
+                .disabled(model.agentPage)
+                .overlay {
+                    if model.agentPage { AgentPage(model: today, browser: model).background(background) }
+                    else if model.file == nil { TodayView(model: today, browser: model).background(background) }
+                }
                 .allowsHitTesting(model.picker == nil)
                 .overlay { backdrop }
                 .overlay {
@@ -61,8 +75,8 @@ struct WorkspaceView: View {
                     }
                 }
                 .frame(minWidth: 460, minHeight: 340)
-                .navigationTitle(model.title)
-                .navigationSubtitle(subtitle)
+                .navigationTitle(model.agentPage ? "Agent" : model.title)
+                .navigationSubtitle(model.agentPage ? "" : subtitle)
                 .toolbar { actions }
         }
         .tint(accent)
@@ -78,6 +92,10 @@ struct WorkspaceView: View {
                 let view = model.editor.textView
                 view.window?.makeFirstResponder(view)
             }
+        }
+        .onChange(of: model.revision) { today.refreshStudy(model) }
+        .sheet(item: $today.materials) { request in
+            MaterialSheet(request: request, model: today, browser: model)
         }
         .onAppear(perform: model.start)
         .onDisappear(perform: model.stop)
@@ -129,6 +147,10 @@ struct WorkspaceView: View {
         if #available(macOS 26, *) { ToolbarSpacer(.fixed, placement: .navigation) }
         ToolbarItemGroup(placement: .navigation) {
             Button("快速打开", systemImage: "magnifyingglass") { model.present(.notes) }.help("快速打开 (⌘O)")
+            Button("Agent", systemImage: "bubble.left.and.bubble.right") {
+                model.agentPage.toggle()
+                if model.agentPage { today.loadPresets() }
+            }.help(model.agentPage ? "返回工作台" : "Agent")
             Button("控制台", systemImage: "rectangle.grid.2x2") { model.showDashboard(model.library) }.help("控制台")
         }
         ToolbarItemGroup(placement: .primaryAction) {
@@ -142,6 +164,12 @@ struct WorkspaceView: View {
             Button(Copy.save, systemImage: "square.and.arrow.down", action: model.save)
                 .help("保存 (⌘S)").disabled(!model.editable || !model.modified)
             Menu("更多", systemImage: "ellipsis.circle") {
+                if let path = model.path {
+                    Button("关联知识点…", systemImage: "pin") { today.presentMaterial(path, browser: model) }
+                    Button("读完并确认知识点…", systemImage: "checkmark.circle") {
+                        today.presentMaterial(path, browser: model, finish: true)
+                    }
+                }
                 Button("在笔记中查找", systemImage: "text.magnifyingglass", action: model.find).disabled(model.file == nil)
                 Button("全文搜索", systemImage: "magnifyingglass") { model.present(.fullText) }
                 Menu("正文字号（\(model.textSize)）", systemImage: "textformat.size") {
@@ -171,6 +199,7 @@ private struct NoteList: View {
 
     let library: FacetCore.Library
     let model: BrowserModel
+    let today: TodayModel
     private var root: URL { library.root }
     @AppStorage("sidebarPDF") private var pdfs = SidebarPDF.documents
     @AppStorage("sidebarNames") private var names = SidebarNames.automatic
@@ -198,6 +227,11 @@ private struct NoteList: View {
                     row(url).padding(.leading, CGFloat(url.pathComponents.count - root.pathComponents.count - 1) * Self.indent)
                         .selectionDisabled(url.hasDirectoryPath || url.pathExtension.lowercased() == "pdf")
                         .contextMenu {
+                            if url.pathExtension.lowercased() == "md" {
+                                Button("关联知识点…", systemImage: "pin") {
+                                    today.presentMaterial(library.id + "/" + url.path.dropFirst(root.path.count + 1), browser: model)
+                                }
+                            }
                             Button("在访达中显示", systemImage: "folder") {
                                 NSWorkspace.shared.activateFileViewerSelecting([url])
                             }

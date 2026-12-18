@@ -1,0 +1,77 @@
+import Foundation
+
+package struct StudyAdvice: Decodable, Sendable {
+    package struct Group: Decodable, Sendable {
+        package let ids, materials, keyPoints: [String]
+        package let question, reason: String
+    }
+    package let items: [Group]
+
+    package func validate(_ learning: Learning) throws {
+        let ids = items.flatMap(\.ids)
+        let expected = Set(learning.selected.map(\.id))
+        guard !ids.isEmpty, ids.count == expected.count, Set(ids) == expected else {
+            throw FacetError("学习建议遗漏、重复或增加了知识点，请重新规划。")
+        }
+        for item in items {
+            let allowed = Set(item.ids.compactMap { learning.points[$0] }.flatMap { [$0.path] + $0.pins })
+            guard !item.ids.isEmpty, (1...3).contains(item.keyPoints.count),
+                  (item.keyPoints + [item.question, item.reason]).allSatisfy({
+                      !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.count <= 200
+                  }), Set(item.materials).count == item.materials.count,
+                  item.materials.allSatisfy({ allowed.contains($0) && learning.paths.contains($0) })
+            else { throw FacetError("学习建议的重点、问题或资料路径不符合要求。") }
+        }
+    }
+}
+
+extension Index {
+    package func studyPrompt(_ learning: Learning) throws -> String {
+        struct Candidate: Encodable {
+            let id, title: String
+            let minutes: Int
+            let due: String?
+            let materials: [String: String]
+        }
+        struct Input: Encodable {
+            let day: String
+            let budget, spent, planned: Int
+            let topics: [String: Int]
+            let candidates: [Candidate]
+        }
+        guard !learning.selected.isEmpty else { throw FacetError("今天没有待整理的知识点。") }
+        let candidates = try learning.selected.map { point in
+            var materials = [point.path: try coreText(point)]
+            for path in point.pins.sorted() where learning.paths.contains(path) && path != point.path {
+                materials[path] = String(try read(path).markdown.prefix(250))
+            }
+            return Candidate(id: point.id, title: point.title, minutes: point.minutes, due: point.due, materials: materials)
+        }
+        let input = Input(day: learning.day, budget: learning.budget, spent: learning.spent,
+                          planned: learning.planned, topics: learning.topics, candidates: candidates)
+        return """
+        只整理以下候选，所有 ID 恰好各用一次，due 非空的是必做复习，可合并相关项。资料只能取组内 materials 的键。
+        每组提炼 1–3 条重点，问题、理由、每条重点各不超过 200 字。仅返回 JSON
+        {"items":[{"ids":["ID"],"question":"闭卷问题","keyPoints":["重点"],"materials":["路径"],"reason":"理由"}]}
+        \(String(decoding: try JSONEncoder().encode(input), as: UTF8.self))
+        """
+    }
+
+    package func citations(_ text: String, from path: String?) -> [ResolvedLink] {
+        Markdown.links(in: text, line: 0).compactMap {
+            let result = graph.resolve($0, from: path)
+            guard let path = result.path, documents[path] != nil else { return nil }
+            return result
+        }
+    }
+}
+
+package struct ReminderAdvice: Decodable, Sendable {
+    package let reminders: [String]
+
+    package func validate() throws {
+        guard reminders.count <= 10, Set(reminders).count == reminders.count, reminders.allSatisfy({
+            !$0.trimmingCharacters(in: .whitespaces).isEmpty && !$0.contains(where: \.isNewline) && $0.count <= 160
+        }) else { throw FacetError("待办建议重复、过长或包含空标题。") }
+    }
+}

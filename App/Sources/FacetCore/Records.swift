@@ -65,9 +65,13 @@ package struct Record: Sendable {
     }
     var link: String { "[[\((path as NSString).deletingPathExtension)]]" }
 
-    func processed(result: String?, error: String?) throws -> String {
+    func processed(_ outcome: DeliveryOutcome) throws -> String {
         let newline = source.hasPrefix("---\r\n") ? "\r\n" : "\n"
-        let field = try result.map { "result: " + (try quoted($0)) } ?? "error: " + quoted(error!)
+        let field: String
+        switch outcome {
+        case .processed(let link): field = "result: " + (try quoted(link))
+        case .failed(let message): field = "error: " + (try quoted(message))
+        }
         let additions = "processed_at: " + timestamp(.now) + newline + field + newline
         return String(source[..<closing]) + additions + source[closing...]
     }

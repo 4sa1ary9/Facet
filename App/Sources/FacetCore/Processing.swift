@@ -1,22 +1,43 @@
 import Foundation
 
-enum Method: String { case knowledge, memory, later }
+package enum DeliveryMethod: String { case knowledge, memory, later }
 
 extension FacetError {
     static let processingBusy = FacetError("其他任务正在更新处理进度，请稍后重试。")
 }
 
+enum DeliveryOutcome {
+    case processed(String)
+    case failed(String)
+}
+
 struct ProgressEntry: Codable {
     static let path = ".facet/processing.json"
     let delivery: Delivery
-    var result: String?
-    var error: String?
+    let result, error: String?
     var finished = false
+
+    init(delivery: Delivery, outcome: DeliveryOutcome? = nil) {
+        self.delivery = delivery
+        switch outcome {
+        case .processed(let link): (result, error) = (link, nil)
+        case .failed(let message): (result, error) = (nil, message)
+        case nil: (result, error) = (nil, nil)
+        }
+    }
+
+    var recovered: DeliveryOutcome {
+        if let result { return .processed(result) }
+        return .failed(error ?? "上次处理意外中断，可能已有部分生成内容，请核对后再重新投递。")
+    }
 }
 
 package struct ProcessingResult: Encodable, Sendable {
-    package let path, status: String
-    package var slot, processAt, result, error: String?
+    package enum Status: String, Encodable, Sendable { case pending, processed, failed, check }
+    package let path: String
+    package let status: Status
+    var slot, processAt: String?
+    package private(set) var result, error: String?
 }
 
 package struct Inbox: Sendable {
@@ -45,7 +66,7 @@ extension Workspace {
         return lock
     }
 
-    func method(_ slot: String) -> Method? { Method(rawValue: slots[slot] ?? slot) }
+    func method(_ slot: String) -> DeliveryMethod? { DeliveryMethod(rawValue: slots[slot] ?? slot) }
 
     private func entries() throws -> [ProgressEntry] {
         let url = try file(ProgressEntry.path)
@@ -154,58 +175,59 @@ extension ProcessingRun {
         for queued in inbox.pending {
             guard !cancelled, let key = queued.delivery else { break }
             let path = key.path
-            var output = ProcessingResult(path: path, status: "pending", slot: key.slot, processAt: key.processAt)
+            let pending = ProcessingResult(path: path, status: .pending, slot: key.slot, processAt: key.processAt)
             guard !list, let executable, queued.scheduled! <= Date() else {
-                if list { try report(output) }
+                if list { try report(pending) }
                 continue
             }
-            let old = entries.firstIndex { $0.delivery == key }
-            let method = workspace.method(key.slot)
-            guard old != nil || method != nil else { try report(output); continue }
             let record: Record
             do { record = try workspace.record(path) }
             catch {
-                try report(.init(path: path, status: "check", error: "无法读取记录“\(path)”，可能已被移动或修改，请检查原文件。"))
+                try report(.init(path: path, status: .check, error: "无法读取记录“\(path)”，可能已被移动或修改，请检查原文件。"))
                 continue
             }
             guard record.delivery == key else { continue }
-            started(path)
-            let index = old ?? entries.count
-            if old == nil {
+            let index: Int
+            let outcome: DeliveryOutcome
+            if let old = entries.firstIndex(where: { $0.delivery == key }) {
+                started(path)
+                index = old
+                outcome = entries[old].recovered
+            } else {
+                guard let method = workspace.method(key.slot) else { try report(pending); continue }
+                started(path)
+                index = entries.count
                 entries.append(ProgressEntry(delivery: key))
                 try workspace.save(entries)
                 do {
-                    entries[index].result = try produce(method!, record, workspace, agent, model, executable)
+                    outcome = .processed(try produce(method, record, workspace, agent, model, executable))
                 } catch is CancellationError { break }
                 catch {
-                    entries[index].error = (error as? FacetError)?.errorDescription ?? "读写文件失败，请检查相关文件权限后重新投递。"
+                    outcome = .failed((error as? FacetError)?.errorDescription ?? "读写文件失败，请检查相关文件权限后重新投递。")
                 }
-            } else if entries[index].result == nil && entries[index].error == nil {
-                entries[index].error = "上次处理意外中断，可能已有部分生成内容，请核对后再重新投递。"
             }
-            entries[index].finished = false
+            let entry = ProgressEntry(delivery: key, outcome: outcome)
+            entries[index] = entry
             try workspace.save(entries)
-            let entry = entries[index]
-            output = ProcessingResult(path: path, status: entry.result == nil ? "failed" : "processed",
-                                      result: entry.result, error: entry.error)
             do {
                 let current = try workspace.record(path)
                 guard current.delivery == key else { throw FacetError("记录“\(path)”的投递已变更，已保留生成的文件，请前往“需要核对”查看。") }
-                let text = try current.processed(result: entry.result, error: entry.error)
+                let text = try current.processed(outcome)
                 try text.write(to: workspace.file(path), atomically: true, encoding: .utf8)
             } catch {
-                try report(.init(path: path, status: "check", result: entry.result,
+                try report(.init(path: path, status: .check, result: entry.result,
                                  error: (error as? FacetError)?.errorDescription ?? "无法将处理结果回写到记录“\(path)”，请检查文件权限并前往“需要核对”查看已生成的文件。"))
                 continue
             }
             entries[index].finished = true
             try workspace.save(entries)
-            try report(output)
+            try report(.init(path: path, status: entry.result == nil ? .failed : .processed,
+                             result: entry.result, error: entry.error))
         }
         return inbox.hints
     }
 
-    private func produce(_ method: Method, _ record: Record, _ workspace: Workspace,
+    private func produce(_ method: DeliveryMethod, _ record: Record, _ workspace: Workspace,
                          _ agent: RecordAgent, _ model: String, _ executable: URL) throws -> String {
         if method == .later { return try workspace.addReading(record) }
         let instructions: String

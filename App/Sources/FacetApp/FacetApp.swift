@@ -193,10 +193,10 @@ final class TodayModel {
                         }
                     } report: { result in
                         results.append(result.path + " · " + (result.error ?? result.result ?? "待处理"))
-                        if result.status == "check", let error = result.error { issues.append(error) }
+                        if result.status == .check, let error = result.error { issues.append(error) }
                         Task { @MainActor in
                             guard self.run === current else { return }
-                            self.inbox.pending.removeAll { $0.path == result.path && result.status != "pending" }
+                            self.inbox.pending.removeAll { $0.path == result.path && result.status != .pending }
                         }
                     }
                     return (hints + issues, (results + hints).joined(separator: "\n"))

@@ -67,7 +67,7 @@ struct ProcessingTests {
             try deliver(root, path: "records/unknown.md", slot: "unknown", day: "2003-01-01")
             let results = try process(mapped, fake)
             #expect(results.map(\.path) == [bridge, sample, "records/unknown.md"])
-            #expect(results.map(\.status) == ["processed", "processed", "pending"])
+            #expect(results.map(\.status) == [.processed, .processed, .pending])
             #expect(try mapped.record(sample)["result"] == "[[.facet/reading]]")
             let inbox = try mapped.inbox(agent: .claude, executable: fake)
             #expect(inbox.pending.map(\.path) == ["records/unknown.md", "records/future.md"])
@@ -126,12 +126,34 @@ struct ProcessingTests {
         }
     }
 
+    @Test func deliveryWireFormat() throws {
+        try fixture { workspace, fake in
+            try deliver(workspace.root, slot: "later")
+            let file = try workspace.file(".facet/processing.json")
+            let time = "2001-01-01T09:00:00+08:00"
+            func fields(_ result: ProcessingResult) throws -> [String: String] {
+                try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(result)) as? [String: String])
+            }
+            var pending = [ProcessingResult]()
+            _ = try ProcessingRun().process(workspace, agent: .claude, executable: fake, list: true) { pending.append($0) }
+            let queued = try #require(pending.first)
+            #expect(try fields(queued) == ["path": sample, "slot": "later", "processAt": time, "status": "pending"])
+            #expect(!FileManager.default.fileExists(atPath: file.path))
+            let saved = try #require(process(workspace, fake).first)
+            #expect(try fields(saved) == ["path": sample, "status": "processed", "result": "[[.facet/reading]]"])
+            let expected = """
+            [{"delivery":{"path":"\(sample)","processAt":"\(time)","slot":"later"},"finished":true,"result":"[[.facet/reading]]"}]
+            """
+            #expect(try Data(contentsOf: file) == Data(expected.utf8))
+        }
+    }
+
     @Test(arguments: ["处理时撤回", "处理时改期", "回写时删除"])
     func recoverWithoutRepeating(change: String) throws {
         try fixture { workspace, fake in
             try deliver(workspace.root, body: change)
             let original = try workspace.record(sample)
-            #expect(try process(workspace, fake).first?.status == "check")
+            #expect(try process(workspace, fake).first?.status == .check)
             #expect(try workspace.inbox(agent: .claude, executable: fake).check.first?.path == sample)
             if change != "回写时删除" {
                 let current = try workspace.record(sample)
@@ -139,7 +161,7 @@ struct ProcessingTests {
                 #expect(current["process_at"] == (change == "处理时撤回" ? nil : "2099-01-02T09:00:00+08:00"))
             }
             try original.source.write(to: workspace.file(sample), atomically: true, encoding: .utf8)
-            #expect(try process(workspace, fake).first?.status == "processed")
+            #expect(try process(workspace, fake).first?.status == .processed)
             #expect(try workspace.record(sample)["result"] == "[[computer-vision/wiki/桥梁]]")
             #expect(try String(contentsOf: workspace.file("calls"), encoding: .utf8).split(separator: "\n").count == 1)
         }
@@ -154,7 +176,7 @@ struct ProcessingTests {
             #expect(try workspace.record(sample)["processed_at"] != nil)
             #expect(!FileManager.default.fileExists(atPath: fake.deletingLastPathComponent().appendingPathComponent("calls").path))
             try deliver(workspace.root, day: "2001-01-02")
-            #expect(try process(workspace, fake).first?.status == "processed")
+            #expect(try process(workspace, fake).first?.status == .processed)
         }
     }
 

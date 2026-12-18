@@ -143,7 +143,7 @@ final class MermaidOverlay: NSObject, WKScriptMessageHandler {
         fullscreen = nil
         navDelegate.onLoad[ObjectIdentifier(v)] = nil
         v.removeFromSuperview()
-        editor.map { $0.textView.window?.makeFirstResponder($0.textView) }
+        if let editor { editor.textView.window?.makeFirstResponder(editor.textView) }
     }
 
     final class NavDelegate: NSObject, WKNavigationDelegate {

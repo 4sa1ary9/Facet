@@ -270,7 +270,7 @@ extension TodayModel {
                     let wish = input.isEmpty ? nil : input
                     let valid = try await Task.detached(priority: .userInitiated) {
                         let picks = try plan.suggest(using: current, agent: agent, recent: recent, wish: wish, day: date, model: model, preset: role)
-                        return plan.validPicks(picks, day: date)
+                        return plan.selection(picks, day: date).accepted
                     }.value
                     guard !current.cancelled else { throw CancellationError() }
                     guard !valid.isEmpty else { throw FacetError("没有符合要求的新文档。") }

@@ -21,7 +21,7 @@ struct ReadingPlanTests {
             let picks = try plan.suggest(using: ProcessingRun(), agent: agent, recent: [], wish: wish, day: day, executable: fake)
             let result = try plan.add(picks, day: day, wish: wish, at: start)
             #expect(result.count == 2)
-            for skipped in ["../outside.md", "链接.md", "缺失.md", "records/"] {
+            for skipped in ["缺少路径", "遗漏理由.md", "../outside.md", "链接.md", "缺失.md", "records/"] {
                 #expect(result.message.contains(skipped))
             }
             #expect(plan.targets[frequency] == "cv-crack/wiki/frequency/频域.md")
@@ -29,7 +29,7 @@ struct ReadingPlanTests {
             let calls = try String(contentsOf: root.appendingPathComponent("calls"), encoding: .utf8)
             #expect(agent == .codex ? calls.contains("--sandbox read-only") : !calls.contains("Write"))
             let extra = try plan.suggest(using: ProcessingRun(), agent: agent, recent: [], wish: "附加字段", day: day, executable: fake)
-            #expect(extra.compactMap(\.path) == [model])
+            #expect(extra.map(\.path) == [model])
             let scoped = try Index(workspace: root, scope: "cv-crack", databaseURL: db)
             #expect(try scoped.today(at: start).items.map(\.text) == ["[[cv-crack/wiki/frequency/频域.md]]"])
             #expect(throws: FacetError.self) {
@@ -40,6 +40,28 @@ struct ReadingPlanTests {
             #expect(throws: CancellationError.self) {
                 try plan.suggest(using: cancelled, agent: agent, recent: [], wish: nil, day: day, executable: fake)
             }
+        }
+    }
+
+    @Test func previewAndConfirmationUseTheSameRules() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            var plan = try ReadingPlan(index)
+            let day = localDay(start)
+            let picks: [ReadingPlan.Pick] = [
+                .init(path: model, reason: "  "), .init(path: frequency, reason: "分\n行"),
+                .init(path: frequency, reason: "  复习频域  "), .init(path: frequency, reason: "重复"),
+                .init(path: model, reason: "对比模型"),
+            ]
+            let preview = plan.selection(picks, day: day).accepted
+            #expect(preview.map(\.path) == [frequency, model])
+            #expect(preview.first?.reason == "复习频域")
+            try FileManager.default.removeItem(at: root.appendingPathComponent(model))
+            let result = try plan.add(preview, day: day, wish: nil, at: start)
+            #expect(result.count == 1 && result.message.contains(model))
+            #expect(plan.latest[frequency]?.reason == preview.first?.reason)
+            #expect(try index.today(at: start).items.count == 1)
+            #expect(plan.selection(preview, day: day).accepted.isEmpty)
         }
     }
 

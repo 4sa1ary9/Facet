@@ -111,8 +111,8 @@ extension Index {
         var result = Plan(date: localDay(date))
         // 只用本次索引范围内的文档构造链接，不向受限调用方返回愿望或跨库推荐理由。
         let reading = try ReadingPlan(self)
-        for item in reading.latest.values.sorted(by: { $0.path < $1.path }) where item.day == result.date {
-            guard item.pending || item.action == .done, let path = reading.targets[item.path] else { continue }
+        for item in reading.entries(on: result.date) {
+            guard let path = reading.targets[item.path] else { continue }
             result.items.append(.init(done: item.action == .done, text: "[[\(path)]]", notes: []))
         }
         let file = try workspace.file(".facet/plans/" + result.date + ".md")

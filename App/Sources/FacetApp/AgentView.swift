@@ -52,9 +52,9 @@ struct AgentResult: View {
                 switch pending {
                 case let .reading(picks, _, _):
                     ForEach(picks, id: \.path) { pick in
-                        if let path = pick.path, let target = model.plan?.targets[path] {
-                            Button(path) { browser.resume(target) }
-                            Text(pick.reason ?? "").foregroundStyle(.secondary)
+                        if let target = model.plan?.targets[pick.path] {
+                            Button(pick.path) { browser.resume(target) }
+                            Text(pick.reason).foregroundStyle(.secondary)
                         }
                     }
                 case let .study(advice, _):

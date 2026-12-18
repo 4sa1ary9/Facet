@@ -263,6 +263,9 @@ struct ProcessingTests {
             try deliver(workspace.root, day: "2001-01-02", body: "改动原始资料")
             let error = try #require(process(workspace, fake).first?.error)
             #expect(error.contains("computer-vision/raw/old.md"))
+            try deliver(workspace.root, day: "2001-01-03", body: "改动原始资料并退出")
+            let interrupted = try #require(process(workspace, fake).first?.error)
+            #expect(interrupted.contains("computer-vision/raw/old.md"))
         }
     }
 

@@ -17,9 +17,19 @@ package struct PlannedReading: LogEvent, Sendable {
     package var minutes: Int?
 
     package var pending: Bool { action != .done && action != .dismiss && action != .similar }
+
+    fileprivate func excludesRecommendation(on day: String) -> Bool {
+        pending || action == .similar || localDay(at) == day
+    }
 }
 
 package struct ReadingPlan: Sendable {
+    package struct Pick: Decodable, Sendable { package let path, reason: String? }
+    private struct Reply: Decodable {
+        let picks: [Pick]?
+        let reason: String?
+    }
+
     let workspace: Workspace
     // 日志和 Agent 用磁盘路径，编辑器用库 ID。两者未必相同。
     package let targets: [String: String]
@@ -131,10 +141,9 @@ package struct ReadingPlan: Sendable {
     }
 
     package func suggest(using run: ProcessingRun, agent: RecordAgent, recent: [String], wish: String?,
-                         day: String, model: String = "", preset: AgentPreset? = nil, executable: URL? = nil) throws -> [AgentReply.Pick] {
-        guard let executable = executable ?? agent.executable else { throw FacetError("未找到 \(agent.name)，请检查安装路径。") }
+                         day: String, model: String = "", preset: AgentPreset? = nil, executable: URL? = nil) throws -> [Pick] {
         let history = latest.values.sorted { $0.at > $1.at }
-        let exclude = history.filter { $0.pending || $0.action == .similar || localDay($0.at) == day }
+        let exclude = history.filter { $0.excludesRecommendation(on: day) }
         let recentPaths = targets.filter { recent.contains($0.value) }.keys.sorted()
         let roots = workspace.writableLibraries.map(\.folder)
         guard !targets.isEmpty else { throw FacetError("工作区内没有可供选择的笔记。") }
@@ -150,22 +159,22 @@ package struct ReadingPlan: Sendable {
         最终只返回 JSON，格式 {"picks":[{"path":"库目录/相对路径.md","reason":"一句中文推荐理由"}]}。
         """
         let reply = try run.ask(agent, workspace: workspace.root, preset: preset ?? workspace.preset("reading"),
-                                prompt: prompt, model: model, executable: executable).decode(AgentReply.self)
+                                prompt: prompt, model: model, executable: executable).decode(Reply.self)
         guard let picks = reply.picks else { throw FacetError(reply.reason ?? "选文结果缺少 picks 列表。") }
         return picks
     }
 
-    package func validPicks(_ picks: [AgentReply.Pick], day: String) -> [AgentReply.Pick] {
+    package func validPicks(_ picks: [Pick], day: String) -> [Pick] {
         var seen = Set<String>()
         return Array(picks.filter { pick in
             guard let path = pick.path, valid(path), let reason = pick.reason?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !reason.isEmpty, !reason.contains(where: \.isNewline), latest[path]?.pending != true,
-                  latest[path]?.action != .similar, latest[path].map({ localDay($0.at) != day }) ?? true else { return false }
+                  !reason.isEmpty, !reason.contains(where: \.isNewline),
+                  latest[path]?.excludesRecommendation(on: day) != true else { return false }
             return seen.insert(path).inserted
         }.prefix(5))
     }
 
-    package mutating func add(_ picks: [AgentReply.Pick], day: String, wish: String?, at: Date = .now) throws -> (count: Int, message: String) {
+    package mutating func add(_ picks: [Pick], day: String, wish: String?, at: Date = .now) throws -> (count: Int, message: String) {
         let accepted = validPicks(picks, day: day)
         var paths = Set(accepted.compactMap(\.path))
         let skipped = picks.filter { paths.remove($0.path ?? "") == nil }.map { $0.path ?? "缺少路径" }

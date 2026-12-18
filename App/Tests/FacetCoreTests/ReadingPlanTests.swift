@@ -28,6 +28,8 @@ struct ReadingPlanTests {
             #expect(plan.latest[frequency]?.reason == "复习频域特征。")
             let calls = try String(contentsOf: root.appendingPathComponent("calls"), encoding: .utf8)
             #expect(agent == .codex ? calls.contains("--sandbox read-only") : !calls.contains("Write"))
+            let extra = try plan.suggest(using: ProcessingRun(), agent: agent, recent: [], wish: "附加字段", day: day, executable: fake)
+            #expect(extra.compactMap(\.path) == [model])
             let scoped = try Index(workspace: root, scope: "cv-crack", databaseURL: db)
             #expect(try scoped.today(at: start).items.map(\.text) == ["[[cv-crack/wiki/frequency/频域.md]]"])
             #expect(throws: FacetError.self) {

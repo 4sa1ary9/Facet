@@ -8,7 +8,7 @@ struct Turn: Identifiable {
 }
 
 enum Proposal {
-    case reading([AgentReply.Pick], String, String?)
+    case reading([ReadingPlan.Pick], String, String?)
     case study(StudyAdvice, String)
     case reminders([String], String)
 }

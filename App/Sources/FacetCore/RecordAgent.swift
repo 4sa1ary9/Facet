@@ -79,12 +79,6 @@ package struct AgentResponse: Sendable {
     }
 }
 
-package struct AgentReply: Decodable {
-    let path, reason, title, body: String?
-    package struct Pick: Decodable, Sendable { package let path, reason: String? }
-    let picks: [Pick]?
-}
-
 private struct FinalReply {
     var text: String?
     var final = false

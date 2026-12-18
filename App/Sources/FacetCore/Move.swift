@@ -33,7 +33,6 @@ extension Index {
         }
         let fm = FileManager.default
         var report = MoveReport(applied: apply, existing: check())
-        var after = LinkGraph()
         var ids = [String: String]()
         for library in libraries {
             let folder = graph.folders[library.id]!
@@ -104,10 +103,10 @@ extension Index {
             }
             report.count(id, moved: count)
         }
+        var folders = [String: String]()
         for (folder, id) in ids {
-            guard after.folders[id] == nil else { throw FacetError("移动后库 ID 重复：\(id)") }
-            after.folders[id] = folder
-            after.rules[id] = [Rule(include: ["**"])]
+            guard folders[id] == nil else { throw FacetError("移动后库 ID 重复：\(id)") }
+            folders[id] = folder
         }
         func moved(_ file: String) -> String {
             guard let (src, dst) = moves.first(where: { contains($0.0, file) }) else { return file }
@@ -118,20 +117,23 @@ extension Index {
             let pieces = file.split(separator: "/", maxSplits: 1)
             return ids[String(pieces[0])]! + "/" + pieces[1]
         }
+        var assets = [String: String]()
         for (key, actual) in graph.assets {
             if key != actual && project(actual) != actual { throw FacetError("移动目标涉及符号链接：\(key)") }
-            after.assets[project(key)] = project(actual)
+            assets[project(key)] = project(actual)
         }
+        var notes = [String: Note]()
         for (key, doc) in documents {
             let new = project(key)
             if (key as NSString).lastPathComponent != (new as NSString).lastPathComponent {
                 let name = ((new as NSString).lastPathComponent as NSString).deletingPathExtension
-                after.notes[new] = Markdown(try String(contentsOf: doc.url, encoding: .utf8), filename: name).note
+                notes[new] = Markdown(try String(contentsOf: doc.url, encoding: .utf8), filename: name).note
             } else {
-                after.notes[new] = doc.note
+                notes[new] = doc.note
             }
         }
-        after.build()
+        let rules = folders.mapValues { _ in Rule.all }
+        let projected = LinkGraph(folders: folders, rules: rules, notes: notes, assets: assets)
 
         var writes = [String: Data]()
         for (key, doc) in documents {
@@ -140,13 +142,13 @@ extension Index {
             for link in doc.note.links {
                 guard let old = graph.resolve(link, from: key).path else { continue }
                 let target = project(old)
-                guard old != target || key != new || graph.physical(old) != after.physical(target) else { continue }
+                guard old != target || key != new || graph.physical(old) != projected.physical(target) else { continue }
                 if link.target.isEmpty { continue }
                 let parts = target.split(separator: "/", maxSplits: 1)
                 let same = new.hasPrefix(parts[0] + "/")
-                let record = after.physical(new).hasPrefix("records/")
-                if same && !record && after.uniqueName(link.target, for: target) { continue }
-                var value = record ? after.physical(target) : same ? String(parts[1]) : "@" + target
+                let record = projected.physical(new).hasPrefix("records/")
+                if same && !record && projected.uniqueName(link.target, for: target) { continue }
+                var value = record ? projected.physical(target) : same ? String(parts[1]) : "@" + target
                 if value.lowercased().hasSuffix(".md") && !link.target.lowercased().hasSuffix(".md") { value.removeLast(3) }
                 if value == link.target { continue }
                 if link.markdown {
@@ -169,13 +171,13 @@ extension Index {
                 edited.replaceCharacters(in: range, with: value)
             }
             let name = ((new as NSString).lastPathComponent as NSString).deletingPathExtension
-            after.notes[new] = Markdown(edited as String, filename: name).note
-            writes[after.physical(new)] = Data((edited as String).utf8)
+            notes[new] = Markdown(edited as String, filename: name).note
+            writes[projected.physical(new)] = Data((edited as String).utf8)
             report.count(doc.library.id, edits: changes.count)
         }
 
         // 改写也可能改变标题或别名。重新建表并逐条验证，包括未改写的入链。
-        after.build()
+        let after = LinkGraph(folders: folders, rules: rules, notes: notes, assets: assets)
         for (key, doc) in documents {
             let new = project(key)
             let links = after.notes[new]!.links

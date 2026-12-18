@@ -119,7 +119,7 @@ extension Index {
     public func recall(_ query: String, limit: Int = 10) throws -> [Decision] {
         guard canRecall, let records = workspace.records else { throw FacetError("当前范围未包含记录库（records），无法召回决策。") }
         let allowed = documents.values.filter { $0.library.id == records.id && $0.note.type == "decision" }
-        let hits = try ranked(query, limit: limit, allowed: allowed, single: false, unique: true)
+        let hits = try ranked(query, limit: limit, allowed: allowed, mode: .decisions)
         let states = try workspace.reviews()
         return try hits.compactMap { hit in
             let doc = try document(hit.path)

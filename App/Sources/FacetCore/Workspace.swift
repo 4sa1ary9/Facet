@@ -8,7 +8,8 @@ public struct FacetError: LocalizedError {
 }
 
 struct Rule: Decodable, Sendable, Equatable {
-    let include: [String]
+    static let all = Rule(include: ["**"])
+    var include: [String]
 
     func matches(_ path: String) -> Bool {
         func match(_ pattern: ArraySlice<Substring>, _ parts: ArraySlice<Substring>) -> Bool {
@@ -132,11 +133,11 @@ package struct Workspace: Sendable {
         }
     }
 
-    func select(_ scope: String?) throws -> [String: [Rule]] {
+    func select(_ scope: String?) throws -> [String: Rule] {
         guard let scope else {
-            return Dictionary(uniqueKeysWithValues: libraries.map { ($0.id, [Rule(include: ["**"])]) })
+            return Dictionary(uniqueKeysWithValues: libraries.map { ($0.id, .all) })
         }
-        var result: [String: [Rule]] = [:]
+        var result: [String: Rule] = [:]
         let names = scopes[scope] ?? [scope]
         guard !names.isEmpty else { throw FacetError("范围为空，请在 workspace.json 中指定至少一个库或专题。") }
         for name in names {
@@ -144,9 +145,9 @@ package struct Workspace: Sendable {
             let id = parts[0]
             guard let library = libraries.first(where: { $0.id == id }) else { throw FacetError("未找到范围“\(name)”。请核对库 ID、facet.yaml 或 workspace.json 中的范围名。") }
             if parts.count == 1 {
-                result[id] = [Rule(include: ["**"])]
+                result[id] = .all
             } else if parts.count == 2, let rule = library.modes[parts[1]] ?? library.manifest.scopes?[parts[1]] {
-                result[id, default: []].append(rule)
+                result[id, default: Rule(include: [])].include += rule.include
             } else {
                 throw FacetError("未找到范围“\(name)”。请核对库 ID、facet.yaml 或 workspace.json 中的范围名。")
             }

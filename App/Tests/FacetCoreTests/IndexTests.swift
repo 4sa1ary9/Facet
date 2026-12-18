@@ -158,6 +158,27 @@ struct IndexTests {
         }
     }
 
+    @Test func scopeUnionDoesNotEvictOtherCachedNotes() throws {
+        try withWorkspace { root, db in
+            let file = root.appendingPathComponent(".facet/workspace.json")
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try #"{"scopes":{"partial":["cv-crack:main","cv-crack:segmentation"]}}"#
+                .write(to: file, atomically: true, encoding: .utf8)
+            let full = try Index(workspace: root, databaseURL: db)
+            let hidden = "cv-crack/wiki/frequency/频域.md"
+            #expect(try full.read(hidden).path == hidden)
+            let partial = try Index(workspace: root, scope: "partial", databaseURL: db)
+            #expect(try partial.read("notes/thin/note.md").path == "cv-crack/notes/thin/note.md")
+            #expect(try partial.read(skeleton).path == skeleton)
+            #expect(throws: FacetError.self) { try partial.read(hidden) }
+            #expect(try partial.resolve("[[wiki/frequency/频域]]", from: skeleton).status == .outOfScope)
+            #expect(throws: FacetError.self) { try partial.move([("computer-vision/wiki", "agent/资料")]) }
+            let next = try Index(workspace: root, databaseURL: db, reusing: partial)
+            #expect(next.stats.updated == 0)
+            #expect(try next.read(hidden).path == hidden)
+        }
+    }
+
     @Test func questionBanks() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, scope: "artificial-intelligence:career", databaseURL: db)

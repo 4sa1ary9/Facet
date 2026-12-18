@@ -50,11 +50,11 @@ public struct Index: Sendable {
     let database: DatabasePool
     private(set) var documents: [String: Document] = [:]
     package let libraries: [Library]
-    let rules: [String: [Rule]]
     let workspace: Workspace
-    var graph = LinkGraph()
-    var connections = [String: Connections]()
-    var diagnostics = LinkCheck()
+    let rules: [String: Rule]
+    private(set) var graph = LinkGraph(folders: [:], rules: [:], notes: [:], assets: [:])
+    private(set) var connections = [String: Connections]()
+    private(set) var diagnostics = LinkCheck()
     public private(set) var stats = IndexStats()
 
     public init(workspace url: URL, scope: String? = nil, databaseURL: URL? = nil) throws {
@@ -111,7 +111,8 @@ public struct Index: Sendable {
             let tokenizer = Tokenizer()
             let insert = try db.makeStatement(sql: "INSERT INTO chunk(document,heading,line,block,body) VALUES (?,?,?,?,?)")
             let index = try db.makeStatement(sql: "INSERT INTO search(rowid,title,section,body) VALUES (?,?,?,?)")
-            for library in libraries {
+            for library in workspace.libraries {
+                guard let rule = rules[library.id] else { continue }
                 let root = library.root.path
                 var existing = [String: Row]()
                 for row in try Row.fetchAll(db, sql: "SELECT * FROM document WHERE root=?", arguments: [root]) {
@@ -122,16 +123,15 @@ public struct Index: Sendable {
                     if url.pathExtension.lowercased() != "md" {
                         let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                         guard info.isRegularFile == true || info.isSymbolicLink == true,
-                              rules[library.id]!.contains(where: { $0.matches(relative) }) else { return }
+                              rule.matches(relative) else { return }
                         var actual = relative
                         if info.isSymbolicLink == true {
                             let asset = url.resolvingSymlinksInPath()
-                            guard asset.path.hasPrefix(root + "/"),
-                                  (try? asset.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
-                                  asset.pathExtension.lowercased() != "md" else { return }
-                            actual = String(asset.path.dropFirst(root.count + 1))
-                            guard !actual.split(separator: "/").contains(where: { $0.hasPrefix(".") }),
-                                  rules[library.id]!.contains(where: { $0.matches(actual) }) else { return }
+                            guard let path = asset.path(relativeTo: library.root),
+                                  !path.split(separator: "/").contains(where: { $0.hasPrefix(".") }),
+                                  asset.pathExtension.lowercased() != "md", rule.matches(path),
+                                  (try? asset.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return }
+                            actual = path
                         }
                         assets[library.id + "/" + relative] = library.id + "/" + actual
                         return
@@ -140,7 +140,7 @@ public struct Index: Sendable {
                     guard info.isRegularFile == true, info.isSymbolicLink != true,
                           let date = info.contentModificationDate?.timeIntervalSince1970, let size = info.fileSize else { return }
                     let old = existing.removeValue(forKey: relative)
-                    guard rules[library.id]!.contains(where: { $0.matches(relative) }) else { return }
+                    guard rule.matches(relative) else { return }
                     let note: Note
                     let rowID: Int64
                     if let old, old["modified"] as Double == date, old["size"] as Int == size {
@@ -185,12 +185,10 @@ public struct Index: Sendable {
         stats.files = docs.count
         self.stats = stats
         documents = docs
-        graph.rules = rules
-        graph.notes = docs.mapValues(\.note)
-        graph.assets = assets
-        for library in workspace.libraries {
-            graph.folders[library.id] = library.root.path(relativeTo: workspace.root) ?? library.root.path
-        }
-        rebuildLinks()
+        let folders = Dictionary(uniqueKeysWithValues: workspace.libraries.map {
+            ($0.id, $0.root.path(relativeTo: workspace.root) ?? $0.root.path)
+        })
+        graph = LinkGraph(folders: folders, rules: rules, notes: docs.mapValues(\.note), assets: assets)
+        (connections, diagnostics) = graph.analyze()
     }
 }

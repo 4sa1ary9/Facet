@@ -42,16 +42,18 @@ public struct LinkCheck: Encodable, Sendable {
 
 // 路径以库 ID 开头。预演时用移动后的路径和笔记构造同一张表，不访问尚不存在的文件。
 struct LinkGraph: Sendable {
-    var folders = [String: String]()
-    var rules = [String: [Rule]]()
-    var notes = [String: Note]()
-    var assets = [String: String]()
+    let folders: [String: String]
+    private let rules: [String: Rule]
+    let notes: [String: Note]
+    let assets: [String: String]
     private var paths = [String: Set<String>]()
     private var names = [String: Set<String>]()
 
-    mutating func build() {
-        paths.removeAll()
-        names.removeAll()
+    init(folders: [String: String], rules: [String: Rule], notes: [String: Note], assets: [String: String]) {
+        self.folders = folders
+        self.rules = rules
+        self.notes = notes
+        self.assets = assets
         for (key, target) in assets {
             paths[key.lowercased(), default: []].insert(target)
             let parts = key.split(separator: "/")
@@ -65,6 +67,21 @@ struct LinkGraph: Sendable {
                 names[(prefix + name).lowercased(), default: []].insert(key)
             }
         }
+    }
+
+    func analyze() -> ([String: Connections], LinkCheck) {
+        var connections = [String: Connections]()
+        var diagnostics = LinkCheck()
+        for (path, note) in notes.sorted(by: { $0.key < $1.key }) {
+            for link in note.links {
+                let edge = resolve(link, from: path)
+                diagnostics.add(link, from: path, status: edge.status)
+                guard let other = edge.path else { continue }
+                connections[path, default: Connections()].outgoing.append(.init(path: other, anchor: edge.anchor, embed: edge.embed, sourceLine: link.line))
+                connections[other, default: Connections()].incoming.append(.init(path: path, anchor: edge.anchor, embed: edge.embed, sourceLine: link.line))
+            }
+        }
+        return (connections, diagnostics)
     }
 
     func uniqueName(_ name: String, for path: String) -> Bool {
@@ -125,7 +142,7 @@ struct LinkGraph: Sendable {
                 if let asset = assets[candidate] { return found(asset) }
                 if let hits = paths[candidate.lowercased()] { return unique(hits) }
             }
-            if !allowed.contains(where: { $0.matches(relative) || $0.matches(relative + ".md") }) {
+            if !allowed.matches(relative) && !allowed.matches(relative + ".md") {
                 return result(.outOfScope)
             }
             return result(.broken)
@@ -165,21 +182,6 @@ extension Index {
     }
 
     public func check() -> LinkCheck { diagnostics }
-
-    mutating func rebuildLinks() {
-        graph.build()
-        connections.removeAll()
-        diagnostics = LinkCheck()
-        for path in documents.keys.sorted() {
-            for link in documents[path]!.note.links {
-                let edge = graph.resolve(link, from: path)
-                diagnostics.add(link, from: path, status: edge.status)
-                guard let other = edge.path else { continue }
-                connections[path, default: Connections()].outgoing.append(.init(path: other, anchor: edge.anchor, embed: edge.embed, sourceLine: link.line))
-                connections[other, default: Connections()].incoming.append(.init(path: path, anchor: edge.anchor, embed: edge.embed, sourceLine: link.line))
-            }
-        }
-    }
 
     package struct Reference: Sendable {
         package let path: String

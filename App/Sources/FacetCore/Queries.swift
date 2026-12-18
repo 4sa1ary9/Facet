@@ -44,9 +44,8 @@ extension Index {
         return doc
     }
 
-    func filtered(library: String?, mode: String?, path: String? = nil) throws -> [Document] {
+    func filtered(library: String?, mode: String?, prefix: String? = nil) throws -> [Document] {
         if let library, !libraries.contains(where: { $0.id == library }) { throw FacetError.denied }
-        let prefix = try path.map(canonical)
         let matches = documents.values.filter { doc in
             if let prefix, doc.path != prefix && !doc.path.hasPrefix(prefix + "/") { return false }
             if let library, doc.library.id != library { return false }
@@ -59,23 +58,25 @@ extension Index {
 
     public func search(_ query: String, limit: Int = 10, library: String? = nil,
                        mode: String? = nil, path: String? = nil) throws -> [Hit] {
-        let allowed = try filtered(library: library, mode: mode, path: path)
-        let single = try path.map { try canonical($0) == allowed.first?.path } ?? false
-        return try ranked(query, limit: limit, allowed: allowed, single: single, unique: false)
+        let prefix = try path.map(canonical)
+        let allowed = try filtered(library: library, mode: mode, prefix: prefix)
+        let single = prefix != nil && prefix == allowed.first?.path
+        return try ranked(query, limit: limit, allowed: allowed, mode: single ? .document : .search)
     }
 
     package func searchBody(_ query: String, limit: Int) throws -> [Hit] {
-        try ranked(query, limit: limit, allowed: Array(documents.values), single: false, unique: false, bodyOnly: true)
+        try ranked(query, limit: limit, allowed: Array(documents.values), mode: .body)
     }
 
-    func ranked(_ query: String, limit: Int, allowed: [Document], single: Bool, unique: Bool,
-                bodyOnly: Bool = false) throws -> [Hit] {
+    enum Ranking { case search, document, body, decisions }
+
+    func ranked(_ query: String, limit: Int, allowed: [Document], mode: Ranking) throws -> [Hit] {
         guard (1...100).contains(limit) else { throw FacetError("limit 必须介于 1 到 100 之间。") }
         let terms = Tokenizer().words(query)
         guard !terms.isEmpty else { throw FacetError("query 不能为空，请输入有效检索词。") }
         guard !allowed.isEmpty else { return [] }
         let quoted = terms.map { "\"\($0)\"" }
-        let matches = single || terms.count == 1 ? [quoted.joined(separator: " OR ")]
+        let matches = mode == .document || terms.count == 1 ? [quoted.joined(separator: " OR ")]
             : [quoted.joined(separator: " AND "), quoted.joined(separator: " OR ")]
         var byRoot: [String: [String: Document]] = [:]
         for doc in allowed { byRoot[doc.library.root.path, default: [:]][doc.relative] = doc }
@@ -86,9 +87,9 @@ extension Index {
             var counts: [String: Int] = [:]
             for match in matches where chosen.count < limit {
                 // 标题和别名被写入每个分块，工作台的全文结果必须能定位到正文。
-                let expression = bodyOnly ? "body : (\(match))" : match
-                let exactFirst = bodyOnly ? "instr(lower(c.body), lower(?)) > 0 DESC," : ""
-                let arguments: StatementArguments = bodyOnly ? [expression, query, query] : [expression, query]
+                let expression = mode == .body ? "body : (\(match))" : match
+                let exactFirst = mode == .body ? "instr(lower(c.body), lower(?)) > 0 DESC," : ""
+                let arguments: StatementArguments = mode == .body ? [expression, query, query] : [expression, query]
                 let rows = try Row.fetchCursor(db, sql: """
                     SELECT d.root, d.path, c.* FROM search JOIN chunk c ON c.id = search.rowid
                     JOIN document d ON d.id = c.document WHERE search MATCH ?
@@ -101,8 +102,8 @@ extension Index {
                 while let row = try rows.next() {
                     guard let doc = byRoot[row["root"] as String]?[row["path"] as String],
                           seen.insert(row["id"]).inserted else { continue }
-                    if unique && counts[doc.path] != nil { continue }
-                    if single || counts[doc.path, default: 0] < 2 {
+                    if mode == .decisions && counts[doc.path] != nil { continue }
+                    if mode == .document || counts[doc.path, default: 0] < 2 {
                         chosen.append((doc, row.copy()))
                         counts[doc.path, default: 0] += 1
                         if chosen.count == limit { break }
@@ -117,7 +118,7 @@ extension Index {
                 let at = body.range(of: query, options: .caseInsensitive)?.lowerBound
                     ?? terms.compactMap { body.range(of: $0, options: .caseInsensitive)?.lowerBound }.min()
                     ?? body.startIndex
-                let start = body.index(at, offsetBy: bodyOnly ? -22 : -64, limitedBy: body.startIndex) ?? body.startIndex
+                let start = body.index(at, offsetBy: mode == .body ? -22 : -64, limitedBy: body.startIndex) ?? body.startIndex
                 return Hit(library: doc.library.id, path: doc.path, title: doc.note.title,
                            heading: row["heading"], line: row["line"], block: row["block"], snippet: String(body[start...].prefix(320)))
             }

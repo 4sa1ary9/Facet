@@ -35,7 +35,22 @@ flowchart LR
 | 稍后读与阅读计划 | `Reading.swift` 原位勾选速记链接，`ReadingPlan` 按文档重放安排和回访 | 控制台、today、选文 | ProcessingTests、ReadingPlanTests |
 | 知识点与预算 | Catalog 识别卡片，`Learning` 安排阅读与复习，Scheduling 调用 FSRS，StudyMaterials 确认读完与暂存 | 控制台、学习建议和评分，规则见 [学习设计](AGENT_LEARNING.md) | LearningTests、SchedulingTests |
 | 预设、进程与建议 | `AgentPreset` 读角色，RecordAgent 解释四家 CLI，AgentProcess 中的 `ProcessingRun` 持有进程和取消信号 | 投递与主动对话共用进程通道，消费方校验结构化答复 | AgentTests、ProcessingTests、ReadingPlanTests 的 fake-agent |
-| 桌面入口 | FacetApp 管窗口与命令，WorkspaceView 组合侧栏、编辑器和选择器，TodayView 组合控制台，TodayModel 持有交互状态和 Agent 任务 | 主题在 NoteTheme，排版在 ReadingStyle，Agenda 读取 EventKit，AgendaView 展示并处理授权与完成操作 | WorkspaceTests、打包与本机交互 |
+| 命令与工具 | FacetCLI 的 Facet.swift 定义命令、输出和工作区选项，MCPCommand 注册工具，Session 固定范围并串行刷新 | CLI 输出 JSON，process 逐行输出，MCP 文本携带 JSON | ToolTests、包内 facet |
+| 窗口与编辑器 | FacetApp 管窗口与命令，WorkspaceView 组合侧栏与编辑器，BrowserModel 管导航、未保存内容和刷新 | SidebarTree 按库枚举，LinkPicker 选择目标，WorkspaceWatcher 接收文件通知，写入交给 Workspace | WorkspaceTests、IndexTests、打包与本机交互 |
+| 控制台与偏好 | TodayModel 持有收件箱、学习状态、Agent 请求与待确认建议。TodayView 组合 ReadingSection、AgentResult、DecisionView | Copy 提供共用文案，NoteTheme 管配色，App 的 Reading.swift 管排版与侧栏偏好 | WorkspaceTests、系统外观与键盘操作 |
+| 系统日程 | Agenda 按时间区间与权限读取 EventKit，AgendaView 请求授权、展示和完成待办 | 主动规划才给 Agent 日程与待办，确认建议才写入新提醒，授权说明在 Info.plist | LearningTests 的建议校验、需授权的本机验收 |
+
+## 配置与失败处理
+
+| 入口 | 约束与失败表现 |
+|---|---|
+| 工作区 | App 从 `FACET_WORKSPACE` 取根目录，CLI 从 `--workspace` 取值，默认路径由 Workspace 提供。workspace.json 管库、组合范围和队列映射，facet.yaml 管库内规则。清单错误中止当前加载，已发布的索引保留到下次成功刷新。 |
+| 范围与传输 | MCP 启动时要求范围，每次调用只接受工具已声明的字段。范围错误使用 FacetError，其他本地文件错误返回通用提示。CLI 把执行结果和诊断分到 stdout 与 stderr。 |
+| 进程与身份 | RecordAgent 从本机 PATH 等位置发现客户端，认证交给各 CLI，Facet 不保存凭据。只读和知识投递按操作组装命令，取消和超时终止进程组。失败不自动重试，已产出的记录优先恢复回写。 |
+| 日志与提示 | 追加日志用于重建学习与决策状态，processing.json 记录投递进度。App 把文件错误、投递提示和对话消息分别交给相应视图。预设和 Clewline 队列名解析失败后可修正原文件再加载。 |
+| 桌面与构建 | ServiceManagement 管登录项，EventKit 管系统授权。打包脚本读取 `FACET_SIGN_IDENTITY`，依赖及编译语言版本见 Package.swift，SDK、测试宏和导入限制由 Scripts/swiftpm.sh 管理。 |
+
+并行改动时，先按业务表选择规则所在的文件和测试。窗口和面板的展示通常只需修改 App。业务规则先在 Core 固定行为，再接通实际调用方。改变序列化字段或范围时同时核对旧文件、CLI 与 MCP 的消费路径。FloCore 与 FloKit 只承担编辑器功能，Vendor 内的独立工作区、索引和会话代码不接入 Facet 的数据流。
 
 ## 状态所有权
 

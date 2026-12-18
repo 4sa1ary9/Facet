@@ -113,6 +113,25 @@ extension IndexTests {
         }
     }
 
+    @Test func movingOnlyRewritesKnownProgressFields() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let file = try index.workspace.file(".facet/processing.json")
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            func json(_ folder: String) -> String {
+                """
+                [{"delivery": {"slot":"knowledge","processAt":"now","path":"\(folder)/wiki/模型 A.md"},
+                  "extra":[{"path":"llm/wiki/模型 A.md", "result":"[[llm/wiki/模型 A]]", "value":"{\\"a\\":2}"}],
+                  "finished":true, "result":"[[\(folder)/wiki/模型 A]]", "path":"llm/wiki/模型 A.md"}]
+                """
+            }
+            try json("llm").write(to: file, atomically: true, encoding: .utf8)
+            let applied = try index.move([("llm", "models")], apply: true)
+            #expect(applied.byLibrary[".facet"]?.rewrittenLinks == 2)
+            #expect(try Data(contentsOf: file) == Data(json("models").utf8))
+        }
+    }
+
     @Test func careerAsLibrary() throws {
         try withWorkspace { root, db in
             let before = try Index(workspace: root, databaseURL: db)

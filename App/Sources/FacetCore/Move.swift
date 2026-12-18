@@ -220,11 +220,10 @@ private struct MovePlan {
         let json = String(decoding: data, as: UTF8.self)
         let edited = NSMutableString(string: json)
         var edits = 0
-        // 仅替换路径和结果字符串，保留未知字段、空白和字段顺序。
-        for field in json.matches(of: /"(path|result)"\s*:\s*("(?:[^"\\]|\\.)*")/).reversed() {
-            let text = try JSONDecoder().decode(String.self, from: Data(field.2.utf8))
+        for (field, token) in try ProgressEntry.moveFields(in: json).reversed() {
+            let text = try JSONDecoder().decode(String.self, from: Data(token.utf8))
             let updated: String
-            if field.1 == "path" {
+            if field == "path" {
                 updated = moved(text)
             } else {
                 guard let link = Markdown.links(in: text, line: 0).first,
@@ -239,7 +238,7 @@ private struct MovePlan {
                 }
             }
             guard updated != text else { continue }
-            edited.replaceCharacters(in: NSRange(field.2.startIndex..<field.2.endIndex, in: json), with: try quoted(updated))
+            edited.replaceCharacters(in: NSRange(token.startIndex..<token.endIndex, in: json), with: try quoted(updated))
             edits += 1
         }
         if edits > 0 {
@@ -275,6 +274,30 @@ private struct MovePlan {
             try workspace.appendLog([PointEvent(type: "point.move", at: now, id: "", redirects: redirects)], at: now)
         }
         report.applied = true
+    }
+}
+
+private extension ProgressEntry {
+    // JSONDecoder 已校验结构。只定位需要替换的原文区间，避免重编码改动未知字段和排版。
+    static func moveFields(in json: String) throws -> [(String, Substring)] {
+        let token = /(?:("(?:[^"\\]|\\.)*")\s*:\s*)?("(?:[^"\\]|\\.)*"|[{}\[\]])/
+        var parents = [String?]()
+        var fields = [(String, Substring)]()
+        let decoder = JSONDecoder()
+        for match in json.matches(of: token.matchingSemantics(.unicodeScalar)) {
+            let key = try match.1.map { try decoder.decode(String.self, from: Data($0.utf8)) }
+            switch match.2 {
+            case "{", "[": parents.append(key)
+            case "}", "]": parents.removeLast()
+            default:
+                // 最外两层是数组和其中的条目，都没有字段名。
+                if let key, (key == "result" && parents == [nil, nil]) ||
+                    (key == "path" && parents == [nil, nil, "delivery"]) {
+                    fields.append((key, match.2))
+                }
+            }
+        }
+        return fields
     }
 }
 

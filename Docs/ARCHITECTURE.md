@@ -30,7 +30,7 @@ flowchart LR
 | Markdown | `Markdown` 生成 Note、标题、块和有原文范围的链接 | 索引、导航、按节读取和移动预演 | IndexTests、LinkTests |
 | 数据与检索 | `IndexCache` 封装 GRDB、分词与排序，`Index.refresh` 发布快照，Queries 和 Catalog 负责查询、列表与今日计划 | CLI/MCP 与 App 共用，结果字段见 [MCP](MCP.md) | IndexTests |
 | 跳转与改名 | `LinkGraph.resolve` 解释同库、跨库、记录链接和附件，`Index.move` 用同样规则验证投影 | 编辑器、反链、诊断、Agent 引用与 mv | LinkTests |
-| 投递 | `Record` 解析并保留原文，`Workspace.inbox` 发现记录，`ProcessingRun.process` 执行并回写 | Clewline 管理投递，App 和 process 共用处理锁 | ProcessingTests |
+| 投递 | `Record` 保留原文，`DeliveryQueue` 发现与排序，`Workspace.inbox` 生成展示数据，`ProcessingRun.process` 执行并回写 | Clewline 管理投递，App 和 process 共用处理锁 | ProcessingTests |
 | 决策 | `Workspace.review` 追加事件，`reviews` 重放，`Index.recall` 只搜范围内原记录 | DecisionView、inbox、recall | ProcessingTests |
 | 稍后读与阅读计划 | `Reading.swift` 原位勾选速记链接，`ReadingPlan` 按文档重放安排和回访 | 控制台、today、选文 | ProcessingTests、ReadingPlanTests |
 | 知识点与预算 | Catalog 识别卡片，`Learning` 安排阅读与复习，Scheduling 调用 FSRS，StudyMaterials 确认读完与暂存 | 控制台、学习建议和评分，规则见 [学习设计](AGENT_LEARNING.md) | LearningTests、SchedulingTests |

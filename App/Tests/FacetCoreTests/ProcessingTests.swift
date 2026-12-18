@@ -171,7 +171,10 @@ struct ProcessingTests {
         try fixture { workspace, fake in
             try deliver(workspace.root)
             let key = try #require(workspace.record(sample).delivery)
-            try workspace.save([ProgressEntry(delivery: key)])
+            let initial = """
+            [{"delivery":{"path":"\(key.path)","processAt":"\(key.processAt)","slot":"\(key.slot)"},"finished":false}]
+            """
+            try Data(initial.utf8).write(to: workspace.file(".facet/processing.json"))
             #expect(try process(workspace, fake).first?.error?.contains("中断") == true)
             #expect(try workspace.record(sample)["processed_at"] != nil)
             #expect(!FileManager.default.fileExists(atPath: fake.deletingLastPathComponent().appendingPathComponent("calls").path))

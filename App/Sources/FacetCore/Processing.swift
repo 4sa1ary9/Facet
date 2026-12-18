@@ -1,6 +1,6 @@
 import Foundation
 
-package enum DeliveryMethod: String { case knowledge, memory, later }
+package enum DeliveryMethod: String, Sendable { case knowledge, memory, later }
 
 extension FacetError {
     static let processingBusy = FacetError("其他任务正在更新处理进度，请稍后重试。")
@@ -42,14 +42,32 @@ package struct ProcessingResult: Encodable, Sendable {
 
 package struct Inbox: Sendable {
     package var pending = [Record]()
-    package var failed = [Record]()
-    package var decisions = [Record]()
-    package var reviews = [String: Review]()
-    package var reading = [ReadingItem]()
-    package var check = [(path: String, result: String)]()
+    package fileprivate(set) var failed = [Record]()
+    package fileprivate(set) var decisions = [Record]()
+    package fileprivate(set) var reviews = [String: Review]()
+    package fileprivate(set) var reading = [ReadingItem]()
+    package fileprivate(set) var check = [(path: String, result: String)]()
     package var hints = [String]()
-    var entries = [ProgressEntry]()
     package init() {}
+}
+
+private struct DeliveryQueue {
+    let records: [Record]
+    let pending: [(record: Record, delivery: Delivery, scheduled: Date)]
+    var hints = [String]()
+
+    init(_ workspace: Workspace, agent: RecordAgent, executable: URL?) throws {
+        records = try workspace.scan(hints: &hints)
+        pending = records.compactMap { record in
+            guard let key = record.delivery, let date = record.scheduled else { return nil }
+            return (record, key, date)
+        }.sorted { ($0.scheduled, $0.delivery.path) < ($1.scheduled, $1.delivery.path) }
+        let unknown = Set(pending.map(\.delivery.slot).filter { workspace.method($0) == nil })
+        for slot in unknown.sorted() {
+            hints.append("队列“\(slot)”未配置处理方式，请在 .facet/workspace.json 的 slots 中添加映射。")
+        }
+        if executable == nil, !pending.isEmpty { hints.append(agent.missing) }
+    }
 }
 
 extension Workspace {
@@ -66,15 +84,15 @@ extension Workspace {
         return lock
     }
 
-    func method(_ slot: String) -> DeliveryMethod? { DeliveryMethod(rawValue: slots[slot] ?? slot) }
+    fileprivate func method(_ slot: String) -> DeliveryMethod? { DeliveryMethod(rawValue: slots[slot] ?? slot) }
 
-    private func entries() throws -> [ProgressEntry] {
+    fileprivate func entries() throws -> [ProgressEntry] {
         let url = try file(ProgressEntry.path)
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         return try JSONDecoder().decode([ProgressEntry].self, from: Data(contentsOf: url))
     }
 
-    func save(_ entries: [ProgressEntry]) throws {
+    fileprivate func save(_ entries: [ProgressEntry]) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
         try encoder.encode(entries).write(to: file(ProgressEntry.path), options: .atomic)
@@ -84,26 +102,19 @@ extension Workspace {
         try inbox(agent: agent, executable: agent.executable)
     }
 
-    func inbox(agent: RecordAgent, details: Bool = true, executable: URL?) throws -> Inbox {
+    func inbox(agent: RecordAgent, executable: URL?) throws -> Inbox {
+        let queue = try DeliveryQueue(self, agent: agent, executable: executable)
         var inbox = Inbox()
-        let items = try scan(hints: &inbox.hints)
+        inbox.hints = queue.hints
         guard records != nil else { return inbox }
-        inbox.pending = items.filter { $0.delivery != nil && $0.scheduled != nil }.sorted {
-            ($0.scheduled!, $0.path) < ($1.scheduled!, $1.path)
-        }
-        let unknown = Set(inbox.pending.compactMap { $0["slot"] }.filter { method($0) == nil })
-        for slot in unknown.sorted() {
-            inbox.hints.append("队列“\(slot)”未配置处理方式，请在 .facet/workspace.json 的 slots 中添加映射。")
-        }
-        if executable == nil, !inbox.pending.isEmpty { inbox.hints.append(agent.missing) }
-        inbox.entries = try entries()
-        guard details else { return inbox }
+        let items = queue.records
+        inbox.pending = queue.pending.map(\.record)
         inbox.failed = items.filter { $0["processed_at"] != nil && $0["error"] != nil }.sorted { $0.path > $1.path }
         inbox.reviews = try reviews()
         let day = localDay(.now)
         inbox.decisions = items.filter { $0.due(inbox.reviews[$0.path], on: day) }.sorted { $0.path < $1.path }
         let byPath = Dictionary(uniqueKeysWithValues: items.map { ($0.path, $0) })
-        for entry in inbox.entries where !entry.finished {
+        for entry in try entries() where !entry.finished {
             let record = byPath[entry.delivery.path]
             if let result = entry.result, record?.delivery != entry.delivery,
                record?["result"] != result || record?["process_at"] != entry.delivery.processAt || record?["slot"] != entry.delivery.slot {
@@ -160,23 +171,21 @@ extension ProcessingRun {
         let executable = (executable ?? agent.executable).flatMap {
             FileManager.default.isExecutableFile(atPath: $0.path) ? $0 : nil
         }
-        guard workspace.records != nil else {
-            return try workspace.inbox(agent: agent, details: false, executable: executable).hints
-        }
         var lock: FileHandle?
-        if !list, executable != nil {
+        if workspace.records != nil, !list, executable != nil {
             try FileManager.default.createDirectory(at: workspace.file(".facet"), withIntermediateDirectories: true)
             lock = try workspace.processingLock()
             guard lock != nil else { return ["已有其他任务正在处理记录，已跳过本轮。"] }
         }
         defer { try? lock?.close() }
-        let inbox = try workspace.inbox(agent: agent, details: false, executable: executable)
-        var entries = inbox.entries
-        for queued in inbox.pending {
-            guard !cancelled, let key = queued.delivery else { break }
+        let queue = try DeliveryQueue(workspace, agent: agent, executable: executable)
+        guard workspace.records != nil else { return queue.hints }
+        var entries = try workspace.entries()
+        for (_, key, scheduled) in queue.pending {
+            guard !cancelled else { break }
             let path = key.path
             let pending = ProcessingResult(path: path, status: .pending, slot: key.slot, processAt: key.processAt)
-            guard !list, let executable, queued.scheduled! <= Date() else {
+            guard !list, let executable, scheduled <= Date() else {
                 if list { try report(pending) }
                 continue
             }
@@ -224,7 +233,7 @@ extension ProcessingRun {
             try report(.init(path: path, status: entry.result == nil ? .failed : .processed,
                              result: entry.result, error: entry.error))
         }
-        return inbox.hints
+        return queue.hints
     }
 
     private func produce(_ method: DeliveryMethod, _ record: Record, _ workspace: Workspace,

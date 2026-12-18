@@ -175,7 +175,7 @@ struct TodayView: View {
         let pending = inbox.pending.map { item in
             let slot = item["slot"] ?? ""
             let time = item.scheduled.map(relative) ?? ""
-            return Row(id: item.path, title: item.title, subtitle: "\(model.names[slot] ?? Copy.slots[slot] ?? slot) · \(time)",
+            return Row(id: item.path, title: item.title, subtitle: "\(model.names[slot] ?? Copy.slotName(slot)) · \(time)",
                        symbol: symbol(item), busy: model.active == item.path, actions: [open(item.path)])
         }
         let failed = inbox.failed.map { item in

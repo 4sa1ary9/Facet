@@ -1,3 +1,5 @@
+import FacetCore
+
 enum Copy {
     static let today = "今天", automatic = "自动处理到期投递"
     static let automaticNote = "开启后每分钟检查一次，到期的投递用「处理投递」预设的 Agent 处理。多台 Mac 共用工作区时，建议只在一台上开启。"
@@ -10,6 +12,14 @@ enum Copy {
     static let valid = "仍然有效", change = "更新决定…", postpone = "推迟", next = "安排下次复查", reviewDate = "复查日期", review = "复查决定"
     static let newConclusion = "输入新的决定", newReason = "输入更新理由", created = "记录于", generated = "已生成", changed = "原记录已变更或回写失败"
     static let tomorrow = "明天", week = "1 周后", month = "1 个月后", date = "选择日期…", tonight = "今晚"
-    static let slots = ["knowledge": "融入知识库", "memory": "存入全局记忆", "later": "稍后读"]
     static let save = "保存", cancel = "取消", close = "关闭", working = "正在处理"
+
+    static func slotName(_ id: String) -> String {
+        switch DeliveryMethod(rawValue: id) {
+        case .knowledge: "融入知识库"
+        case .memory: "存入全局记忆"
+        case .later: "稍后读"
+        case nil: id
+        }
+    }
 }

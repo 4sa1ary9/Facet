@@ -202,13 +202,22 @@ struct IndexCache: Sendable {
                 }
                 chosen += extra.prefix(limit - chosen.count)
             }
-            return chosen.map { doc, row in
+            // 另一个客户端可能已替换文档。同一次读事务里只为这些命中重新取标题。
+            var updatedTitles = [Int64: String]()
+            return try chosen.map { doc, row in
+                let id: Int64 = row["document"]
+                if id != doc.rowID, updatedTitles[id] == nil {
+                    guard let data = try Data.fetchOne(db, sql: "SELECT metadata FROM document WHERE id=?", arguments: [id]) else {
+                        throw FacetError("无法读取检索结果的文档信息，请刷新索引。")
+                    }
+                    updatedTitles[id] = try JSONDecoder().decode(Note.self, from: data).title
+                }
                 let body = (row["body"] as String).trimmingCharacters(in: .whitespacesAndNewlines)
                 let at = body.range(of: query, options: .caseInsensitive)?.lowerBound
                     ?? terms.compactMap { body.range(of: $0, options: .caseInsensitive)?.lowerBound }.min()
                     ?? body.startIndex
                 let start = body.index(at, offsetBy: mode == .body ? -22 : -64, limitedBy: body.startIndex) ?? body.startIndex
-                return Hit(library: doc.library.id, path: doc.path, title: doc.note.title,
+                return Hit(library: doc.library.id, path: doc.path, title: updatedTitles[id] ?? doc.note.title,
                            heading: row["heading"], line: row["line"], block: row["block"], snippet: String(body[start...].prefix(320)))
             }
         }

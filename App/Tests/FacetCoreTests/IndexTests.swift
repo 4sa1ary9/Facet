@@ -389,6 +389,8 @@ struct IndexTests {
             #expect(full > partial)
             try "# 新标题\n[[索引]]".write(to: file, atomically: true, encoding: .utf8)
             _ = try Index(workspace: root, databaseURL: db)
+            let live = try #require(index.search("新标题", path: note.path).first)
+            #expect(live.title == "新标题")
             let updated = try Index(workspace: root, databaseURL: db, reusing: index)
             #expect(updated.stats.updated == 0)
             #expect(updated.documents[note.path]?.note.title == "新标题")

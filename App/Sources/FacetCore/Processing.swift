@@ -3,6 +3,7 @@ import Foundation
 enum Method: String { case knowledge, memory, later }
 
 struct ProgressEntry: Codable {
+    static let path = ".facet/processing.json"
     let delivery: Delivery
     var result: String?
     var error: String?
@@ -30,7 +31,7 @@ extension Workspace {
     func method(_ slot: String) -> Method? { Method(rawValue: slots[slot] ?? slot) }
 
     private func entries() throws -> [ProgressEntry] {
-        let url = try file(".facet/processing.json")
+        let url = try file(ProgressEntry.path)
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         return try JSONDecoder().decode([ProgressEntry].self, from: Data(contentsOf: url))
     }
@@ -38,7 +39,7 @@ extension Workspace {
     func save(_ entries: [ProgressEntry]) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
-        try encoder.encode(entries).write(to: file(".facet/processing.json"), options: .atomic)
+        try encoder.encode(entries).write(to: file(ProgressEntry.path), options: .atomic)
     }
 
     package func inbox(agent: RecordAgent) throws -> Inbox {

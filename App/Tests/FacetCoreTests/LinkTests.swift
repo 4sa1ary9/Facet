@@ -94,6 +94,25 @@ extension IndexTests {
         }
     }
 
+    @Test func invalidProgressStopsTheEntireMoveBeforeWriting() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let progress = try index.workspace.file(".facet/processing.json")
+            try FileManager.default.createDirectory(at: progress.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("[{".utf8).write(to: progress)
+            let source = try index.workspace.file(tool)
+            let original = try Data(contentsOf: source)
+            let plan = [("llm/wiki", "agent/模型"), ("llm/notes", "agent/资料")]
+            #expect(throws: DecodingError.self) { try index.move(plan, apply: true) }
+            #expect(try Data(contentsOf: source) == original)
+            #expect(try Data(contentsOf: progress) == Data("[{".utf8))
+            for (from, to) in plan {
+                #expect(try FileManager.default.fileExists(atPath: index.workspace.file(from).path))
+                #expect(try !FileManager.default.fileExists(atPath: index.workspace.file(to).path))
+            }
+        }
+    }
+
     @Test func careerAsLibrary() throws {
         try withWorkspace { root, db in
             let before = try Index(workspace: root, databaseURL: db)

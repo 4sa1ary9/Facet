@@ -280,8 +280,8 @@ extension TodayModel {
                 }
                 var prompt = request
                 if role.output == .reminders {
-                    prompt += "\n" + (try await agendaContext())
-                    prompt += "\n仅返回 JSON {\"reminders\":[\"新增待办标题\"]}，最多十条，今天到期。"
+                    prompt += "\n" + (try await Agenda().context())
+                    prompt += "\n" + ReminderAdvice.instruction
                 }
                 let response = try await Task.detached(priority: .userInitiated) { [prompt, root] in
                     var prompt = prompt
@@ -331,7 +331,7 @@ extension TodayModel {
                 selectionMessage = "已将自测题和重点加入今日学习。"
             case let .reminders(titles, day):
                 guard day == localDay(.now) else { throw FacetError("日期已过，请重新规划。") }
-                try addReminders(titles)
+                try Agenda.addReminders(titles)
                 selectionMessage = "已添加 \(titles.count) 条提醒事项。"
             }
             pending = nil

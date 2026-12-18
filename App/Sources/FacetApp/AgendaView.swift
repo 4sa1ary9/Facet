@@ -5,32 +5,26 @@ import SwiftUI
 struct AgendaView: View {
     let now: Date
     @State private var store = EKEventStore()
-    @State private var events = [EKEvent]()
-    @State private var reminders = [Reminder]()
-    @State private var eventAccess = EKEventStore.authorizationStatus(for: .event)
-    @State private var reminderAccess = EKEventStore.authorizationStatus(for: .reminder)
+    @State private var agenda: Agenda?
+    @State private var reminders = [Agenda.Reminder]()
     @State private var error: String?
     @State private var request: Any?
 
-    private struct Reminder: Identifiable {
-        let id, title: String
-        let due: Date
-        let timed: Bool
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if reminderAccess == .fullAccess { tasks }
-            else { access(.reminder, reminderAccess) }
-            if eventAccess == .fullAccess { schedule }
-            else { access(.event, eventAccess) }
+            if let agenda {
+                if agenda.reminderAccess == .fullAccess { tasks }
+                else { access(.reminder, agenda.reminderAccess) }
+                if agenda.eventAccess == .fullAccess { schedule(agenda.events) }
+                else { access(.event, agenda.eventAccess) }
+            }
             if let error {
                 Button(error + "  ·  重试") { self.error = nil; refresh() }.buttonStyle(.borderless)
             }
         }
         .onChange(of: now, initial: true) { refresh() }
         .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged, object: store)) { _ in refresh() }
-        .onDisappear { if let request { store.cancelFetchRequest(request) } }
+        .onDisappear(perform: cancelRequest)
     }
 
     private var tasks: some View {
@@ -60,7 +54,7 @@ struct AgendaView: View {
         }
     }
 
-    private var schedule: some View {
+    private func schedule(_ events: [EKEvent]) -> some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
                 Label("今日日程", systemImage: "calendar").font(.headline)
@@ -109,33 +103,26 @@ struct AgendaView: View {
         .help(type == .event ? "允许访问日历后显示今天的安排" : "允许访问提醒事项后可查看并完成到期的待办")
     }
 
-    private func refresh() {
-        eventAccess = EKEventStore.authorizationStatus(for: .event)
-        reminderAccess = EKEventStore.authorizationStatus(for: .reminder)
-        let day = Calendar.current.dateInterval(of: .day, for: now)!
-        events = eventAccess == .fullAccess ? store.events(matching:
-            store.predicateForEvents(withStart: day.start, end: day.end, calendars: nil))
-            .filter { $0.status != .canceled && $0.startDate < day.end && $0.endDate > day.start }
-            .sorted { $0.startDate < $1.startDate } : []
+    private func cancelRequest() {
         if let request { store.cancelFetchRequest(request) }
-        guard reminderAccess == .fullAccess else { reminders = []; request = nil; return }
-        let predicate = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: day.end, calendars: nil)
-        request = store.fetchReminders(matching: predicate) { results in
-            let items = results?.compactMap { item -> Reminder? in
-                guard let components = item.dueDateComponents, let due = Calendar.current.date(from: components),
-                      due < day.end, !item.isCompleted else { return nil }
-                return Reminder(id: item.calendarItemIdentifier, title: item.title ?? "无标题",
-                                due: due, timed: components.hour != nil)
-            }.sorted { $0.due < $1.due }
-            Task { @MainActor in
-                request = nil
-                if let items { reminders = items }
-                else { error = "无法读取提醒事项。" }
-            }
+        request = nil
+    }
+
+    private func refresh() {
+        cancelRequest()
+        let current = Agenda(store: store, at: now)
+        agenda = current
+        guard current.reminderAccess == .fullAccess else { reminders = []; return }
+        request = current.fetchReminders { result in
+            // EventKit 的回调可能在取消前已经进入主队列。
+            guard agenda === current, request != nil else { return }
+            request = nil
+            do { reminders = try result.get() }
+            catch { self.error = error.localizedDescription }
         }
     }
 
-    private func finish(_ item: Reminder) {
+    private func finish(_ item: Agenda.Reminder) {
         guard let reminder = store.calendarItem(withIdentifier: item.id) as? EKReminder,
               !reminder.isCompleted else { refresh(); return }
         reminder.isCompleted = true
@@ -147,44 +134,5 @@ struct AgendaView: View {
             reminder.isCompleted = false
             self.error = error.localizedDescription
         }
-    }
-}
-
-extension TodayModel {
-    func agendaContext() async throws -> String {
-        let store = EKEventStore()
-        let day = Calendar.current.dateInterval(of: .day, for: Date())!
-        var context = "日期 \(localDay(day.start))。"
-        if EKEventStore.authorizationStatus(for: .event) == .fullAccess {
-            let events = store.events(matching: store.predicateForEvents(withStart: day.start, end: day.end, calendars: nil))
-            context += "日程 " + events.filter { $0.status != .canceled }.map {
-                ($0.isAllDay ? "全天" : $0.startDate.formatted(date: .omitted, time: .shortened) + "–" + $0.endDate.formatted(date: .omitted, time: .shortened)) + " " + ($0.title ?? "")
-            }.joined(separator: "\n")
-        } else { context += "未授权日历。" }
-        guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else {
-            throw FacetError("请先在控制台允许访问提醒事项。")
-        }
-        let predicate = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: day.end, calendars: nil)
-        let titles: [String] = try await withCheckedThrowingContinuation { continuation in
-            store.fetchReminders(matching: predicate) { items in
-                guard let items else { continuation.resume(throwing: FacetError("无法读取提醒事项。")); return }
-                continuation.resume(returning: items.map { ($0.dueDateComponents?.date?.formatted() ?? "") + " " + ($0.title ?? "") })
-            }
-        }
-        return context + "\n今日及逾期待办\n" + titles.joined(separator: "\n")
-    }
-
-    func addReminders(_ titles: [String]) throws {
-        let store = EKEventStore()
-        guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess,
-              let calendar = store.defaultCalendarForNewReminders() else { throw FacetError("无法访问默认提醒事项列表。") }
-        for title in titles {
-            let reminder = EKReminder(eventStore: store)
-            reminder.calendar = calendar
-            reminder.title = title
-            reminder.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day], from: .now)
-            try store.save(reminder, commit: false)
-        }
-        try store.commit()
     }
 }

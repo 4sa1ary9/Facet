@@ -45,7 +45,7 @@ extension Index {
 
     func document(_ path: String) throws -> Document {
         guard let doc = documents[try canonical(path)],
-              doc.url.resolvingSymlinksInPath().path == doc.url.path else { throw FacetError.denied }
+              doc.url.matchesResolvedPath else { throw FacetError.denied }
         return doc
     }
 

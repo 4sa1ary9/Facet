@@ -5,6 +5,9 @@ extension URL {
         self.init(fileURLWithPath: (path as NSString).expandingTildeInPath)
     }
 
+    // 比较既有路径的磁盘拼写。创建新文件时仍需 checkedFile 逐级检查。
+    package var matchesResolvedPath: Bool { resolvingSymlinksInPath().path == path }
+
     func path(relativeTo directory: URL) -> String? {
         let prefix = directory.path + "/"
         return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : nil
@@ -13,6 +16,7 @@ extension URL {
     func forEachDescendant(keys: Set<URLResourceKey>,
                            options: FileManager.DirectoryEnumerationOptions = [.skipsHiddenFiles, .skipsPackageDescendants],
                            _ visit: (URL, String) throws -> Void) throws {
+        guard matchesResolvedPath else { throw FacetError.denied }
         var failure: Error?
         guard let files = FileManager.default.enumerator(at: self, includingPropertiesForKeys: Array(keys),
             options: options, errorHandler: { _, error in
@@ -28,7 +32,8 @@ extension URL {
 
     // 末级尚不存在时 resolvingSymlinksInPath 可能原样返回，必须逐级检查。
     fileprivate func checkedFile(_ path: String) throws -> URL {
-        guard !path.hasPrefix("/"), !path.contains("\0") else { throw FacetError.denied }
+        guard !path.hasPrefix("/"), !path.contains("\0"),
+              matchesResolvedPath else { throw FacetError.denied }
         var url = self
         for part in path.split(separator: "/") {
             guard part != ".", part != ".." else { throw FacetError.denied }
@@ -59,7 +64,7 @@ extension Library {
     package func allowsEditing(_ url: URL, workspace: URL) -> Bool {
         guard let folder = writableFolder(in: workspace), let relative = url.path(relativeTo: root),
               (try? workspace.checkedFile(folder + "/" + relative))?.path == url.path,
-              url.resolvingSymlinksInPath().path == url.path else { return false }
+              url.matchesResolvedPath else { return false }
         let path = url.path.lowercased()
         return !rawDirectories.contains { path.hasPrefix($0.path.lowercased() + "/") }
     }

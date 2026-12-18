@@ -192,7 +192,7 @@ final class BrowserModel {
                 let current = libraries.first { $0.root.path == library?.root.path }
                 if let file {
                     let editing = editor.textView.hasMarkedText() || editor.editingTableCell
-                    guard let current, file.resolvingSymlinksInPath().path == file.path,
+                    guard let current, file.matchesResolvedPath,
                           FileManager.default.fileExists(atPath: file.path) else {
                         if modified || editing {
                             backlinks = []
@@ -291,7 +291,7 @@ final class BrowserModel {
     func openNote(_ url: URL) {
         picker = nil
         guard let destination = libraries.first(where: { url.path.hasPrefix($0.root.path + "/") }),
-              url.resolvingSymlinksInPath().path == url.path else { message = Copy.openFailed; return }
+              url.matchesResolvedPath else { message = Copy.openFailed; return }
         do { _ = try show(url, in: destination, line: nil, restoring: nil) }
         catch { message = error.localizedDescription }
     }
@@ -299,7 +299,7 @@ final class BrowserModel {
     func openFile(_ url: URL?) {
         // 冷启动的全文索引可能还没完成，目录树里的笔记可以直接打开。
         guard let url, let library, url != file,
-              url.path.hasPrefix(library.root.path + "/"), url.resolvingSymlinksInPath().path == url.path else { return }
+              url.path.hasPrefix(library.root.path + "/"), url.matchesResolvedPath else { return }
         if url.pathExtension.lowercased() == "pdf" {
             editor.previewPDF(url)
             return

@@ -178,6 +178,30 @@ struct IndexTests {
         }
     }
 
+    @Test func refreshRejectsRedirectedRoots() throws {
+        try withWorkspace { root, database in
+            let fm = FileManager.default
+            var index = try Index(workspace: root, scope: "agent", databaseURL: database)
+            let library = root.appendingPathComponent("agent")
+            let saved = root.appendingPathComponent("saved")
+            try fm.moveItem(at: library, to: saved)
+            try fm.createSymbolicLink(at: library, withDestinationURL: root.appendingPathComponent("computer-vision"))
+            #expect(throws: FacetError.self) { try index.refresh() }
+            #expect(try index.search("细化").isEmpty)
+            try fm.removeItem(at: library)
+            try fm.moveItem(at: saved, to: library)
+            try index.refresh()
+            #expect(index.stats.updated == 0)
+            #expect(try index.read("索引.md").path == "agent/索引.md")
+
+            let other = root.deletingLastPathComponent().appendingPathComponent("renamed")
+            try fm.moveItem(at: root, to: other)
+            try fm.createSymbolicLink(at: root, withDestinationURL: other)
+            #expect(throws: FacetError.self) { try index.refresh() }
+            #expect(throws: FacetError.self) { try index.today() }
+        }
+    }
+
     @Test func questionBanks() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, scope: "artificial-intelligence:career", databaseURL: db)

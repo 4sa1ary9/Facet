@@ -70,7 +70,7 @@ private struct MovePlan {
         }) else { throw FacetError("移动路径无效或涉及隐藏目录：\(path)") }
         let url = try index.workspace.file(path)
         // 在不区分大小写的卷上，计划路径也必须和索引中的拼写一致。
-        if FileManager.default.fileExists(atPath: url.path), url.resolvingSymlinksInPath().path != url.path {
+        if FileManager.default.fileExists(atPath: url.path), !url.matchesResolvedPath {
             throw FacetError("请核对路径的大小写：\(path)")
         }
         return url

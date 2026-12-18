@@ -20,7 +20,7 @@ flowchart LR
     core --> system["Foundation / os / POSIX"]
 ```
 
-自有源码在 `App/Sources`。公开的检索接口属于 `Index`，同包的界面和命令用 `package` 接口，文件格式、数据库行、进程细节留在模块内。两个可执行程序互不调用。测试可直接使用 FloCore 检查编辑行为，用 FSRS 检查排期。
+自有源码在 `App/Sources`。公开的检索接口属于 `Index`，同包的界面和命令用 `package` 接口，文件格式、数据库行、进程细节留在模块内。两个可执行程序互不调用。FacetCoreTests 可直接使用 FloCore 检查编辑行为，用 FSRS 检查排期。FacetCLITests 导入 FacetCLI、MCP 和 ArgumentParser，覆盖范围与传输协议。
 
 ## 改一条规则时从哪里开始
 
@@ -67,3 +67,4 @@ flowchart LR
 15. **传输层只收最终回复。** RecordAgent 收集各 CLI 的结果和会话，`AgentResponse.decode` 处理说明文字。ReadingPlan、RecordDelivery 和 StudyAdvice 分别解释各自的结构，不共用可选字段全集。
 16. **由操作决定写权限。** `ProcessingRun.ask` 没有写入参数。只有 records 预设与 knowledge 投递配对才能请求写操作。Claude 使用固定白名单，其他后端传各自的只读或写入模式。配置与实际约束见 [Agent 设计](AGENT_LEARNING.md)，未假设它们能提供相同的文件系统隔离。
 17. **一次调用只持有一个活跃进程组。** `AgentCommand` 构造器只对 RecordAgent 所在文件开放。启动和 PID 登记在同一把锁内完成。允许顺序续接，禁止重入覆盖，异常退出也要等待输入写入结束并回收子进程。
+18. **在传输边界验证协议。** CLI 测试以只读 fixture 和库外缓存启动与实际命令相同的服务器。SDK 内存传输只替换 stdio。Core 测试不依赖 MCP、ArgumentParser 或可执行目标。

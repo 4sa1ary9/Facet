@@ -9,6 +9,12 @@ struct MCPCommand: AsyncParsableCommand {
     @Option(help: "本服务锁定的检索范围（必填，如 computer-vision）") var scope: String
 
     func run() async throws {
+        let server = try await makeServer()
+        try await server.start(transport: StdioTransport())
+        try await server.waitUntilFinished()
+    }
+
+    func makeServer() async throws -> Server {
         let index = try location.open(scope: scope)
         let libraries = try index.list().map { "- \($0.library)（\($0.title)）" }.joined(separator: "\n")
         let session = Session(index)
@@ -38,8 +44,7 @@ struct MCPCommand: AsyncParsableCommand {
                 }
             }
         }
-        try await server.start(transport: StdioTransport())
-        try await server.waitUntilFinished()
+        return server
     }
 
     static let tools: [Tool] = {

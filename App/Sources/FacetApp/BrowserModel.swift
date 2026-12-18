@@ -243,7 +243,7 @@ final class BrowserModel {
                     } else if needsImages && !editing {
                         editor.reloadImages()
                     }
-                    if !canEdit(file) {
+                    if !current.allowsEditing(file, workspace: root) {
                         editable = false
                         editor.textView.isEditable = false
                     }
@@ -421,7 +421,7 @@ final class BrowserModel {
         savedUnits = editor.state.doc.units
         documentModified = false
         // FloKit 会归一化换行，只允许原文可逐字节往返的文件进入编辑。
-        editable = canEdit(url) && data.elementsEqual(editor.text.utf8)
+        editable = library.allowsEditing(url, workspace: root) && data.elementsEqual(editor.text.utf8)
         editor.textView.isEditable = editable
         if let position { restore(position) }
         else { editor.scrollView.contentView.scroll(to: .zero) }
@@ -435,19 +435,13 @@ final class BrowserModel {
         return true
     }
 
-    private func canEdit(_ url: URL) -> Bool {
-        library?.allowsEditing(url, workspace: root) == true
-    }
-
     func save() {
         editor.commitTableCell()
-        guard let file, editable, modified else { return }
+        guard let file, let library, editable, modified else { return }
         do {
-            guard canEdit(file), try Data(contentsOf: file) == original else {
-                throw FacetError("文件或路径已更改，未覆盖原文件。请先复制编辑内容。")
-            }
             let data = Data(editor.text.utf8)
-            try data.write(to: file, options: .atomic)
+            // 文件事件可能还没送达，保存时按磁盘上的最新清单核对权限。
+            try Workspace(root).saveNote(data, at: file, in: library, replacing: original)
             original = data
             savedUnits = editor.state.doc.units
             documentModified = false

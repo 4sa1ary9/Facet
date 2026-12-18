@@ -403,6 +403,35 @@ struct IndexTests {
         }
     }
 
+    @Test func savingRechecksTheLibraryAndOriginalBytes() throws {
+        try withWorkspace { root, _ in
+            let opened = try #require(Workspace(root).libraries.first { $0.id == "agent" })
+            let file = opened.root.appendingPathComponent("wiki/工具.md")
+            let original = try Data(contentsOf: file)
+            let edited = Data("# 修改后\n".utf8)
+            try Workspace(root).saveNote(edited, at: file, in: opened, replacing: original)
+            #expect(try Data(contentsOf: file) == edited)
+            #expect(throws: FacetError.self) {
+                try Workspace(root).saveNote(Data(), at: file, in: opened, replacing: original)
+            }
+
+            let manifest = opened.root.appendingPathComponent("facet.yaml")
+            try "facet: 1\nlayers:\n  raw: {path: wiki}\n".write(to: manifest, atomically: true, encoding: .utf8)
+            #expect(opened.allowsEditing(file, workspace: root))
+            #expect(throws: FacetError.self) {
+                try Workspace(root).saveNote(original, at: file, in: opened, replacing: edited)
+            }
+            try FileManager.default.removeItem(at: manifest)
+            let config = root.appendingPathComponent(".facet/workspace.json")
+            try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try #"{"libraries":[{"path":"llm"}]}"#.write(to: config, atomically: true, encoding: .utf8)
+            #expect(throws: FacetError.self) {
+                try Workspace(root).saveNote(original, at: file, in: opened, replacing: edited)
+            }
+            #expect(try Data(contentsOf: file) == edited)
+        }
+    }
+
     @Test func searchRankingAndDiversity() throws {
         try withWorkspace { root, db in
             let other = root.appendingPathComponent("artificial-intelligence/wiki/other.md")

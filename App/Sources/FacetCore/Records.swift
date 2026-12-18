@@ -84,21 +84,16 @@ extension Workspace {
             if explicitLibraries { hints.append("未启用记录库，请在 .facet/workspace.json 的 libraries 中加入 records。") }
             return []
         }
-        var failure: Error?
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
-        guard let files = FileManager.default.enumerator(at: records.root, includingPropertiesForKeys: Array(keys),
-            options: [.skipsHiddenFiles, .skipsPackageDescendants], errorHandler: { _, error in
-                failure = error
-                return false
-            }) else { throw FacetError("无法读取记录库，请检查 records 文件夹是否存在及访问权限。") }
         var items = [Record]()
-        for case let url as URL in files where url.pathExtension.lowercased() == "md" {
-            let path = "records/" + url.pathComponents.suffix(files.level).joined(separator: "/")
+        try records.root.forEachDescendant(keys: keys) { url, relative in
+            guard url.pathExtension.lowercased() == "md" else { return }
+            let path = "records/" + relative
             do {
                 let info = try url.resourceValues(forKeys: keys)
-                guard info.isRegularFile == true, info.isSymbolicLink != true else { continue }
+                guard info.isRegularFile == true, info.isSymbolicLink != true else { return }
                 let source = try String(contentsOf: url, encoding: .utf8)
-                guard source.hasPrefix("---") else { continue }
+                guard source.hasPrefix("---") else { return }
                 let item = try Record(path: path, source: source)
                 if item["slot"] != nil, item["processed_at"] == nil, item.scheduled == nil {
                     hints.append("“\(item.title)”缺少有效的处理时间，请在 Clewline 中更改投递。")
@@ -106,7 +101,6 @@ extension Workspace {
                 items.append(item)
             } catch { hints.append("无法读取记录“\(path)”，请检查文件内容是否完整。") }
         }
-        if let failure { throw failure }
         return items
     }
 }

@@ -316,6 +316,34 @@ struct IndexTests {
         }
     }
 
+    @Test func failedRefreshKeepsPublishedIndex() throws {
+        try withWorkspace { root, db in
+            var index = try Index(workspace: root, databaseURL: db)
+            let path = "agent/wiki/工具.md"
+            let title = try #require(index.documents[path]?.note.title)
+            let links = try index.links(path).outgoing.map(\.path)
+            let target = try #require(links.first)
+            let backlinks = try index.links(target).incoming.map(\.path)
+            let count = index.stats.files
+            try "# 改名\n中途出现的内容".write(to: root.appendingPathComponent(path), atomically: true, encoding: .utf8)
+            let records = root.appendingPathComponent("records")
+            let other = root.appendingPathComponent("暂时移开")
+            try FileManager.default.moveItem(at: records, to: other)
+            #expect(throws: (any Error).self) { try index.refresh() }
+            #expect(index.stats.files == count)
+            #expect(index.documents[path]?.note.title == title)
+            #expect(try index.links(path).outgoing.map(\.path) == links)
+            #expect(try index.links(target).incoming.map(\.path) == backlinks)
+            #expect(try index.search("中途出现的内容", path: path).isEmpty)
+            try FileManager.default.moveItem(at: other, to: records)
+            try index.refresh()
+            #expect(index.documents[path]?.note.title == "改名")
+            #expect(try index.links(path).outgoing.isEmpty)
+            #expect(try !index.links(target).incoming.contains { $0.path == path })
+            #expect(try index.search("中途出现的内容", path: path).first?.path == path)
+        }
+    }
+
     @Test func noteLookupAfterExternalIndexUpdate() throws {
         try withWorkspace { root, db in
             let file = root.appendingPathComponent("agent/LoRA.md")

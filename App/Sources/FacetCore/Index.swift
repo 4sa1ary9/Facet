@@ -118,36 +118,29 @@ public struct Index: Sendable {
                     existing[row["path"]] = row
                 }
                 let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey]
-                var failure: Error?
-                guard let files = FileManager.default.enumerator(at: library.root, includingPropertiesForKeys: Array(keys),
-                    options: [.skipsHiddenFiles, .skipsPackageDescendants], errorHandler: { _, error in
-                        failure = error
-                        return false
-                    }) else { throw FacetError("无法读取库“\(library.id)”的目录，请检查文件夹是否存在及访问权限。") }
-                for case let url as URL in files {
-                    let relative = url.pathComponents.suffix(files.level).joined(separator: "/")
+                try library.root.forEachDescendant(keys: keys) { url, relative in
                     if url.pathExtension.lowercased() != "md" {
                         let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                         guard info.isRegularFile == true || info.isSymbolicLink == true,
-                              rules[library.id]!.contains(where: { $0.matches(relative) }) else { continue }
+                              rules[library.id]!.contains(where: { $0.matches(relative) }) else { return }
                         var actual = relative
                         if info.isSymbolicLink == true {
                             let asset = url.resolvingSymlinksInPath()
                             guard asset.path.hasPrefix(root + "/"),
                                   (try? asset.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
-                                  asset.pathExtension.lowercased() != "md" else { continue }
+                                  asset.pathExtension.lowercased() != "md" else { return }
                             actual = String(asset.path.dropFirst(root.count + 1))
                             guard !actual.split(separator: "/").contains(where: { $0.hasPrefix(".") }),
-                                  rules[library.id]!.contains(where: { $0.matches(actual) }) else { continue }
+                                  rules[library.id]!.contains(where: { $0.matches(actual) }) else { return }
                         }
                         assets[library.id + "/" + relative] = library.id + "/" + actual
-                        continue
+                        return
                     }
                     let info = try url.resourceValues(forKeys: keys)
                     guard info.isRegularFile == true, info.isSymbolicLink != true,
-                          let date = info.contentModificationDate?.timeIntervalSince1970, let size = info.fileSize else { continue }
+                          let date = info.contentModificationDate?.timeIntervalSince1970, let size = info.fileSize else { return }
                     let old = existing.removeValue(forKey: relative)
-                    guard rules[library.id]!.contains(where: { $0.matches(relative) }) else { continue }
+                    guard rules[library.id]!.contains(where: { $0.matches(relative) }) else { return }
                     let note: Note
                     let rowID: Int64
                     if let old, old["modified"] as Double == date, old["size"] as Int == size {
@@ -183,7 +176,6 @@ public struct Index: Sendable {
                     let doc = Document(rowID: rowID, bytes: size, library: library, relative: relative, note: note)
                     docs[doc.path] = doc
                 }
-                if let failure { throw failure }
                 for row in existing.values {
                     try db.execute(sql: "DELETE FROM document WHERE id=?", arguments: [row["id"] as Int64])
                     stats.removed += 1

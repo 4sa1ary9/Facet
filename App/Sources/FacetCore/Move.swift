@@ -93,20 +93,14 @@ extension Index {
             var count = 1
             if directory {
                 count = 0
-                var failure: Error?
                 let keys: Set<URLResourceKey> = [.isSymbolicLinkKey, .isRegularFileKey]
-                guard let files = fm.enumerator(at: from, includingPropertiesForKeys: Array(keys), errorHandler: { _, error in
-                    failure = error
-                    return false
-                }) else { throw FacetError("无法枚举 \(src)") }
-                for case let file as URL in files {
+                try from.forEachDescendant(keys: keys, options: []) { file, _ in
                     let info = try file.resourceValues(forKeys: keys)
                     guard info.isSymbolicLink != true, file.lastPathComponent.lowercased() != ".facet" else {
                         throw FacetError("不能移动符号链接或 .facet：\(file.path)")
                     }
                     if info.isRegularFile == true { count += 1 }
                 }
-                if let failure { throw failure }
             }
             report.count(id, moved: count)
         }

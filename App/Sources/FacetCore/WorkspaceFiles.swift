@@ -6,6 +6,22 @@ extension URL {
         return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : nil
     }
 
+    func forEachDescendant(keys: Set<URLResourceKey>,
+                           options: FileManager.DirectoryEnumerationOptions = [.skipsHiddenFiles, .skipsPackageDescendants],
+                           _ visit: (URL, String) throws -> Void) throws {
+        var failure: Error?
+        guard let files = FileManager.default.enumerator(at: self, includingPropertiesForKeys: Array(keys),
+            options: options, errorHandler: { _, error in
+                failure = error
+                return false
+            }) else { throw FacetError("无法读取目录“\(lastPathComponent)”，请检查文件夹是否存在及访问权限。") }
+        for case let url as URL in files {
+            // 枚举器可能展开 /tmp 等别名，用层级还原相对路径。
+            try visit(url, url.pathComponents.suffix(files.level).joined(separator: "/"))
+        }
+        if let failure { throw failure }
+    }
+
     // 末级尚不存在时 resolvingSymlinksInPath 可能原样返回，必须逐级检查。
     fileprivate func checkedFile(_ path: String) throws -> URL {
         guard !path.hasPrefix("/"), !path.contains("\0") else { throw FacetError.denied }
@@ -85,22 +101,15 @@ extension Workspace {
                 let path = folder + "/" + layer
                 let directory = try file(path)
                 guard FileManager.default.fileExists(atPath: directory.path) else { continue }
-                var failure: Error?
-                guard let items = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: Array(keys),
-                    options: .skipsHiddenFiles, errorHandler: { _, error in
-                        failure = error
-                        return false
-                    }) else { throw FacetError("无法读取原始资料目录 \(path)。") }
-                for case let url as URL in items where url.lastPathComponent != "README.md" {
+                try directory.forEachDescendant(keys: keys, options: .skipsHiddenFiles) { url, relative in
+                    guard url.lastPathComponent != "README.md" else { return }
                     let info = try url.resourceValues(forKeys: keys)
-                    guard info.isRegularFile == true else { continue }
+                    guard info.isRegularFile == true else { return }
                     guard let size = info.fileSize, let date = info.contentModificationDate else {
                         throw FacetError("无法检查原始资料 \(url.lastPathComponent)。")
                     }
-                    let relative = url.pathComponents.suffix(items.level).joined(separator: "/")
                     files[path + "/" + relative] = RawFile(bytes: size, modified: date)
                 }
-                if let failure { throw failure }
             }
         }
         return files

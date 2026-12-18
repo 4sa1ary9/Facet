@@ -1,28 +1,6 @@
 import FacetCore
 import SwiftUI
 
-extension TodayModel {
-    func refreshStudy(_ browser: BrowserModel) {
-        guard let index = browser.index else { learning = nil; return }
-        do {
-            learning = try Learning(index, minutes: minutes, matchNewNotes: true)
-        } catch {
-            learning = nil
-            selectionMessage = error.localizedDescription
-        }
-    }
-
-    func presentMaterial(_ path: String, browser: BrowserModel, finish: Bool = false, pointID: String? = nil) {
-        refreshStudy(browser)
-        guard let learning, let index = browser.index else {
-            browser.message = selectionMessage ?? "请先打开已索引的工作区笔记。"
-            return
-        }
-        do { materials = try learning.material(path, in: index, finish: finish, pointID: pointID) }
-        catch { browser.message = error.localizedDescription }
-    }
-}
-
 struct MaterialSheet: View {
     let request: MaterialRequest
     let model: TodayModel

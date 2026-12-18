@@ -22,7 +22,7 @@ case $command in
     test)
         check_imports App/Sources/FacetCore 6 Foundation os NaturalLanguage GRDB Yams FSRS
         check_imports App/Sources/FacetCLI 6 Foundation FacetCore ArgumentParser MCP
-        check_imports App/Sources/FacetApp 6 Foundation SwiftUI AppKit CoreServices EventKit ServiceManagement FacetCore FloCore FloKit
+        check_imports App/Sources/FacetApp 6 Foundation Observation SwiftUI AppKit CoreServices EventKit ServiceManagement FacetCore FloCore FloKit
         check_imports App/Vendor/flo-state/Sources/FloCore 5 Foundation JavaScriptCore
         check_imports App/Vendor/flo-state/Sources/FloKit 5 Foundation AppKit Quartz WebKit ImageIO UniformTypeIdentifiers CoreText FloCore
         if [[ "$sdk" == /Library/Developer/CommandLineTools/* ]]; then

@@ -33,11 +33,9 @@ struct WorkspaceView: View {
         NavigationSplitView {
             VStack(spacing: 0) {
                 if model.agentPage {
-                    List(today.presets, selection: Binding<String?>(get: { today.presetID }, set: { id in
-                        guard let id, id != today.presetID else { return }
-                        today.newChat()
-                        today.presetID = id
-                    })) { role in Label(role.name, systemImage: role.icon).tag(role.id) }
+                    List(today.presets, selection: Binding(get: { today.presetID }, set: today.selectPreset)) { role in
+                        Label(role.name, systemImage: role.icon).tag(role.id)
+                    }
                     .disabled(today.busy)
                     Button("重新加载预设") { today.loadPresets() }.disabled(today.busy).padding()
                 } else {

@@ -1,0 +1,341 @@
+import AppKit
+import FacetCore
+import Observation
+
+struct Turn: Identifiable {
+    let id = UUID()
+    let prompt, reply: String
+    let links: [ResolvedLink]
+}
+
+enum Proposal {
+    case reading([ReadingPlan.Pick], String, String?)
+    case study(StudyAdvice, String)
+    case reminders([String], String)
+}
+
+@Observable @MainActor
+final class TodayModel {
+    let root = URL(expandingTildeIn: ProcessInfo.processInfo.environment["FACET_WORKSPACE"] ?? Workspace.defaultPath)
+    private(set) var inbox = Inbox()
+    private(set) var names = [String: String]()
+    private(set) var run: ProcessingRun?
+    var busy: Bool { run != nil }
+    var selectionMessage: String?
+    private(set) var learning: Learning?
+    var minutes = UserDefaults.standard.object(forKey: "studyMinutes") as? Int ?? Learning.defaultMinutes {
+        didSet { UserDefaults.standard.set(minutes, forKey: "studyMinutes") }
+    }
+    var materials: MaterialRequest?
+    private(set) var presets = [AgentPreset]()
+    private(set) var presetID = "ask"
+    var draft = ""
+    private(set) var conversation = [Turn]()
+    private(set) var pending: Proposal?
+    private(set) var session: String?
+    var agent = UserDefaults.standard.string(forKey: "agent").flatMap(RecordAgent.init) {
+        didSet { UserDefaults.standard.set(agent?.rawValue, forKey: "agent") }
+    }
+    var models = UserDefaults.standard.dictionary(forKey: "agentModels") as? [String: String] ?? [:] {
+        didSet { UserDefaults.standard.set(models, forKey: "agentModels") }
+    }
+    var wish = ""
+    var tomorrow = true
+    var plan: ReadingPlan? { learning?.plan }
+    private(set) var active: String?
+    private(set) var message: String?
+    private var timer: Timer?
+    private var refreshing = false
+    private var queuedRefresh: [String]?
+    private var automatic: Bool { UserDefaults.standard.bool(forKey: DefaultsKey.automatic) }
+
+    // 启动时就开始按时处理投递，不依赖控制台是否打开。
+    func start() {
+        guard timer == nil else { refresh(); return }
+        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
+            Task { @MainActor in self.tick() }
+        }
+        loadPresets()
+        tick()
+    }
+
+    // 只在有到期投递时自动处理，避免每分钟覆盖控制台上的提示。
+    func tick() {
+        if automatic, inbox.pending.contains(where: { $0.scheduled.map { $0 <= .now } ?? false }) { process() } else { refresh() }
+    }
+
+    func refresh(hints: [String] = []) {
+        guard !refreshing else {
+            queuedRefresh = (queuedRefresh ?? []) + hints
+            return
+        }
+        refreshing = true
+        Task {
+            defer {
+                refreshing = false
+                if let pending = queuedRefresh {
+                    queuedRefresh = nil
+                    refresh(hints: pending)
+                }
+            }
+            do {
+                let (agent, _) = choice(recordsPreset)
+                let (snapshot, slots) = try await Task.detached(priority: .utility) { [root] in
+                    struct Slot: Decodable { let id, name: String }
+                    let url = URL.applicationSupportDirectory.appendingPathComponent("Clewline/slots.json")
+                    let slots = (try? JSONDecoder().decode([Slot].self, from: Data(contentsOf: url))) ?? []
+                    let names = Dictionary(slots.map { ($0.id, $0.name) }, uniquingKeysWith: { _, last in last })
+                    return (try Workspace(root).inbox(agent: agent), names)
+                }.value
+                inbox = snapshot
+                names = slots
+                for hint in hints where !inbox.hints.contains(hint) { inbox.hints.append(hint) }
+            } catch { message = error.localizedDescription }
+        }
+    }
+
+    func process() {
+        guard !busy else { return }
+        let (agent, model) = choice(recordsPreset)
+        selectionMessage = nil
+        let current = ProcessingRun()
+        run = current
+        message = nil
+        refresh()
+        Task {
+            var hints = [String]()
+            var summary = ""
+            do {
+                (hints, summary) = try await Task.detached(priority: .utility) { [root] in
+                    var results = [String]()
+                    var issues = [String]()
+                    let hints = try current.process(Workspace(root), agent: agent, model: model) { path in
+                        Task { @MainActor in
+                            guard self.run === current else { return }
+                            self.active = path
+                            if !self.inbox.pending.contains(where: { $0.path == path }) { self.refresh() }
+                        }
+                    } report: { result in
+                        results.append(result.path + " · " + (result.error ?? result.result ?? "待处理"))
+                        if result.status == .check, let error = result.error { issues.append(error) }
+                        Task { @MainActor in
+                            guard self.run === current else { return }
+                            self.inbox.pending.removeAll { $0.path == result.path && result.status != .pending }
+                        }
+                    }
+                    return (hints + issues, (results + hints).joined(separator: "\n"))
+                }.value
+            } catch { summary = error.localizedDescription }
+            selectionMessage = current.cancelled ? "已取消处理，请核对已生成的内容。" : summary.isEmpty ? "没有到期投递。" : summary
+            active = nil
+            run = nil
+            refresh(hints: hints)
+        }
+    }
+
+    func openResult(_ result: String) {
+        Task {
+            do {
+                let path = try await Task.detached(priority: .userInitiated) { [root] in
+                    try Index(workspace: root).resultPath(result)
+                }.value
+                open(path)
+            } catch { message = Copy.openFailed }
+        }
+    }
+
+    var openNote: ((URL) -> Void)?
+
+    func open(_ path: String) {
+        do {
+            guard path.lowercased().hasSuffix(".md") else { throw FacetError(Copy.openFailed) }
+            let file = try Workspace(root).file(path)
+            if path.hasPrefix(".facet/") {
+                if !NSWorkspace.shared.open(file) { message = Copy.openFailed }
+            } else { openNote?(file) }
+        } catch { message = Copy.openFailed }
+    }
+
+    func resolve(_ path: String, result: String) {
+        do {
+            try Workspace(root).resolve(path, result: result)
+            refresh()
+        } catch { message = error.localizedDescription }
+    }
+
+    func finish(_ item: ReadingItem) {
+        do {
+            try Workspace(root).finishReading(item)
+            refresh()
+        } catch { message = error.localizedDescription }
+    }
+}
+
+extension TodayModel {
+    func refreshStudy(_ browser: BrowserModel) {
+        guard let index = browser.index else { learning = nil; return }
+        do {
+            learning = try Learning(index, minutes: minutes, matchNewNotes: true)
+        } catch {
+            learning = nil
+            selectionMessage = error.localizedDescription
+        }
+    }
+
+    func presentMaterial(_ path: String, browser: BrowserModel, finish: Bool = false, pointID: String? = nil) {
+        refreshStudy(browser)
+        guard let learning, let index = browser.index else {
+            browser.message = selectionMessage ?? "请先打开已索引的工作区笔记。"
+            return
+        }
+        do { materials = try learning.material(path, in: index, finish: finish, pointID: pointID) }
+        catch { browser.message = error.localizedDescription }
+    }
+}
+
+extension TodayModel {
+    var preset: AgentPreset? { presets.first { $0.id == presetID } }
+    var recordsPreset: AgentPreset? { presets.first { $0.output == .records } }
+
+    func loadPresets() {
+        guard !busy else { return }
+        do {
+            let previous = preset
+            let records = recordsPreset
+            presets = try Workspace(root).presets()
+            if preset == nil { presetID = "ask" }
+            if previous != preset { newChat() }
+            if let records, records.agent != recordsPreset?.agent { refresh() }
+        } catch { selectionMessage = error.localizedDescription }
+    }
+
+    func choice(_ preset: AgentPreset?) -> (RecordAgent, String) {
+        let backend = agent ?? preset?.agent ?? .claude
+        let model = models[backend.rawValue] ?? ""
+        return (backend, model.isEmpty && backend == preset?.agent ? preset?.model ?? "" : model)
+    }
+
+    private var sessionKey: String {
+        let (backend, model) = choice(preset)
+        return "lastSession:\(root.path):\(presetID):\(backend.rawValue):\(model)"
+    }
+
+    var lastSession: String? { UserDefaults.standard.string(forKey: sessionKey) }
+
+    func selectPreset(_ id: String?) {
+        guard !busy, let id, id != presetID else { return }
+        presetID = id
+        newChat()
+    }
+
+    func discardProposal() {
+        pending = nil
+        selectionMessage = nil
+    }
+
+    func newChat(resuming id: String? = nil) {
+        discardProposal()
+        session = id
+        conversation.removeAll()
+        if id != nil { selectionMessage = "下一条消息将续接上次会话。" }
+    }
+
+    func send(_ role: AgentPreset, browser: BrowserModel, instruction: String = "", context: String = "", next: Bool = false) {
+        guard !busy else { return }
+        selectPreset(role.id)
+        pending = nil
+        if role.output == .records { process(); return }
+        if role.output == .study || role.output == .picks { refreshStudy(browser) }
+        let index = browser.index
+        let learning = self.learning
+        if (role.output == .study || role.output == .picks) && learning == nil {
+            selectionMessage = selectionMessage ?? "正在准备索引，请稍后重试。"
+            return
+        }
+        let (agent, model) = choice(role)
+        let current = ProcessingRun()
+        let date = next ? localDay(Calendar.current.date(byAdding: .day, value: 1, to: .now)!) : localDay(.now)
+        let input = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        let request = (input.isEmpty ? role.name : input) + context
+        let origin = browser.path
+        let recent = browser.recent
+        let key = sessionKey
+        let previous = role.output == .text ? session : nil
+        run = current
+        selectionMessage = "\(agent.name) · \(role.name)…"
+        Task {
+            defer { run = nil }
+            do {
+                if role.output == .picks, let plan = learning?.plan {
+                    let wish = input.isEmpty ? nil : input
+                    let valid = try await Task.detached(priority: .userInitiated) {
+                        let picks = try plan.suggest(using: current, agent: agent, recent: recent, wish: wish, day: date, model: model, preset: role)
+                        return plan.validPicks(picks, day: date)
+                    }.value
+                    guard !current.cancelled else { throw CancellationError() }
+                    guard !valid.isEmpty else { throw FacetError("没有符合要求的新文档。") }
+                    pending = .reading(valid, date, wish)
+                    selectionMessage = "建议安排在 \(date)"
+                    return
+                }
+                var prompt = request
+                if role.output == .reminders {
+                    prompt += "\n" + (try await agendaContext())
+                    prompt += "\n仅返回 JSON {\"reminders\":[\"新增待办标题\"]}，最多十条，今天到期。"
+                }
+                let response = try await Task.detached(priority: .userInitiated) { [prompt, root] in
+                    var prompt = prompt
+                    if role.output == .study, let learning, let index { prompt += "\n" + (try index.studyPrompt(learning)) }
+                    return try current.ask(agent, workspace: root, preset: role, prompt: prompt, model: model, session: previous)
+                }.value
+                guard !current.cancelled else { throw CancellationError() }
+                selectionMessage = nil
+                switch role.output {
+                case .study:
+                    let advice = try response.decode(StudyAdvice.self)
+                    guard let learning else { throw FacetError("学习计划不可用。") }
+                    try advice.validate(learning)
+                    pending = .study(advice, date)
+                case .reminders:
+                    let tasks = try response.decode(ReminderAdvice.self)
+                    try tasks.validate()
+                    if tasks.reminders.isEmpty { selectionMessage = "没有建议新增的待办。" }
+                    else { pending = .reminders(tasks.reminders, date) }
+                case .text:
+                    session = response.session
+                    UserDefaults.standard.set(session, forKey: key)
+                    if session == nil { selectionMessage = "没有收到会话 ID，下次将新开会话。" }
+                    conversation.append(Turn(prompt: request, reply: response.text, links: index?.citations(response.text, from: origin) ?? []))
+                case .picks, .records: break
+                }
+            } catch {
+                selectionMessage = current.cancelled ? "已取消调用。" : error.localizedDescription
+            }
+        }
+    }
+
+    func confirm(_ proposal: Proposal, browser: BrowserModel) {
+        do {
+            switch proposal {
+            case let .reading(picks, date, wish):
+                refreshStudy(browser)
+                guard var plan else { return }
+                guard date >= localDay(.now) else { throw FacetError("日期已过，请重新选文。") }
+                selectionMessage = try plan.add(picks, day: date, wish: wish).message
+                self.wish = ""
+            case let .study(advice, day):
+                guard day == localDay(.now) else { throw FacetError("日期已过，请重新规划。") }
+                refreshStudy(browser)
+                guard let learning else { return }
+                try learning.confirm(advice)
+                selectionMessage = "已将自测题和重点加入今日学习。"
+            case let .reminders(titles, day):
+                guard day == localDay(.now) else { throw FacetError("日期已过，请重新规划。") }
+                try addReminders(titles)
+                selectionMessage = "已添加 \(titles.count) 条提醒事项。"
+            }
+            pending = nil
+            refreshStudy(browser)
+        } catch { selectionMessage = error.localizedDescription }
+    }
+}

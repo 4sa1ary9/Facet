@@ -11,7 +11,7 @@ flowchart LR
     app[FacetApp] --> core[FacetCore]
     cli["FacetCLI · facet / MCP"] --> core
     cli --> transport["ArgumentParser / MCP SDK"]
-    app --> mac["SwiftUI / AppKit / CoreServices / EventKit / ServiceManagement"]
+    app --> mac["SwiftUI / AppKit / Observation / CoreServices / EventKit / ServiceManagement"]
     app --> kit[FloKit]
     app --> flo[FloCore]
     kit --> flo
@@ -35,7 +35,7 @@ flowchart LR
 | 稍后读与阅读计划 | `Reading.swift` 原位勾选速记链接，`ReadingPlan` 按文档重放安排和回访 | 控制台、today、选文 | ProcessingTests、ReadingPlanTests |
 | 知识点与预算 | Catalog 识别卡片，`Learning` 安排阅读与复习，Scheduling 调用 FSRS，StudyMaterials 确认读完与暂存 | 控制台、学习建议和评分，规则见 [学习设计](AGENT_LEARNING.md) | LearningTests、SchedulingTests |
 | 预设、进程与建议 | `AgentPreset` 读角色，RecordAgent 解释四家 CLI，AgentProcess 中的 `ProcessingRun` 持有进程和取消信号 | 投递与主动对话共用进程通道，消费方校验结构化答复 | AgentTests、ProcessingTests、ReadingPlanTests 的 fake-agent |
-| 桌面入口 | FacetApp 管窗口与命令，WorkspaceView 组合侧栏、编辑器和选择器，TodayView 组合控制台 | 主题在 NoteTheme，排版在 ReadingStyle，系统日历和提醒事项在 AgendaView | 编译、打包与本机交互 |
+| 桌面入口 | FacetApp 管窗口与命令，WorkspaceView 组合侧栏、编辑器和选择器，TodayView 组合控制台，TodayModel 持有交互状态和 Agent 任务 | 主题在 NoteTheme，排版在 ReadingStyle，系统日历和提醒事项在 AgendaView | 编译、打包与本机交互 |
 
 ## 状态所有权
 
@@ -72,3 +72,4 @@ flowchart LR
 20. **声明工具时绑定具体查询。** `MCPCommand.makeServer` 在固定范围内注册，字段表同时决定可接受的参数名，Decodable 输入类型约束必填项和类型。转换错误与索引读取错误分开处理，避免对外返回本地文件错误细节。
 21. **界面偏好留在 App。** 主题和侧栏的跨视图偏好由 SwiftUI DynamicProperty 读取。排版在 BrowserModel 保留一份 ReadingStyle，写回原有键。启动等非视图入口通过 DefaultsKey 读取同一配置。
 22. **界面一次只发起一个 Agent 任务。** `TodayModel.run` 是当前进程的唯一所有者，完成前不能切换预设。自由会话按请求开始时的工作区、预设、后端和模型保存，投递始终取 records 预设对应的选择。
+23. **在模型中完成状态转换。** 选择预设、重置会话和放弃建议各有一个入口。窗口与侧栏负责传入意图，不能替换运行句柄或直接覆盖学习、投递快照。

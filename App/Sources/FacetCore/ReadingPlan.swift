@@ -20,7 +20,7 @@ package struct PlannedReading: LogEvent, Sendable {
 }
 
 package struct ReadingPlan: Sendable {
-    private let workspace: Workspace
+    let workspace: Workspace
     // 日志和 Agent 用磁盘路径，编辑器用库 ID。两者未必相同。
     package let targets: [String: String]
     private(set) var completed = [PlannedReading]()
@@ -82,10 +82,6 @@ package struct ReadingPlan: Sendable {
         case .add, .matched: throw FacetError.denied
         }
         try save([event], points: points)
-    }
-
-    package mutating func finish(_ item: PlannedReading, learned: Set<String>, at: Date = .now) throws {
-        try change(item, to: .done, points: learned.sorted().map { PointEvent(type: .learn, at: at, id: $0, minutes: 0) }, at: at)
     }
 
     package mutating func matchNewNotes(at: Date = .now) throws {

@@ -33,7 +33,7 @@ flowchart LR
 | 投递 | `Record` 解析并保留原文，`Workspace.inbox` 发现记录，`ProcessingRun.process` 执行并回写 | Clewline 管理投递，App 和 process 共用处理锁 | ProcessingTests |
 | 决策 | `Workspace.review` 追加事件，`reviews` 重放，`Index.recall` 只搜范围内原记录 | DecisionView、inbox、recall | ProcessingTests |
 | 稍后读与阅读计划 | `Reading.swift` 原位勾选速记链接，`ReadingPlan` 按文档重放安排和回访 | 控制台、today、选文 | ProcessingTests、ReadingPlanTests |
-| 知识点与预算 | Catalog 识别卡片，`Learning` 合并事件并安排阅读与复习，Scheduling 调用 FSRS | 控制台、学习建议和评分，规则见 [学习设计](AGENT_LEARNING.md) | LearningTests、SchedulingTests |
+| 知识点与预算 | Catalog 识别卡片，`Learning` 安排阅读与复习，Scheduling 调用 FSRS，StudyMaterials 确认读完与暂存 | 控制台、学习建议和评分，规则见 [学习设计](AGENT_LEARNING.md) | LearningTests、SchedulingTests |
 | 预设、进程与建议 | `AgentPreset` 读角色，`RecordAgent` 解释四家 CLI，`ProcessingRun` 持有进程和取消信号 | 投递与主动对话共用进程通道，消费方校验结构化答复 | LearningTests、ProcessingTests、ReadingPlanTests 的 fake-agent |
 | 桌面入口 | FacetApp 管窗口与命令，WorkspaceView 组合侧栏、编辑器和选择器，TodayView 组合控制台 | 主题在 NoteTheme，排版在 ReadingStyle，系统日历和提醒事项在 AgendaView | 编译、打包与本机交互 |
 
@@ -61,3 +61,4 @@ flowchart LR
 9. **预演与执行共享计划。** 路径投影、链接目标与 UTF-16 原文区间分开处理。`MovePlan` 只有验证通过才可构造，`apply` 成功后才标记 applied。保留逐文件原子替换与原有 CLI 统计。
 10. **日志按用途读取。** `LogEvent.Kind` 声明磁盘上的 type，`WorkspaceLog` 按选择读取，先按月、文件和行处理，再按时间稳定排序。读完和知识点事件同批追加。只读的 `today` 不配对新笔记，控制台刷新显式开启配对。
 11. **历史与预算分开计算。** 历史重放负责同日去重、已用分钟、暂存与到期日。排期只依赖本次学习快照，先放入阅读和复习，再按主题选新内容。FSRS 的移植差异只在 `Scheduling.swift` 校正。
+12. **先选择，再用最新快照确认。** 材料请求保留原选项与关联安排，Core 只提交用户勾选的差异。已安排的阅读承担整份费用，随同提交的评分或学过事件计零分钟。

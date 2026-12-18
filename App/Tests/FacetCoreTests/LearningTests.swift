@@ -66,7 +66,7 @@ struct LearningTests {
             let first = try day(0)
             #expect(first.points["cv-crack:skeleton"] != nil)
             #expect(first.points["artificial-intelligence:career/qbank.md#^q-cache"]?.line == 2)
-            try first.pin(note, to: model, enabled: true, at: start)
+            try first.updatePins(note, from: [], to: [model], at: start)
             try first.learn([model], at: start)
             try first.learn([model], at: start)
             let today = try day(0)
@@ -81,7 +81,7 @@ struct LearningTests {
             let later = try day(4)
             #expect(later.selected.filter { $0.id == model }.count == 1)
             #expect(later.selected.first?.forgot == true)
-            try later.pin(note, to: model, enabled: false, at: start + 4 * 86400)
+            try later.updatePins(note, from: [model], to: [], at: start + 4 * 86400)
             try later.rate(model, grade: 4, at: start + 4 * 86400)
             let result = try day(5)
             let card = try #require(replay([(start + 86400, .again), (start + 4 * 86400, .easy)]))
@@ -168,6 +168,37 @@ struct LearningTests {
         }
     }
 
+    @Test func confirmingMaterialsChecksAllChoicesBeforeAppending() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            var plan = try ReadingPlan(index)
+            _ = try plan.add([.init(path: note, reason: "重读")], day: localDay(start), wish: nil, at: start)
+            let first = try Learning(index, at: start)
+            let pin = try first.material(note, in: index, finish: false)
+            #expect(pin.initial.isEmpty)
+            let own = "agent:wiki/工具.md"
+            #expect(try first.material(note, in: index, finish: true).initial == [own, model])
+            #expect(throws: FacetError.self) {
+                try first.confirm(pin, chosen: [model, "unknown"], at: start)
+            }
+            #expect(try WorkspaceLog(index.workspace, for: .study).points.isEmpty)
+            try first.confirm(pin, chosen: [model, "cv-crack:skeleton"], at: start)
+            let study = try Learning(index, at: start)
+            #expect(try study.material(note, in: index, finish: false).initial == [model, "cv-crack:skeleton"])
+            #expect(try study.material(note, in: index, finish: true, pointID: own).initial == [own])
+            let finish = try study.material(note, in: index, finish: true)
+            #expect(finish.initial == [own, model, "cv-crack:skeleton"])
+            #expect(throws: FacetError.self) { try study.confirm(finish, chosen: ["unknown"], at: start) }
+            #expect(try ReadingPlan(index).items.map(\.path) == [note])
+            try study.confirm(finish, chosen: finish.initial, at: start)
+            let done = try Learning(index, at: start)
+            #expect(done.plan.items.isEmpty)
+            #expect(done.spent == 8 && done.history[done.day] == finish.initial)
+            #expect(throws: FacetError.self) { try done.confirm(finish, chosen: finish.initial, at: start) }
+            #expect(try Learning(index, at: start).spent == 8)
+        }
+    }
+
     @Test func questionsShareTheirLargeDocumentSlot() throws {
         try withWorkspace { root, db in
             let article = String(repeating: "题", count: 4000) + "\n\n第一问 ^q-one\n\n第二问 ^q-two\n"
@@ -190,7 +221,7 @@ struct LearningTests {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)
             let study = try Learning(index)
-            try study.pin(note, to: model, enabled: true)
+            try study.updatePins(note, from: [], to: [model])
             try study.learn([model])
             _ = try index.move([("llm/wiki/模型 A.md", "llm/wiki/改名.md"), (note, "agent/wiki/新工具.md")], apply: true)
             let next = try Index(workspace: root, databaseURL: db)

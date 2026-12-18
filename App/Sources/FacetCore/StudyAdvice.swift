@@ -25,6 +25,20 @@ package struct StudyAdvice: Decodable, Sendable {
     }
 }
 
+extension Learning {
+    package func confirm(_ advice: StudyAdvice, at: Date = .now) throws {
+        guard day == localDay(at) else { throw FacetError("日期已过，请重新规划。") }
+        try advice.validate(self)
+        let events: [PointEvent] = advice.items.flatMap { group in
+            group.ids.map { id in
+                PointEvent(type: .plan, at: at, id: id,
+                           advice: .init(question: group.question, keyPoints: group.keyPoints))
+            }
+        }
+        try plan.workspace.appendLog(events)
+    }
+}
+
 extension Index {
     package func studyPrompt(_ learning: Learning) throws -> String {
         struct Candidate: Encodable {

@@ -1,13 +1,6 @@
 import FacetCore
 import SwiftUI
 
-struct MaterialRequest: Identifiable {
-    let id: String
-    let finish: Bool
-    let item: PlannedReading?
-    let pointID: String?
-}
-
 extension TodayModel {
     func refreshStudy(_ browser: BrowserModel) {
         guard let index = browser.index else { learning = nil; return }
@@ -21,13 +14,12 @@ extension TodayModel {
 
     func presentMaterial(_ path: String, browser: BrowserModel, finish: Bool = false, pointID: String? = nil) {
         refreshStudy(browser)
-        guard let learning, learning.paths.contains(path) else {
-            browser.message = "请先打开已索引的工作区笔记。"
+        guard let learning, let index = browser.index else {
+            browser.message = selectionMessage ?? "请先打开已索引的工作区笔记。"
             return
         }
-        let item = learning.reading.first { plan?.targets[$0.path] == path }
-            ?? learning.selected.first { $0.path == path && $0.assignment != nil }?.assignment
-        materials = MaterialRequest(id: path, finish: finish, item: item, pointID: pointID)
+        do { materials = try learning.material(path, in: index, finish: finish, pointID: pointID) }
+        catch { browser.message = error.localizedDescription }
     }
 }
 
@@ -38,7 +30,6 @@ struct MaterialSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
     @State private var chosen = Set<String>()
-    @State private var initial = Set<String>()
     @State private var error: String?
 
     var body: some View {
@@ -49,7 +40,7 @@ struct MaterialSheet: View {
             if let study = model.learning {
                 let points = study.points.values.filter {
                     search.isEmpty || ($0.title + $0.path).localizedCaseInsensitiveContains(search)
-                }.sorted { (initial.contains($0.id) ? 0 : 1, $0.id) < (initial.contains($1.id) ? 0 : 1, $1.id) }
+                }.sorted { (request.initial.contains($0.id) ? 0 : 1, $0.id) < (request.initial.contains($1.id) ? 0 : 1, $1.id) }
                 List(points) { point in
                     Toggle(isOn: Binding(get: { chosen.contains(point.id) }, set: { enabled in
                         if enabled { chosen.insert(point.id) } else { chosen.remove(point.id) }
@@ -70,33 +61,14 @@ struct MaterialSheet: View {
             }
         }
         .frame(width: 480, height: 480).padding()
-        .onAppear {
-            guard let study = model.learning else { return }
-            let links = (try? browser.index?.links(request.id).outgoing) ?? []
-            for point in study.points.values {
-                let pinned = point.pins.contains(request.id)
-                let referenced = point.line == nil && links.contains { $0.path == point.path }
-                let suggested = request.pointID.map { $0 == point.id } ?? ((point.path == request.id && point.line == nil) || pinned || referenced)
-                if request.finish ? suggested : pinned { chosen.insert(point.id) }
-            }
-            initial = chosen
-        }
+        .onAppear { chosen = request.initial }
     }
 
     private func save() {
         model.refreshStudy(browser)
-        guard let study = model.learning, var plan = model.plan else { error = model.selectionMessage; return }
+        guard let study = model.learning else { error = model.selectionMessage; return }
         do {
-            if request.finish {
-                if let item = request.item {
-                    guard chosen.allSatisfy({ study.points[$0] != nil }) else { throw FacetError("知识点已变更，请重新选择。") }
-                    try plan.finish(item, learned: chosen.subtracting(study.history[study.day] ?? []))
-                } else { try study.learn(chosen) }
-            } else {
-                for id in chosen.symmetricDifference(initial) {
-                    try study.pin(request.id, to: id, enabled: chosen.contains(id))
-                }
-            }
+            try study.confirm(request, chosen: chosen)
             model.refreshStudy(browser)
             dismiss()
         } catch { self.error = error.localizedDescription }
@@ -133,8 +105,8 @@ struct ReadingSection: View {
                 }.disabled(model.busy || model.plan == nil)
             }.padding(.vertical, 12).selectionDisabled()
             if let study = model.learning {
-                let reviews = study.selected.filter { $0.due != nil }
-                let fresh = study.selected.filter { $0.due == nil }
+                let reviews = study.reviews
+                let fresh = study.fresh
                 if !reviews.isEmpty { Text("待复习").font(.headline).padding(.top, 8).selectionDisabled(); points(reviews) }
                 if !study.reading.isEmpty { Text("继续读").font(.headline).padding(.top, 8).selectionDisabled(); rows(study.reading, scheduled: true) }
                 if !fresh.isEmpty { Text("新知识").font(.headline).padding(.top, 8).selectionDisabled(); points(fresh) }
@@ -142,8 +114,7 @@ struct ReadingSection: View {
                     Text("\(study.deferred) 项暂未排入，后续优先安排。").foregroundStyle(.secondary)
                 }
                 if study.planned == 0 { Text("今天没有更多安排。").foregroundStyle(.secondary) }
-                let arranged = Set((study.reading + study.selected.compactMap(\.assignment)).map(\.path))
-                let later = model.plan?.items.filter { !arranged.contains($0.path) } ?? []
+                let later = study.later
                 if !later.isEmpty {
                     DisclosureGroup("后续阅读 · \(later.count)") { rows(later, scheduled: false) }
                 }
@@ -289,7 +260,7 @@ private struct StudyRow: View {
                             Spacer()
                             Button("解除关联") {
                                 do {
-                                    try model.learning?.pin(path, to: point.id, enabled: false)
+                                    try model.learning?.updatePins(path, from: [point.id], to: [])
                                     model.refreshStudy(browser)
                                 } catch { browser.message = error.localizedDescription }
                             }

@@ -89,7 +89,7 @@ struct TodayView: View {
                 Text(now, format: .dateTime.month().day().weekday(.wide))
                     .font(.title.bold()).environment(\.locale, Locale(identifier: "zh_CN"))
                 if let study = model.learning {
-                    let reviews = study.selected.filter { $0.due != nil }.count
+                    let reviews = study.reviews.count
                     Text("待复习 \(reviews) · 继续读 \(study.reading.count) · 新知识 \(study.selected.count - reviews)")
                         .foregroundStyle(.secondary).font(.callout).monospacedDigit()
                 }

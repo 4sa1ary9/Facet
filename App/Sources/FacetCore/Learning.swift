@@ -60,9 +60,16 @@ package struct Learning: Sendable {
     package private(set) var deferred = 0
     package private(set) var spent = 0
     package private(set) var planned = 0
-    private let workspace: Workspace
     package let plan: ReadingPlan
     package let paths: Set<String>
+
+    package var reviews: [StudyPoint] { selected.filter { $0.due != nil } }
+    package var fresh: [StudyPoint] { selected.filter { $0.due == nil } }
+    var assignments: [PlannedReading] { reading + selected.compactMap(\.assignment) }
+    package var later: [PlannedReading] {
+        let scheduled = Set(assignments.map(\.path))
+        return plan.items.filter { !scheduled.contains($0.path) }
+    }
 
     package static let defaultMinutes = 45
 
@@ -73,7 +80,6 @@ package struct Learning: Sendable {
         day = localDay(at)
         budget = max(0, minutes)
         self.plan = plan
-        workspace = index.workspace
         paths = Set(plan.targets.values)
         var large = Set<String>()
         for path in paths.sorted() {
@@ -205,42 +211,21 @@ package struct Learning: Sendable {
         }
     }
 
-    package func confirm(_ advice: StudyAdvice, at: Date = .now) throws {
-        guard day == localDay(at) else { throw FacetError("日期已过，请重新规划。") }
-        try advice.validate(self)
-        let events: [PointEvent] = advice.items.flatMap { group in
-            group.ids.map { id in
-                PointEvent(type: .plan, at: at, id: id,
-                           advice: .init(question: group.question, keyPoints: group.keyPoints))
-            }
-        }
-        try workspace.appendLog(events)
-    }
-
-    package func pin(_ path: String, to id: String, enabled: Bool, at: Date = .now) throws {
-        guard paths.contains(path), points[id] != nil else { throw FacetError.denied }
-        try workspace.appendLog([PointEvent(type: enabled ? .pin : .unpin, at: at,
-                                            id: id, material: path)])
-    }
-
-    package func learn(_ ids: Set<String>, at: Date = .now) throws {
-        guard day == localDay(at), ids.allSatisfy({ points[$0] != nil }) else { throw FacetError.denied }
-        let events = ids.subtracting(history[day] ?? []).sorted().map { id in
-            let cost = selected.first { $0.id == id }?.minutes
-            return PointEvent(type: .learn, at: at, id: id, minutes: cost ?? 5)
-        }
-        try workspace.appendLog(events)
-    }
-
     package func rate(_ id: String, grade: Int, at: Date = .now) throws {
         guard day == localDay(at), let item = selected.first(where: { $0.id == id }), item.due != nil,
               let rating = Rating(rawValue: grade) else { throw FacetError.denied }
         let event = PointEvent(type: .review, at: at, id: id, rating: rating,
                                minutes: item.assignment == nil ? item.minutes : 0)
-        if let assignment = item.assignment {
+        try record([event], finishing: item.assignment, at: at)
+    }
+
+    func record(_ events: [PointEvent], finishing item: PlannedReading?, at: Date) throws {
+        if let item {
             var plan = plan
-            try plan.change(assignment, to: .done, points: [event], at: at)
-        } else { try workspace.appendLog([event]) }
+            try plan.change(item, to: .done, points: events, at: at)
+        } else {
+            try plan.workspace.appendLog(events)
+        }
     }
 }
 

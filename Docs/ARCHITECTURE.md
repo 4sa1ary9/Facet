@@ -69,3 +69,4 @@ flowchart LR
 17. **一次调用只持有一个活跃进程组。** `AgentCommand` 构造器只对 RecordAgent 所在文件开放。启动和 PID 登记在同一把锁内完成。允许顺序续接，禁止重入覆盖，异常退出也要等待输入写入结束并回收子进程。
 18. **在传输边界验证协议。** CLI 测试以只读 fixture 和库外缓存启动与实际命令相同的服务器。SDK 内存传输只替换 stdio。Core 测试不依赖 MCP、ArgumentParser 或可执行目标。
 19. **查询规则属于 Core。** `QueryLimits` 管理条数与页长，`Index.list` 用枚举穷举列表类别，接口仍接收字符串。可执行程序只翻译为选项和 MCP schema。`FACET_WORKSPACE` 仍只影响 App，CLI 使用显式参数。
+20. **声明工具时绑定具体查询。** `MCPCommand.makeServer` 在固定范围内注册，字段表同时决定可接受的参数名，Decodable 输入类型约束必填项和类型。转换错误与索引读取错误分开处理，避免对外返回本地文件错误细节。

@@ -30,19 +30,31 @@ struct ToolTests {
             let schema = try #require(tool.inputSchema.objectValue)
             #expect(schema["additionalProperties"] == false)
             let fields = try #require(schema["properties"]?.objectValue)
+            #expect(fields["scope"] == nil)
+            if ["read", "outline", "links"].contains(tool.name) {
+                #expect(schema["required"] == ["path"])
+                let missing = try await client.callTool(name: tool.name, arguments: [:])
+                #expect(missing.isError)
+            }
             if tool.name == "search" || tool.name == "recall" {
                 #expect(schema["required"] == ["query"])
+                let missing = try await client.callTool(name: tool.name, arguments: [:])
+                #expect(missing.isError)
                 let limit = try #require(fields["limit"]?.objectValue)
                 #expect(limit["minimum"] == 1)
                 #expect(limit["maximum"] == 100)
                 #expect(limit["default"] == 10)
             } else if tool.name == "list" {
+                #expect(fields["filter"]?.objectValue?["default"] == "libraries")
                 #expect(fields["filter"]?.objectValue?["enum"] == ["libraries", "documents", "papers", "wiki", "cards"])
             }
         }
         let denied = try await client.callTool(name: "read", arguments: ["path": "agent/索引.md"])
         #expect(denied.isError)
-        for invalid: [String: Value] in [[:], ["query": 7], ["query": "工具", "limit": 101], ["query": "工具", "library": "agent"]] {
+        for invalid: [String: Value] in [
+            ["query": 7], ["query": "工具", "limit": "1"], ["query": "工具", "limit": 101],
+            ["query": "工具", "library": "agent"], ["query": "工具", "scope": "agent"], ["query": "工具", "block": "a"],
+        ] {
             let response = try await client.callTool(name: "search", arguments: invalid)
             #expect(response.isError)
         }
@@ -63,6 +75,7 @@ struct ToolTests {
             #expect(try json(index.search(cli.query, limit: cli.limit)) == text)
             let path = "wiki/segmentation/骨架化.md"
             let cases: [(String, [String: Value], String)] = [
+                ("list", [:], try json(index.list())),
                 ("list", ["filter": "cards"], try json(index.list(filter: "cards"))),
                 ("read", ["path": .string(path), "block": "center"], try json(index.read(path, block: "center"))),
                 ("links", ["path": .string(path)], try json(index.links(path))),

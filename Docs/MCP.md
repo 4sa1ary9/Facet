@@ -121,7 +121,7 @@ scopes:
 
 ## 只读工具
 
-CLI 输出 JSON，MCP 返回含 JSON 的文本，调用失败时标记 `isError`。首选 `search` 定位，再用命中的 `path` 和 `line`、`heading` 或 `block` 读取上下文。
+CLI 输出 JSON，MCP 返回含 JSON 的文本，调用失败时标记 `isError`。MCP 只接受各工具声明的参数，额外字段会报错，调用时不能传入 `scope` 覆盖启动范围。首选 `search` 定位，再用命中的 `path` 和 `line`、`heading` 或 `block` 读取上下文。
 
 | 工具 | 参数与结果 |
 |---|---|

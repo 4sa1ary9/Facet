@@ -44,7 +44,7 @@ facet="$PWD/build/Facet.app/Contents/Helpers/facet"
 
 默认只预演。JSON 的 `total` 和 `byLibrary` 按原库统计移动文件数、改写文件数、改写链接数，处理进度单列为 `.facet`。`existing` 列出现有问题，`verifiedLinks` 为逐条核对的原有可定位链接数。预演会重新解析改写后的文本，原目标变错、丢失或原本有效的锚点失效都会拒绝执行。
 
-加 `--apply` 后重新预演，通过才执行。改写范围包括 raw、frontmatter、移入文件的出链、其他笔记的入链、记录的 `result` 及 `.facet/processing.json`，不迁移其他 `.facet` 数据。改写为同库库根路径或跨库 `@库ID/路径`，保留仍唯一的同库短名称、别名、锚点、嵌入标记和表格转义。改写按文件原子替换，整批移动没有事务回滚，执行时应暂停编辑和记录处理。迁移后重启已运行的 MCP，以重新发现库和范围。
+加 `--apply` 后重新预演，通过才执行。改写范围包括 raw、frontmatter、移入文件的出链、其他笔记的入链、记录的 `result` 及 `.facet/processing.json` 的 `delivery.path` 与 `result`。已有学习日志时追加 `point.move` 映射，不改写过去的事件或手写计划。改写为同库库根路径或跨库 `@库ID/路径`，保留仍唯一的同库短名称、别名、锚点、嵌入标记和表格转义。改写按文件原子替换，整批移动没有事务回滚，执行时应暂停编辑和记录处理。迁移后重启已运行的 MCP，以重新发现库和范围。
 
 ## 处理记录
 
@@ -55,7 +55,7 @@ facet="$PWD/build/Facet.app/Contents/Helpers/facet"
 "$facet" recall '原生双链 CodeMirror' --scope records --limit 5
 ```
 
-`process --list` 只列出所有待处理投递（含未来投递），不启动 Agent 或写文件。去掉 `--list` 即执行一轮，默认 Claude Code。按预定时间从早到晚处理到期投递，每条向标准输出写一行 JSON，`status` 为 `pending`、`processed`、`failed` 或 `check`，附路径、适用的结果链接或错误。提示写到标准错误。应用和命令行共用处理锁。若另一进程持锁、找不到指定 Agent 或清单遗漏记录库，则跳过本轮。
+`process --list` 只列出所有待处理投递（含未来投递），不启动 Agent 或写文件。去掉 `--list` 即执行一轮，默认 Claude Code。按预定时间从早到晚处理到期投递，每条向标准输出写一行 JSON，`status` 为 `pending`、`processed`、`failed` 或 `check`，附路径、适用的结果链接或错误。提示写到标准错误。应用和命令行共用 `.facet` 目录上的非阻塞处理锁。人工核对和在已有 `.facet` 目录的工作区执行 `mv --apply` 也会取锁，遇到冲突会在写入前退出。只读列表和预演不取锁。若另一进程持锁、找不到指定 Agent 或清单遗漏记录库，则跳过本轮。
 
 内置队列 `knowledge` 让 Agent 写知识笔记，`memory` 由 Facet 保存只读 Agent 提炼的记忆草稿，`later` 只追加稍后读清单。未映射队列保留待处理。失败项需在 Clewline 中重新投递。中断后只补回写或提示核对已有产出，详见 [PLAN §3.5](PLAN.md)。应用的自动处理默认关闭，可用 `FACET_WORKSPACE=/path/to/Knowledge build/Facet.app/Contents/MacOS/FacetApp` 指定工作区。
 

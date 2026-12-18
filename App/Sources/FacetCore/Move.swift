@@ -28,6 +28,12 @@ package struct MoveReport: Encodable {
 
 extension Index {
     package func move(_ moves: [(String, String)], apply: Bool = false) throws -> MoveReport {
+        var lock: FileHandle?
+        if apply, FileManager.default.fileExists(atPath: try workspace.file(".facet").path) {
+            lock = try workspace.processingLock()
+            guard lock != nil else { throw FacetError.processingBusy }
+        }
+        defer { try? lock?.close() }
         var plan = try MovePlan(index: self, moves: moves)
         if apply { try plan.apply() }
         return plan.report

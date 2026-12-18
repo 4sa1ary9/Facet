@@ -2,6 +2,10 @@ import Foundation
 
 enum Method: String { case knowledge, memory, later }
 
+extension FacetError {
+    static let processingBusy = FacetError("其他任务正在更新处理进度，请稍后重试。")
+}
+
 struct ProgressEntry: Codable {
     static let path = ".facet/processing.json"
     let delivery: Delivery
@@ -28,6 +32,19 @@ package struct Inbox: Sendable {
 }
 
 extension Workspace {
+    // 使用目录锁。processing.json 会被原子替换，不能锁它自己的文件描述符。
+    func processingLock() throws -> FileHandle? {
+        let url = try file(".facet")
+        let fd = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw FacetError("无法获取处理锁，请检查 .facet 文件夹的读写权限。") }
+        let lock = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            if errno == EWOULDBLOCK { return nil }
+            throw FacetError("无法锁定处理队列，请检查 .facet 文件夹权限后重试。")
+        }
+        return lock
+    }
+
     func method(_ slot: String) -> Method? { Method(rawValue: slots[slot] ?? slot) }
 
     private func entries() throws -> [ProgressEntry] {
@@ -77,6 +94,8 @@ extension Workspace {
     }
 
     package func resolve(_ path: String, result: String) throws {
+        guard let lock = try processingLock() else { throw FacetError.processingBusy }
+        defer { try? lock.close() }
         var all = try entries()
         for i in all.indices where all[i].delivery.path == path && all[i].result == result { all[i].finished = true }
         try save(all)
@@ -125,16 +144,9 @@ extension ProcessingRun {
         }
         var lock: FileHandle?
         if !list, executable != nil {
-            // 锁住 .facet 目录本身，不在会同步的库里留下锁文件。
-            let url = try workspace.file(".facet")
-            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-            let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-            guard fd >= 0 else { throw FacetError("无法获取处理锁，请检查 .facet 文件夹的读写权限。") }
-            lock = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
-                if errno == EWOULDBLOCK { return ["已有其他任务正在处理记录，已跳过本轮。"] }
-                throw FacetError("无法锁定处理队列，请检查 .facet 文件夹权限后重试。")
-            }
+            try FileManager.default.createDirectory(at: workspace.file(".facet"), withIntermediateDirectories: true)
+            lock = try workspace.processingLock()
+            guard lock != nil else { return ["已有其他任务正在处理记录，已跳过本轮。"] }
         }
         defer { try? lock?.close() }
         let inbox = try workspace.inbox(agent: agent, details: false, executable: executable)

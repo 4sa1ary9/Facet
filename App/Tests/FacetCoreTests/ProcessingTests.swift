@@ -80,6 +80,38 @@ struct ProcessingTests {
         }
     }
 
+    @Test func progressWritersRespectTheQueueLock() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let workspace = index.workspace
+            let directory = try workspace.file(".facet")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let file = try workspace.file(".facet/processing.json")
+            let result = "[[llm/wiki/模型 A]]"
+            let original = Data("""
+            [{"delivery":{"path":"\(sample)","processAt":"now","slot":"knowledge"},"result":"\(result)","finished":false}]
+            """.utf8)
+            try original.write(to: file)
+            let fd = open(directory.path, O_RDONLY)
+            defer { close(fd) }
+            try #require(flock(fd, LOCK_EX | LOCK_NB) == 0)
+            var queued = [String]()
+            _ = try ProcessingRun().process(workspace, agent: .claude, executable: workspace.file("fake-agent"), list: true) {
+                queued.append($0.path)
+            }
+            #expect(queued.contains(bridge))
+            let moves = [("llm", "models")]
+            #expect(try index.move(moves).byLibrary[".facet"]?.rewrittenLinks == 1)
+            #expect(throws: FacetError.self) { try workspace.resolve(sample, result: result) }
+            #expect(throws: FacetError.self) { try index.move(moves, apply: true) }
+            #expect(try Data(contentsOf: file) == original)
+            #expect(try FileManager.default.fileExists(atPath: workspace.file("llm").path))
+            try #require(flock(fd, LOCK_UN) == 0)
+            try workspace.resolve(sample, result: result)
+            #expect(try JSONDecoder().decode([ProgressEntry].self, from: Data(contentsOf: file)).first?.finished == true)
+        }
+    }
+
     @Test func writebackPreservesText() throws {
         try fixture { workspace, fake in
             let before = "---\r\n# 注释\r\ntitle: '原样'  # 标题\r\nslot: \"knowledge\"\r\nprocess_at: 2000-01-01T09:00:00+08:00\r\n"

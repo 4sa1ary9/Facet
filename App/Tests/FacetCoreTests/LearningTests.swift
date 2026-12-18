@@ -168,6 +168,24 @@ struct LearningTests {
         }
     }
 
+    @Test func questionsShareTheirLargeDocumentSlot() throws {
+        try withWorkspace { root, db in
+            let article = String(repeating: "题", count: 4000) + "\n\n第一问 ^q-one\n\n第二问 ^q-two\n"
+            for i in 1...6 {
+                try article.write(to: root.appendingPathComponent("llm/notes/\(i).md"), atomically: true, encoding: .utf8)
+            }
+            let index = try Index(workspace: root, scope: "llm", databaseURL: db)
+            let first = try Learning(index, at: start)
+            let questions = Set(first.points.keys.filter { $0.contains("#^q-") })
+            try #require(questions.count == 12)
+            try first.learn(questions, at: start)
+            let next = try Learning(index, at: start + 86400, minutes: 120)
+            #expect(next.selected.count == 10)
+            #expect(Set(next.selected.map(\.path)).count == 5)
+            #expect(next.deferred == 2 && next.planned == 50)
+        }
+    }
+
     @Test func movePreservesPointsAndPins() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)
@@ -179,6 +197,27 @@ struct LearningTests {
             let result = try Learning(next)
             #expect(result.history[study.day] == ["llm:wiki/改名.md"])
             #expect(result.points["llm:wiki/改名.md"]?.pins == ["agent/wiki/新工具.md"])
+        }
+    }
+
+    @Test func redirectsOnlyAffectEarlierEvents() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let old = "llm:wiki/原名.md", middle = "llm:wiki/中间.md"
+            let events: [PointEvent] = [
+                .init(type: .learn, at: start, id: old, minutes: 8),
+                .init(type: .pin, at: start, id: old, material: "agent/旧资料.md"),
+                .init(type: .move, at: start + 1, id: "", redirects: [old: middle, "agent/旧资料.md": note]),
+                .init(type: .learn, at: start + 2, id: old, minutes: 5),
+                .init(type: .move, at: start + 3, id: "", redirects: [middle: model]),
+            ]
+            try index.workspace.appendLog(events)
+            let during = try Learning(index, at: start + 2)
+            #expect(during.history[during.day] == [middle, old])
+            let after = try Learning(index, at: start + 4)
+            #expect(after.history[after.day] == [model, old])
+            #expect(after.points[model]?.pins == [note])
+            #expect(after.spent == 13)
         }
     }
 

@@ -14,6 +14,22 @@ struct PointEvent: LogEvent {
     var minutes: Int?
     var redirects: [String: String]?
     var advice: StudyPoint.Advice?
+
+    // 倒序合并后续移动，旧路径重新使用时，其新记录不受之前的移动影响。
+    static func resolvingMoves(in log: [Self], through at: Date) -> [Self] {
+        var events = log.filter { $0.at <= at }
+        var redirects = [String: String]()
+        for i in events.indices.reversed() {
+            if events[i].type == .move, let moved = events[i].redirects {
+                let targets = moved.mapValues { redirects[$0] ?? $0 }
+                redirects.merge(targets) { _, earlier in earlier }
+            } else if !redirects.isEmpty {
+                if let id = redirects[events[i].id] { events[i].id = id }
+                if let path = events[i].material, let new = redirects[path] { events[i].material = new }
+            }
+        }
+        return events
+    }
 }
 
 package struct StudyPoint: Identifiable, Sendable {
@@ -47,8 +63,6 @@ package struct Learning: Sendable {
     private let workspace: Workspace
     package let plan: ReadingPlan
     package let paths: Set<String>
-    private var large = Set<String>()
-    private var used = Set<String>()
 
     package static let defaultMinutes = 45
 
@@ -61,6 +75,7 @@ package struct Learning: Sendable {
         self.plan = plan
         workspace = index.workspace
         paths = Set(plan.targets.values)
+        var large = Set<String>()
         for path in paths.sorted() {
             guard let doc = index.documents[path] else { continue }
             if doc.bytes >= 12_000 { large.insert(path) }
@@ -74,20 +89,17 @@ package struct Learning: Sendable {
                                         line: card.block?.line, block: card.block?.id, back: card.back)
             }
         }
-        var events = [PointEvent]()
-        for event in log.points where event.at <= at {
-            if event.type == .move, let redirects = event.redirects {
-                for i in events.indices {
-                    if let new = redirects[events[i].id] { events[i].id = new }
-                    if let path = events[i].material, let new = redirects[path] { events[i].material = new }
-                }
-            } else { events.append(event) }
-        }
+        let used = restore(log.points, through: at)
+        schedule(large: large, used: used)
+    }
+
+    private mutating func restore(_ log: [PointEvent], through at: Date) -> Set<String> {
+        var used = Set<String>()
         var reviews = [String: [(Date, Rating)]]()
         var last = [String: Date]()
         var charged = [String: Int]()
         let since = localDay(Calendar.current.date(byAdding: .day, value: -6, to: at)!)
-        for event in events {
+        for event in PointEvent.resolvingMoves(in: log, through: at) {
             let id = event.id
             let date = localDay(event.at)
             switch event.type {
@@ -123,33 +135,38 @@ package struct Learning: Sendable {
         for item in plan.completed where localDay(item.at) == day {
             if let path = plan.targets[item.path] { used.insert(path); spent += item.minutes ?? 0 }
         }
-        schedule()
+        return used
     }
 
-    private mutating func reserve(_ path: String, minutes: Int) -> Bool {
-        guard spent + planned + minutes <= budget,
-              !large.contains(path) || used.contains(path) || used.intersection(large).count < 5 else { return false }
-        used.insert(path)
-        planned += minutes
-        return true
-    }
+    private mutating func schedule(large: Set<String>, used: Set<String>) {
+        var usedLarge = used.intersection(large)
+        func reserve(_ path: String, minutes: Int) -> Bool {
+            guard spent + planned + minutes <= budget else { return false }
+            if large.contains(path) {
+                guard usedLarge.count < 5 || usedLarge.contains(path) else { return false }
+                usedLarge.insert(path)
+            }
+            planned += minutes
+            return true
+        }
+        func readingMinutes(_ path: String) -> Int { large.contains(path) ? 12 : 8 }
 
-    private mutating func schedule() {
-        let due = points.values.filter { ($0.due ?? "9999") <= day }.sorted {
+        let due = points.values.filter { $0.due.map { $0 <= day } ?? false }.sorted {
             ($0.forgot ? 0 : 1, $0.due!, $0.id) < ($1.forgot ? 0 : 1, $1.due!, $1.id)
         }
-        let manual = plan.due(on: day).filter { plan.targets[$0.path] != nil }
-        let readingCost = manual.reduce(0) { $0 + (large.contains(plan.targets[$1.path]!) ? 12 : 8) }
-        let arranged = Set(manual.compactMap { plan.targets[$0.path] })
+        let manual = plan.due(on: day).compactMap { item in
+            plan.targets[item.path].map { (item: item, path: $0) }
+        }
+        let arranged = Set(manual.map(\.path))
+        let readingCost = manual.reduce(0) { $0 + readingMinutes($1.path) }
         let standalone = due.filter { $0.block != nil || !arranged.contains($0.path) }
-        let compressed = spent + standalone.count * 5 + readingCost > budget
+        let reviewMinutes = 5
+        let compressed = spent + standalone.count * reviewMinutes + readingCost > budget
         let pages = Dictionary(uniqueKeysWithValues: points.values.filter {
             $0.block == nil && ($0.due ?? day) <= day
         }.map { ($0.path, $0) })
-        let reserved = Set(plan.items.compactMap { plan.targets[$0.path] })
-        for var item in manual {
-            guard let path = plan.targets[item.path] else { continue }
-            let cost = compressed ? 5 : (large.contains(path) ? 12 : 8)
+        for (var item, path) in manual {
+            let cost = compressed ? 5 : readingMinutes(path)
             guard reserve(path, minutes: cost) else { deferred += 1; continue }
             item.minutes = cost
             if var point = pages[path] {
@@ -159,11 +176,13 @@ package struct Learning: Sendable {
             } else { reading.append(item) }
         }
         for var point in standalone {
-            point.minutes = compressed ? 2 : 5
+            point.minutes = compressed ? 2 : reviewMinutes
             guard reserve(point.path, minutes: point.minutes) else { deferred += 1; continue }
             selected.append(point)
         }
         guard deferred == 0, due.filter({ $0.due! < day }).count < 5 else { return }
+
+        let reserved = Set(plan.items.compactMap { plan.targets[$0.path] })
         var libraries = [String: Int]()
         for (topic, count) in topics { libraries[String(topic.prefix { $0 != "/" }), default: 0] += count }
         let total = libraries.values.reduce(0, +)
@@ -171,13 +190,14 @@ package struct Learning: Sendable {
         var counts = topics
         let fresh = points.values.filter { $0.due == nil && !reserved.contains($0.path) }
         var groups = Dictionary(grouping: fresh.sorted { $0.id > $1.id }, by: \.topic)
-        while spent + planned + 5 <= budget {
+        let questionMinutes = 5
+        while spent + planned + questionMinutes <= budget {
             func rank(_ p: StudyPoint) -> (Int, Int, Int, String) {
                 (heavy.contains(p.library) ? 1 : 0, libraries[p.library, default: 0], counts[p.topic, default: 0], p.id)
             }
             guard var point = groups.values.compactMap(\.last).min(by: { rank($0) < rank($1) }) else { break }
             groups[point.topic]?.removeLast()
-            point.minutes = min(budget, point.block != nil ? 5 : large.contains(point.path) ? 12 : 8)
+            point.minutes = min(budget, point.block != nil ? questionMinutes : readingMinutes(point.path))
             guard reserve(point.path, minutes: point.minutes) else { continue }
             libraries[point.library, default: 0] += 1
             counts[point.topic, default: 0] += 1

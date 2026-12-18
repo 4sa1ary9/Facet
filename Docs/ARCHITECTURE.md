@@ -34,7 +34,7 @@ flowchart LR
 | 决策 | `Workspace.review` 追加事件，`reviews` 重放，`Index.recall` 只搜范围内原记录 | DecisionView、inbox、recall | ProcessingTests |
 | 稍后读与阅读计划 | `Reading.swift` 原位勾选速记链接，`ReadingPlan` 按文档重放安排和回访 | 控制台、today、选文 | ProcessingTests、ReadingPlanTests |
 | 知识点与预算 | Catalog 识别卡片，`Learning` 安排阅读与复习，Scheduling 调用 FSRS，StudyMaterials 确认读完与暂存 | 控制台、学习建议和评分，规则见 [学习设计](AGENT_LEARNING.md) | LearningTests、SchedulingTests |
-| 预设、进程与建议 | `AgentPreset` 读角色，`RecordAgent` 解释四家 CLI，`ProcessingRun` 持有进程和取消信号 | 投递与主动对话共用进程通道，消费方校验结构化答复 | LearningTests、ProcessingTests、ReadingPlanTests 的 fake-agent |
+| 预设、进程与建议 | `AgentPreset` 读角色，RecordAgent 解释四家 CLI，AgentProcess 中的 `ProcessingRun` 持有进程和取消信号 | 投递与主动对话共用进程通道，消费方校验结构化答复 | AgentTests、ProcessingTests、ReadingPlanTests 的 fake-agent |
 | 桌面入口 | FacetApp 管窗口与命令，WorkspaceView 组合侧栏、编辑器和选择器，TodayView 组合控制台 | 主题在 NoteTheme，排版在 ReadingStyle，系统日历和提醒事项在 AgendaView | 编译、打包与本机交互 |
 
 ## 状态所有权
@@ -66,3 +66,4 @@ flowchart LR
 14. **区分执行结果和回写状态。** `DeliveryOutcome` 只表示产出链接或处理错误。回写本身失败时 `ProcessingResult.Status.check` 可同时带原链接和新错误。保留 processing.json 的可空字段和独立的 finished 标记。
 15. **传输层只收最终回复。** RecordAgent 收集各 CLI 的结果和会话，`AgentResponse.decode` 处理说明文字。ReadingPlan、RecordDelivery 和 StudyAdvice 分别解释各自的结构，不共用可选字段全集。
 16. **由操作决定写权限。** `ProcessingRun.ask` 没有写入参数。只有 records 预设与 knowledge 投递配对才能请求写操作。Claude 使用固定白名单，其他后端传各自的只读或写入模式。配置与实际约束见 [Agent 设计](AGENT_LEARNING.md)，未假设它们能提供相同的文件系统隔离。
+17. **一次调用只持有一个活跃进程组。** `AgentCommand` 构造器只对 RecordAgent 所在文件开放。启动和 PID 登记在同一把锁内完成。允许顺序续接，禁止重入覆盖，异常退出也要等待输入写入结束并回收子进程。

@@ -67,6 +67,7 @@ package struct Library: Sendable {
 }
 
 package struct Workspace: Sendable {
+    package static let defaultPath = "~/Documents/Knowledge"
     package let root: URL
     let explicitLibraries: Bool
     let slots: [String: String]

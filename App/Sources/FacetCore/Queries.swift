@@ -1,5 +1,11 @@
 import Foundation
 
+public enum QueryLimits {
+    public static let defaultLimit = 10
+    package static let range = 1...100
+    package static let pageSize = 8_000
+}
+
 public struct Hit: Encodable, Sendable {
     // CLI 和 MCP 的 line 始终是小节起始行，工作台优先跳到题目块。
     package func destinationLine(in index: Index) -> Int? {
@@ -55,7 +61,7 @@ extension Index {
         return matches
     }
 
-    public func search(_ query: String, limit: Int = 10, library: String? = nil,
+    public func search(_ query: String, limit: Int = QueryLimits.defaultLimit, library: String? = nil,
                        mode: String? = nil, path: String? = nil) throws -> [Hit] {
         let prefix = try path.map(canonical)
         let allowed = try filtered(library: library, mode: mode, prefix: prefix)
@@ -76,7 +82,7 @@ extension Index {
         guard offset >= 0, let start = text.index(text.startIndex, offsetBy: offset, limitedBy: text.endIndex) else {
             throw FacetError("offset 超出内容总长度，请使用上次返回的 nextOffset。")
         }
-        let page = text[start...].prefix(8000)
+        let page = text[start...].prefix(QueryLimits.pageSize)
         return Page(path: doc.path, markdown: String(page), nextOffset: page.endIndex == text.endIndex ? nil : offset + page.count)
     }
 

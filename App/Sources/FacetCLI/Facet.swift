@@ -10,13 +10,17 @@ struct Facet: AsyncParsableCommand {
     )
 }
 
+struct WorkspaceOption: ParsableArguments {
+    @Option(help: "工作区根目录") var workspace = Workspace.defaultPath
+    var url: URL { URL(expandingTildeIn: workspace) }
+}
+
 struct Location: ParsableArguments {
-    @Option(help: "工作区根目录") var workspace = "~/Documents/Knowledge"
+    @OptionGroup var root: WorkspaceOption
     @Option(help: "自定义 SQLite 索引文件路径（默认位于 Application Support）") var database: String?
 
     func open(scope: String? = nil) throws -> Index {
-        func url(_ path: String) -> URL { URL(fileURLWithPath: (path as NSString).expandingTildeInPath) }
-        return try Index(workspace: url(workspace), scope: scope, databaseURL: database.map(url))
+        try Index(workspace: root.url, scope: scope, databaseURL: database.map(URL.init(expandingTildeIn:)))
     }
 }
 
@@ -48,7 +52,7 @@ struct Search: ParsableCommand {
     @OptionGroup var source: Source
     @OptionGroup var filter: Filter
     @Argument(help: "中英文检索关键词") var query: String
-    @Option(help: "返回条数上限（1–100）") var limit = 10
+    @Option(help: "返回条数上限（\(QueryLimits.range.lowerBound)–\(QueryLimits.range.upperBound)）") var limit = QueryLimits.defaultLimit
     @Option(help: "仅在指定目录或文档内检索") var path: String?
     func run() throws {
         print(try json(source.open().search(query, limit: limit, library: filter.library, mode: filter.mode, path: path)))
@@ -56,7 +60,7 @@ struct Search: ParsableCommand {
 }
 
 struct Read: ParsableCommand {
-    static let configuration = CommandConfiguration(abstract: "读取整篇文档、指定章节或块（每页最多 8000 字符）。")
+    static let configuration = CommandConfiguration(abstract: "读取整篇文档、指定章节或块（每页最多 \(QueryLimits.pageSize) 字符）。")
     @OptionGroup var source: Source
     @Argument(help: "文档路径（库ID/相对路径.md）") var path: String
     @Option(help: "章节标题或完整路径（一级 › 二级 或 一级 > 二级），与 --block 互斥") var heading: String?
@@ -90,7 +94,7 @@ struct List: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "列出库、文档、论文、概念页或卡片。")
     @OptionGroup var source: Source
     @OptionGroup var selection: Filter
-    @Option(help: "过滤类别可选 libraries、documents、papers、wiki、cards") var filter = "libraries"
+    @Option(help: "过滤类别可选 \(Index.filterNames.joined(separator: "、"))") var filter = Index.defaultFilter
     func run() throws {
         print(try json(source.open().list(library: selection.library, mode: selection.mode, filter: filter)))
     }
@@ -106,20 +110,22 @@ struct Recall: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "在当前范围的决策记录中全文检索，返回决定、理由、备选方案与最新复查结果。")
     @OptionGroup var source: Source
     @Argument(help: "中英文检索关键词（匹配决定、理由、备选方案与正文）") var query: String
-    @Option(help: "返回决策条数上限（1–100）") var limit = 10
+    @Option(help: "返回决策条数上限（\(QueryLimits.range.lowerBound)–\(QueryLimits.range.upperBound)）") var limit = QueryLimits.defaultLimit
     func run() throws { print(try json(source.open().recall(query, limit: limit))) }
 }
 
 struct ProcessRecords: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "process", abstract: "按计划时间逐条处理记录库中的到期投递。")
-    @Option(help: "工作区根目录") var workspace = "~/Documents/Knowledge"
-    @Option(help: "本机 Agent（claude、codex、agy 或 opencode）") var agent = "claude"
+    @OptionGroup var root: WorkspaceOption
+    private static let agents = RecordAgent.allCases.map(\.rawValue).joined(separator: "、")
+    @Option(help: "本机 Agent（\(ProcessRecords.agents)）") var agent = RecordAgent.claude.rawValue
     @Option(help: "模型 ID，留空使用 CLI 默认值") var model = ""
     @Flag(help: "仅列出待处理记录（含未到期），不实际执行") var list = false
 
     func run() throws {
-        guard let agent = RecordAgent(rawValue: agent) else { throw ValidationError("无效的 --agent 值“\(self.agent)”，仅支持 claude、codex、agy 或 opencode。") }
-        let root = URL(fileURLWithPath: (workspace as NSString).expandingTildeInPath)
+        guard let agent = RecordAgent(rawValue: agent) else {
+            throw ValidationError("无效的 --agent 值“\(self.agent)”，仅支持 \(Self.agents)。")
+        }
         let run = ProcessingRun()
         let signals = [SIGINT, SIGTERM].map { number in
             signal(number, SIG_IGN)
@@ -129,7 +135,7 @@ struct ProcessRecords: ParsableCommand {
             return source
         }
         defer { signals.forEach { $0.cancel() } }
-        let hints = try run.process(Workspace(root), agent: agent, model: model, list: list) { result in
+        let hints = try run.process(Workspace(root.url), agent: agent, model: model, list: list) { result in
             try FileHandle.standardOutput.write(contentsOf: Data((try json(result) + "\n").utf8))
         }
         for hint in hints { try FileHandle.standardError.write(contentsOf: Data((hint + "\n").utf8)) }
@@ -146,7 +152,7 @@ struct Move: ParsableCommand {
     func run() throws {
         let moves: [(String, String)]
         if let plan, paths.isEmpty {
-            let text = try String(contentsOfFile: (plan as NSString).expandingTildeInPath, encoding: .utf8)
+            let text = try String(contentsOf: URL(expandingTildeIn: plan), encoding: .utf8)
             moves = try text.split(whereSeparator: \.isNewline).map { row in
                 let fields = row.components(separatedBy: "\t")
                 guard fields.count == 2 else { throw ValidationError("需要以制表符分隔源和目标：\(row)") }

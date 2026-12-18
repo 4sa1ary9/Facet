@@ -92,8 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 @Observable @MainActor
 final class TodayModel {
-    let root = URL(fileURLWithPath: ((ProcessInfo.processInfo.environment["FACET_WORKSPACE"] ??
-                                     "~/Documents/Knowledge") as NSString).expandingTildeInPath)
+    let root = URL(expandingTildeIn: ProcessInfo.processInfo.environment["FACET_WORKSPACE"] ?? Workspace.defaultPath)
     var inbox = Inbox()
     var names = [String: String]()
     var run: ProcessingRun?

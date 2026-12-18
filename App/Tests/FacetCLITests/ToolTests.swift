@@ -14,6 +14,9 @@ struct ToolTests {
         let options = ["--workspace", fixtures.path, "--database", temp.appendingPathComponent("index.sqlite").path]
         #expect(throws: (any Error).self) { try MCPCommand.parse(options) }
         let args = options + ["--scope", scope]
+        #expect(try Search.parse(args + ["词"]).limit == 10)
+        #expect(try Recall.parse(args + ["词"]).limit == 10)
+        #expect(try List.parse(args).filter == "libraries")
         let server = try await MCPCommand.parse(args).makeServer()
         let transport = InMemoryTransport.makePair()
         try await server.start(transport: transport.server)
@@ -29,7 +32,10 @@ struct ToolTests {
             let fields = try #require(schema["properties"]?.objectValue)
             if tool.name == "search" || tool.name == "recall" {
                 #expect(schema["required"] == ["query"])
-                #expect(fields["limit"]?.objectValue?["maximum"] == 100)
+                let limit = try #require(fields["limit"]?.objectValue)
+                #expect(limit["minimum"] == 1)
+                #expect(limit["maximum"] == 100)
+                #expect(limit["default"] == 10)
             } else if tool.name == "list" {
                 #expect(fields["filter"]?.objectValue?["enum"] == ["libraries", "documents", "papers", "wiki", "cards"])
             }

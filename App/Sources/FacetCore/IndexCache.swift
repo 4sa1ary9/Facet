@@ -159,7 +159,8 @@ struct IndexCache: Sendable {
     enum Ranking { case search, document, body, decisions }
 
     func ranked(_ query: String, limit: Int, allowed: [Document], mode: Ranking) throws -> [Hit] {
-        guard (1...100).contains(limit) else { throw FacetError("limit 必须介于 1 到 100 之间。") }
+        let range = QueryLimits.range
+        guard range.contains(limit) else { throw FacetError("limit 必须介于 \(range.lowerBound) 到 \(range.upperBound) 之间。") }
         let terms = Tokenizer().words(query)
         guard !terms.isEmpty else { throw FacetError("query 不能为空，请输入有效检索词。") }
         guard !allowed.isEmpty else { return [] }

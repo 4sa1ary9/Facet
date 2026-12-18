@@ -1,6 +1,10 @@
 import Foundation
 
 extension URL {
+    package init(expandingTildeIn path: String) {
+        self.init(fileURLWithPath: (path as NSString).expandingTildeInPath)
+    }
+
     func path(relativeTo directory: URL) -> String? {
         let prefix = directory.path + "/"
         return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : nil

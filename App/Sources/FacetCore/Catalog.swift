@@ -73,28 +73,33 @@ public struct Plan: Encodable {
 }
 
 extension Index {
-    public func list(library: String? = nil, mode: String? = nil, filter: String = "libraries") throws -> [Entry] {
+    private enum ListFilter: String, CaseIterable { case libraries, documents, papers, wiki, cards }
+    public static let defaultFilter = ListFilter.libraries.rawValue
+    package static let filterNames = ListFilter.allCases.map(\.rawValue)
+
+    public func list(library: String? = nil, mode: String? = nil, filter: String = defaultFilter) throws -> [Entry] {
         let docs = try filtered(library: library, mode: mode).sorted { $0.path < $1.path }
-        if filter == "libraries" {
+        guard let kind = ListFilter(rawValue: filter) else {
+            throw FacetError("无效的 filter，请使用 \(Self.filterNames.joined(separator: "、"))。")
+        }
+        switch kind {
+        case .libraries:
             return libraries.filter { lib in
                 (library == nil || lib.id == library) && (mode == nil || docs.contains { $0.library.id == lib.id })
             }.map { Entry(library: $0.id, path: nil, title: $0.manifest.description ?? "Markdown 知识库") }
-        }
-        if filter == "cards" {
+        case .cards:
             return docs.flatMap { doc in
                 doc.cards.map { card in
                     Entry(library: doc.library.id, path: doc.path, title: card.title, id: doc.cardID(card),
                           block: card.block?.id, back: card.back, answer: card.answer)
                 }
             }
-        }
-        guard ["papers", "wiki", "documents"].contains(filter) else {
-            throw FacetError("无效的 filter，请使用 libraries、documents、papers、wiki 或 cards。")
-        }
-        return docs.compactMap { doc in
-            if filter == "papers" && !doc.library.isPaper(doc.relative) { return nil }
-            if filter == "wiki" && !doc.isWiki { return nil }
-            return Entry(library: doc.library.id, path: doc.path, title: doc.note.title, type: doc.note.type)
+        case .documents, .papers, .wiki:
+            return docs.compactMap { doc in
+                if kind == .papers && !doc.library.isPaper(doc.relative) { return nil }
+                if kind == .wiki && !doc.isWiki { return nil }
+                return Entry(library: doc.library.id, path: doc.path, title: doc.note.title, type: doc.note.type)
+            }
         }
     }
 

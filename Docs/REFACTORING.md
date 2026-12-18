@@ -25,6 +25,7 @@
 | Agent 权限与命令 | 默认预设、只读指引和 Claude 工具取同一份工具名，RecordAgent.command 从预设输出和投递方式决定参数与 stdin。验证四后端的只读、记忆、知识模式，拒绝角色不匹配、直接调用 records 和启动 later，56 项通过。 |
 | 进程生命周期 | 将 POSIX 子进程、stdin/stdout、取消和 20 分钟限时留在 AgentProcess，CLI 适配只负责命令和事件。假 Agent 在输出期间重入时原来启动两次，现在只启动一次并正确取消。57 项通过，未真实等待超时。 |
 | CLI/MCP 契约基线 | 真实 stdio 验证初始化、六工具列表、中文检索、越界错误及正常退出。单独的 FacetCLITests 用 SDK 内存传输覆盖两种范围、七个工具、CLI 参数、JSON 文本和异常。57 项 Core 与 1 项 CLI 参数化测试通过。 |
+| 查询约定与工作区默认值 | Core 统一默认路径、限额、分页和列表类别。CLI 复用工作区选项、从 RecordAgent 取可选值，MCP 的 search 和 recall 都声明默认 10 条。58 项通过，补充断言后又通过 CLI 契约，核对三条命令帮助与 today 的实际输出。 |
 
 ## 优化任务池
 

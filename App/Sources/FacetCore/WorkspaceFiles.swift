@@ -66,6 +66,25 @@ extension Library {
 }
 
 extension Workspace {
+    package struct WatchScope: Equatable, Sendable {
+        package let paths: [String]
+        private let config: String
+
+        package init(root: URL, libraries: [Library]) {
+            let external = libraries.map(\.root.path).filter { $0 != root.path && !$0.hasPrefix(root.path + "/") }
+            paths = [root.path] + external.sorted()
+            config = root.appendingPathComponent(Workspace.configPath).path
+        }
+
+        package func includes(_ path: String) -> Bool {
+            if path == config { return true }
+            // 显式接入的外部库可能位于隐藏父目录，只检查各个库根以内的路径。
+            return paths.contains { root in
+                path == root || (path.hasPrefix(root + "/") && !path.dropFirst(root.count).contains("/."))
+            }
+        }
+    }
+
     package func file(_ path: String) throws -> URL {
         try root.checkedFile(path)
     }

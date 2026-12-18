@@ -403,6 +403,32 @@ struct IndexTests {
         }
     }
 
+    @Test func watchScopeTracksExternalLibrariesAndSkipsHiddenOutput() throws {
+        try withWorkspace { root, _ in
+            let workspace = try Workspace(root)
+            let root = workspace.root
+            let scope = Workspace.WatchScope(root: root, libraries: workspace.libraries)
+            #expect(scope.paths == [root.path])
+            #expect(scope.includes(root.path + "/agent/wiki/工具.md"))
+            #expect(!scope.includes(root.path + "/agent/.git/config"))
+            #expect(!scope.includes(root.path + "/.facet/log/events.jsonl"))
+
+            let file = root.appendingPathComponent(".facet/workspace.json")
+            #expect(scope.includes(file.path))
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let external = root.deletingLastPathComponent().appendingPathComponent(".local/books")
+            try FileManager.default.createDirectory(at: external, withIntermediateDirectories: true)
+            try #"{"libraries":[{"path":"agent"},{"path":"../.local/books"}]}"#.write(to: file, atomically: true, encoding: .utf8)
+            let updated = try Workspace.WatchScope(root: root, libraries: Workspace(root).libraries)
+            #expect(updated != scope)
+            #expect(updated.paths == [root.path, external.path])
+            #expect(!scope.includes(external.path + "/论文.md"))
+            #expect(updated.includes(external.path + "/论文.md"))
+            #expect(!updated.includes(external.path + "-old/论文.md"))
+            #expect(!updated.includes(external.path + "/.obsidian/config.json"))
+        }
+    }
+
     @Test func savingRechecksTheLibraryAndOriginalBytes() throws {
         try withWorkspace { root, _ in
             let opened = try #require(Workspace(root).libraries.first { $0.id == "agent" })

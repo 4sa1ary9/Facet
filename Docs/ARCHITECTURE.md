@@ -41,7 +41,7 @@ flowchart LR
 
 | 权威状态 | 写入者 | 派生状态及失效条件 |
 |---|---|---|
-| 领域库原文件 | 用户保存、显式 mv、知识投递 | BrowserModel 持有未保存缓冲和磁盘原文。保存要复核权限和原文，FSEvents 触发重新索引，外部更改不能覆盖编辑。 |
+| 领域库原文件 | 用户保存、显式 mv、知识投递 | BrowserModel 持有未保存缓冲和磁盘原文。保存要复核权限和原文。WorkspaceWatcher 随库清单更新 FSEvents 监听，触发重新索引，外部更改不能覆盖编辑。 |
 | records 原文件 | Clewline 创建、撤回与改期，Facet 按协议追加处理字段 | `.facet/processing.json` 按路径、槽和时间识别同次投递。已有产出只能补回写，失败由用户重新投递。 |
 | `.facet/log` 各设备追加日志 | 决策、阅读、评分、暂存、建议、移动共用 `Workspace.appendLog` | WorkspaceLog 按需重放，Learning 持有本次阅读计划。设备快照可重建，手写计划独立保留。 |
 | 预设与建议 | 用户编辑 `.facet/presets`，应用只补缺失文件 | TodayModel 持有交互请求、待确认建议与会话。确认前不写入学习记录或提醒事项。 |
@@ -78,3 +78,4 @@ flowchart LR
 26. **检索随共享缓存更新。** 已打开的 Index 可搜到同一库、同一路径的最新片段。返回的标题必须和命中行属于同一版文档。库集合与权限仍取打开时的范围，目录和链接表随 refresh 更新。
 27. **保留一个评分枚举。** `Scheduling.swift` 是生产代码唯一导入 FSRS 的位置，以 `Learning.Grade` 命名已有的 Rating，保持日志的 1 到 4。App 只决定中文标签，不根据按钮位置推断分数。
 28. **打开时通过只代表当时可编辑。** 保存从磁盘重读清单，用 `Workspace.saveNote` 核对库 ID 与根、权限、内容，再更新文件。App 仅在成功后替换缓冲基准。这里没有对其他编辑器加锁。
+29. **监听范围随工作区刷新。** `Workspace.WatchScope` 只判断监听目录和可见路径。WorkspaceWatcher 区分笔记变更与需要重载附件的变更。BrowserModel 合并刷新，窗口停止时释放监听。

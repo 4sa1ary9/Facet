@@ -68,6 +68,7 @@ package struct Library: Sendable {
 
 package struct Workspace: Sendable {
     package static let defaultPath = "~/Documents/Knowledge"
+    static let configPath = ".facet/workspace.json"
     package let root: URL
     let explicitLibraries: Bool
     let slots: [String: String]
@@ -86,7 +87,7 @@ package struct Workspace: Sendable {
     package init(_ url: URL) throws {
         let root = url.standardizedFileURL.resolvingSymlinksInPath()
         self.root = root
-        let file = root.appendingPathComponent(".facet/workspace.json")
+        let file = root.appendingPathComponent(Self.configPath)
         let fm = FileManager.default
         let sources: [Config.Source]
         let config = fm.fileExists(atPath: file.path)

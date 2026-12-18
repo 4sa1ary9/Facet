@@ -1,4 +1,3 @@
-import CoreServices
 import FacetCore
 import FloKit
 import SwiftUI
@@ -84,7 +83,7 @@ final class BrowserModel {
     }
 
     @ObservationIgnored private(set) var index: FacetCore.Index?
-    @ObservationIgnored private var stream: FSEventStreamRef?
+    @ObservationIgnored private var watcher: WorkspaceWatcher?
     private var refreshAgain = false
     private var reloadImages = false
 
@@ -144,49 +143,20 @@ final class BrowserModel {
     }
 
     func start() {
-        guard stream == nil else { return }
+        guard watcher == nil else { return }
+        watcher = WorkspaceWatcher(root: root) { [weak self] images in self?.refresh(images: images) }
+        updateWatcher()
         refresh()
-        var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
-                                           retain: nil, release: nil, copyDescription: nil)
-        let paths = [root.path] + libraries.map(\.root.path).filter { !$0.hasPrefix(root.path + "/") }
-        let options = UInt32(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents)
-        guard let watcher = FSEventStreamCreate(nil, { _, info, count, paths, flags, _ in
-            guard let info else { return }
-            let browser = Unmanaged<BrowserModel>.fromOpaque(info).takeUnretainedValue()
-            let files = unsafeBitCast(paths, to: NSArray.self) as! [String]
-            var changed = false
-            var attachments = false
-            for i in 0..<count {
-                let path = files[i]
-                if flags[i] & UInt32(kFSEventStreamEventFlagMustScanSubDirs) != 0 {
-                    changed = true
-                    attachments = true
-                    break
-                }
-                if path.contains("/.") && !path.hasSuffix("/.facet/workspace.json") { continue }
-                changed = true
-                if !path.lowercased().hasSuffix(".md") { attachments = true }
-            }
-            if changed { MainActor.assumeIsolated { browser.refresh(images: attachments) } }
-        }, &context, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.6, options) else {
-            message = "无法监听工作区，请手动刷新。"
-            return
-        }
-        stream = watcher
-        FSEventStreamSetDispatchQueue(watcher, .main)
-        if !FSEventStreamStart(watcher) {
-            stop()
-            message = "无法监听工作区，请手动刷新。"
-        }
+    }
+
+    private func updateWatcher() {
+        do { try watcher?.watch(libraries) }
+        catch { message = error.localizedDescription }
     }
 
     func stop() {
         rememberReadingLine()
-        guard let stream else { return }
-        FSEventStreamStop(stream)
-        FSEventStreamInvalidate(stream)
-        FSEventStreamRelease(stream)
-        self.stream = nil
+        watcher = nil
     }
 
     func refresh(images: Bool = true) {
@@ -212,6 +182,7 @@ final class BrowserModel {
                 index = updated
                 destinations = items
                 libraries = updated.libraries
+                updateWatcher()
                 revision += 1
                 notes = catalog
                 let available = catalog.keys

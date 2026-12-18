@@ -3,12 +3,14 @@ set -euo pipefail
 cd "${0:A:h:h}"
 
 check_imports() {
-    local directory=$1 version=$2 imports dependency
+    local target=$1 version=$2 imports dependency
+    local -a files=("$target")
     shift 2
-    imports=$(swiftc -frontend -swift-version "$version" -emit-imported-modules "$directory"/**/*.swift)
+    if [[ -d "$target" ]]; then files=("$target"/**/*.swift); fi
+    imports=$(swiftc -frontend -swift-version "$version" -emit-imported-modules "${files[@]}")
     for dependency in ${(f)imports}; do
         if [[ " $* " != *" $dependency "* ]]; then
-            print -u2 "${directory:t} 不允许导入 $dependency，请核对 Docs/ARCHITECTURE.md 的依赖方向。"
+            print -u2 "${target:t} 不允许导入 $dependency，请核对 Docs/ARCHITECTURE.md 的依赖方向。"
             return 1
         fi
     done
@@ -20,7 +22,13 @@ sdk=$(xcrun --sdk macosx26.5 --show-sdk-path)
 args=(--package-path App --sdk "$sdk" --explicit-target-dependency-import-check error)
 case $command in
     test)
-        check_imports App/Sources/FacetCore 6 Foundation os NaturalLanguage GRDB Yams FSRS
+        for unit in App/Sources/FacetCore/**/*.swift; do
+            case "$unit" in
+                App/Sources/FacetCore/IndexCache.swift) check_imports "$unit" 6 Foundation GRDB NaturalLanguage ;;
+                App/Sources/FacetCore/Scheduling.swift) check_imports "$unit" 6 Foundation FSRS ;;
+                *) check_imports "$unit" 6 Foundation os Yams ;;
+            esac
+        done
         check_imports App/Sources/FacetCLI 6 Foundation FacetCore ArgumentParser MCP
         check_imports App/Sources/FacetApp 6 Foundation Observation SwiftUI AppKit CoreServices EventKit ServiceManagement FacetCore FloCore FloKit
         check_imports App/Vendor/flo-state/Sources/FloCore 5 Foundation JavaScriptCore

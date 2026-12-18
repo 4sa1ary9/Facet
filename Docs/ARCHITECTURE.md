@@ -20,7 +20,7 @@ flowchart LR
     core --> system["Foundation / os / POSIX"]
 ```
 
-自有源码在 `App/Sources`。公开的检索接口属于 `Index`，同包的界面和命令用 `package` 接口，文件格式、数据库行、进程细节留在模块内。两个可执行程序互不调用。FacetCoreTests 可直接使用 FloCore 检查编辑行为，用 FSRS 检查排期。FacetCLITests 导入 FacetCLI、MCP 和 ArgumentParser，覆盖范围与传输协议。
+自有源码在 `App/Sources`。公开的检索接口属于 `Index`，同包的界面和命令用 `package` 接口，文件格式、数据库行、进程细节留在模块内。两个可执行程序互不调用。FacetCoreTests 可直接使用 FloCore 检查编辑行为，用 FSRS 检查排期。FacetCLITests 导入 FacetCLI、MCP 和 ArgumentParser，覆盖范围与传输协议。FacetAppTests 在临时工作区和独立偏好域验证 App 的状态变化。
 
 ## 改一条规则时从哪里开始
 
@@ -35,7 +35,7 @@ flowchart LR
 | 稍后读与阅读计划 | `Reading.swift` 原位勾选速记链接，`ReadingPlan` 按文档重放安排和回访 | 控制台、today、选文 | ProcessingTests、ReadingPlanTests |
 | 知识点与预算 | Catalog 识别卡片，`Learning` 安排阅读与复习，Scheduling 调用 FSRS，StudyMaterials 确认读完与暂存 | 控制台、学习建议和评分，规则见 [学习设计](AGENT_LEARNING.md) | LearningTests、SchedulingTests |
 | 预设、进程与建议 | `AgentPreset` 读角色，RecordAgent 解释四家 CLI，AgentProcess 中的 `ProcessingRun` 持有进程和取消信号 | 投递与主动对话共用进程通道，消费方校验结构化答复 | AgentTests、ProcessingTests、ReadingPlanTests 的 fake-agent |
-| 桌面入口 | FacetApp 管窗口与命令，WorkspaceView 组合侧栏、编辑器和选择器，TodayView 组合控制台，TodayModel 持有交互状态和 Agent 任务 | 主题在 NoteTheme，排版在 ReadingStyle，Agenda 读取 EventKit，AgendaView 展示并处理授权与完成操作 | 编译、打包与本机交互 |
+| 桌面入口 | FacetApp 管窗口与命令，WorkspaceView 组合侧栏、编辑器和选择器，TodayView 组合控制台，TodayModel 持有交互状态和 Agent 任务 | 主题在 NoteTheme，排版在 ReadingStyle，Agenda 读取 EventKit，AgendaView 展示并处理授权与完成操作 | WorkspaceTests、打包与本机交互 |
 
 ## 状态所有权
 
@@ -80,3 +80,4 @@ flowchart LR
 28. **打开时通过只代表当时可编辑。** 保存从磁盘重读清单，用 `Workspace.saveNote` 核对库 ID 与根、权限、内容，再更新文件。App 仅在成功后替换缓冲基准。这里没有对其他编辑器加锁。
 29. **监听范围随工作区刷新。** `Workspace.WatchScope` 只判断监听目录和可见路径。WorkspaceWatcher 区分笔记变更与需要重载附件的变更。BrowserModel 合并刷新，窗口停止时释放监听。
 30. **先解析根目录，再固定访问目标。** 打开工作区时解析显式配置的路径。旧实例再次枚举或访问时，若已解析的根被符号链接替换则拒绝访问。新文件路径继续逐级检查，文件名的大小写和相对路径规则保持原有语义。
+31. **会话由生效的选择决定。** TodayModel 统一比较变更前后的选择。实际对话后端或模型改变才重置会话，投递后端改变才需要刷新可用性。多个窗口或面板不各自处理同一次偏好更改。

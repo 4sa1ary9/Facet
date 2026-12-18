@@ -6,21 +6,19 @@ struct AgentChoice: View {
     let preset: AgentPreset?
 
     var body: some View {
-        let (backend, name) = model.choice(preset)
+        let (backend, name) = model.agentPreferences.choice(preset)
         HStack {
-            Picker("Agent", selection: $model.agent) {
+            Picker("Agent", selection: $model.agentPreferences.agent) {
                 Text("跟随预设").tag(RecordAgent?.none)
                 ForEach(RecordAgent.allCases, id: \.self) { Text($0.name).tag(Optional($0)) }
             }.labelsHidden().frame(width: 132)
             TextField(name.isEmpty ? "\(backend.name) 默认模型" : name,
-                      text: Binding(get: { model.models[backend.rawValue] ?? "" },
-                                    set: { model.models[backend.rawValue] = $0.trimmingCharacters(in: .whitespacesAndNewlines) }))
+                      text: Binding(get: { model.agentPreferences.models[backend.rawValue] ?? "" },
+                                    set: { model.agentPreferences.models[backend.rawValue] = $0.trimmingCharacters(in: .whitespacesAndNewlines) }))
                 .textFieldStyle(.roundedBorder).frame(minWidth: 115, maxWidth: 220)
                 .help("输入本机 CLI 模型 ID，留空使用预设或 CLI 默认模型")
         }
         .disabled(model.busy)
-        .onChange(of: model.agent) { model.newChat(); model.refresh() }
-        .onChange(of: model.models) { model.newChat() }
     }
 }
 

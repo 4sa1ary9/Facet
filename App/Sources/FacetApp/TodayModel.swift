@@ -14,17 +14,39 @@ enum Proposal {
     case reminders([String], String)
 }
 
+struct AgentPreferences: Equatable {
+    var agent: RecordAgent?
+    var models = [String: String]()
+
+    func choice(_ preset: AgentPreset?) -> (agent: RecordAgent, model: String) {
+        let backend = agent ?? preset?.agent ?? .claude
+        let model = models[backend.rawValue] ?? ""
+        return (backend, model.isEmpty && backend == preset?.agent ? preset?.model ?? "" : model)
+    }
+}
+
 @Observable @MainActor
 final class TodayModel {
-    let root = URL(expandingTildeIn: ProcessInfo.processInfo.environment["FACET_WORKSPACE"] ?? Workspace.defaultPath)
+    let root: URL
+    private let defaults: UserDefaults
+
+    init(root: URL = URL(expandingTildeIn: ProcessInfo.processInfo.environment["FACET_WORKSPACE"] ?? Workspace.defaultPath),
+         defaults: UserDefaults = .standard) {
+        self.root = root
+        self.defaults = defaults
+        minutes = defaults.object(forKey: "studyMinutes") as? Int ?? Learning.defaultMinutes
+        agentPreferences = AgentPreferences(agent: defaults.string(forKey: "agent").flatMap(RecordAgent.init),
+            models: defaults.dictionary(forKey: "agentModels") as? [String: String] ?? [:])
+    }
+
     private(set) var inbox = Inbox()
     private(set) var names = [String: String]()
     private(set) var run: ProcessingRun?
     var busy: Bool { run != nil }
     var selectionMessage: String?
     private(set) var learning: Learning?
-    var minutes = UserDefaults.standard.object(forKey: "studyMinutes") as? Int ?? Learning.defaultMinutes {
-        didSet { UserDefaults.standard.set(minutes, forKey: "studyMinutes") }
+    var minutes: Int {
+        didSet { defaults.set(minutes, forKey: "studyMinutes") }
     }
     var materials: MaterialRequest?
     private(set) var presets = [AgentPreset]()
@@ -33,11 +55,14 @@ final class TodayModel {
     private(set) var conversation = [Turn]()
     private(set) var pending: Proposal?
     private(set) var session: String?
-    var agent = UserDefaults.standard.string(forKey: "agent").flatMap(RecordAgent.init) {
-        didSet { UserDefaults.standard.set(agent?.rawValue, forKey: "agent") }
-    }
-    var models = UserDefaults.standard.dictionary(forKey: "agentModels") as? [String: String] ?? [:] {
-        didSet { UserDefaults.standard.set(models, forKey: "agentModels") }
+    var agentPreferences: AgentPreferences {
+        didSet {
+            guard oldValue != agentPreferences else { return }
+            defaults.set(agentPreferences.agent?.rawValue, forKey: "agent")
+            defaults.set(agentPreferences.models, forKey: "agentModels")
+            if oldValue.choice(preset) != agentPreferences.choice(preset) { newChat() }
+            if oldValue.choice(recordsPreset).agent != agentPreferences.choice(recordsPreset).agent { refresh() }
+        }
     }
     var wish = ""
     var tomorrow = true
@@ -47,7 +72,7 @@ final class TodayModel {
     private var timer: Timer?
     private var refreshing = false
     private var queuedRefresh: [String]?
-    private var automatic: Bool { UserDefaults.standard.bool(forKey: DefaultsKey.automatic) }
+    private var automatic: Bool { defaults.bool(forKey: DefaultsKey.automatic) }
 
     // 启动时就开始按时处理投递，不依赖控制台是否打开。
     func start() {
@@ -79,7 +104,7 @@ final class TodayModel {
                 }
             }
             do {
-                let (agent, _) = choice(recordsPreset)
+                let (agent, _) = agentPreferences.choice(recordsPreset)
                 let (snapshot, slots) = try await Task.detached(priority: .utility) { [root] in
                     struct Slot: Decodable { let id, name: String }
                     let url = URL.applicationSupportDirectory.appendingPathComponent("Clewline/slots.json")
@@ -96,7 +121,7 @@ final class TodayModel {
 
     func process() {
         guard !busy else { return }
-        let (agent, model) = choice(recordsPreset)
+        let (agent, model) = agentPreferences.choice(recordsPreset)
         selectionMessage = nil
         let current = ProcessingRun()
         run = current
@@ -205,22 +230,18 @@ extension TodayModel {
             presets = try Workspace(root).presets()
             if preset == nil { presetID = "ask" }
             if previous != preset { newChat() }
-            if let records, records.agent != recordsPreset?.agent { refresh() }
+            if let records, agentPreferences.choice(records).agent != agentPreferences.choice(recordsPreset).agent {
+                refresh()
+            }
         } catch { selectionMessage = error.localizedDescription }
     }
 
-    func choice(_ preset: AgentPreset?) -> (RecordAgent, String) {
-        let backend = agent ?? preset?.agent ?? .claude
-        let model = models[backend.rawValue] ?? ""
-        return (backend, model.isEmpty && backend == preset?.agent ? preset?.model ?? "" : model)
-    }
-
     private var sessionKey: String {
-        let (backend, model) = choice(preset)
+        let (backend, model) = agentPreferences.choice(preset)
         return "lastSession:\(root.path):\(presetID):\(backend.rawValue):\(model)"
     }
 
-    var lastSession: String? { UserDefaults.standard.string(forKey: sessionKey) }
+    var lastSession: String? { defaults.string(forKey: sessionKey) }
 
     func selectPreset(_ id: String?) {
         guard !busy, let id, id != presetID else { return }
@@ -252,7 +273,7 @@ extension TodayModel {
             selectionMessage = selectionMessage ?? "正在准备索引，请稍后重试。"
             return
         }
-        let (agent, model) = choice(role)
+        let (agent, model) = agentPreferences.choice(role)
         let current = ProcessingRun()
         let date = next ? localDay(Calendar.current.date(byAdding: .day, value: 1, to: .now)!) : localDay(.now)
         let input = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -303,7 +324,7 @@ extension TodayModel {
                     else { pending = .reminders(tasks.reminders, date) }
                 case .text:
                     session = response.session
-                    UserDefaults.standard.set(session, forKey: key)
+                    defaults.set(session, forKey: key)
                     if session == nil { selectionMessage = "没有收到会话 ID，下次将新开会话。" }
                     conversation.append(Turn(prompt: request, reply: response.text, links: index?.citations(response.text, from: origin) ?? []))
                 case .picks, .records: break

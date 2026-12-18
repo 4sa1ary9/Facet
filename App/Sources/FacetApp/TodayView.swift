@@ -98,7 +98,7 @@ struct TodayView: View {
             Button {
                 choosingAgent.toggle()
             } label: {
-                Label(model.agent?.name ?? "跟随预设", systemImage: "slider.horizontal.3")
+                Label(model.agentPreferences.agent?.name ?? "跟随预设", systemImage: "slider.horizontal.3")
             }
             .help("选择 Agent 与模型")
             .popover(isPresented: $choosingAgent) { AgentChoice(model: model, preset: model.preset).frame(width: 356).padding() }

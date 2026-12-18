@@ -29,7 +29,7 @@ let package = Package(
                 resources: [.copy("Resources")], swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "FloKit", dependencies: ["FloCore"], path: "Vendor/flo-state/Sources/FloKit",
                 swiftSettings: [.swiftLanguageMode(.v5)]),
-        .executableTarget(name: "FacetApp", dependencies: ["FacetCore", "FloKit"]),
+        .executableTarget(name: "FacetApp", dependencies: ["FacetCore", "FloCore", "FloKit"]),
         .testTarget(name: "FacetCoreTests", dependencies: [
             "FacetCore", "FloCore", .product(name: "FSRS", package: "swift-fsrs"),
         ], resources: [.copy("Fixtures")]),

@@ -2,9 +2,8 @@
 set -euo pipefail
 cd "${0:A:h:h}"
 configuration=${1:-debug}
-args=(--package-path App --sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk -c "$configuration")
-swift build "${args[@]}"
-bin=$(swift build "${args[@]}" --show-bin-path)
+Scripts/swiftpm.sh build -c "$configuration"
+bin=$(Scripts/swiftpm.sh build -c "$configuration" --show-bin-path)
 app=build/Facet.app/Contents
 mkdir -p "$app/MacOS" "$app/Helpers" "$app/Resources"
 cp "$bin/FacetApp" "$app/MacOS/FacetApp.new"

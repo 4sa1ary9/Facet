@@ -3,6 +3,7 @@ import Foundation
 struct PointEvent: LogEvent {
     enum Kind: String, Codable {
         case learn = "point.learn", review = "point.review", plan = "point.plan"
+        case today = "point.today", backlog = "point.backlog"
         case pin = "point.pin", unpin = "point.unpin", move = "point.move"
     }
     let type: Kind
@@ -36,6 +37,7 @@ package struct StudyPoint: Identifiable, Sendable {
         package let question: String
         package let keyPoints: [String]
     }
+    var task: PointEvent?
     package var advice: Advice?
     package let id, title, path, topic: String
     package let line: Int?
@@ -54,11 +56,16 @@ package struct Learning: Sendable {
     package private(set) var points = [String: StudyPoint]()
     package private(set) var history = [String: Set<String>]()
     package private(set) var topics = [String: Int]()
-    package private(set) var selected = [StudyPoint]()
-    package private(set) var reading = [PlannedReading]()
-    package private(set) var deferred = 0
+    var large = Set<String>()
+    var usedLarge = Set<String>()
+    package internal(set) var candidates = [StudyCandidate]()
+    package internal(set) var selected = [StudyPoint]()
+    package internal(set) var reading = [PlannedReading]()
+    package internal(set) var deferred = 0
     package private(set) var spent = 0
-    package private(set) var planned = 0
+    package var planned: Int {
+        selected.reduce(0) { $0 + $1.minutes } + reading.reduce(0) { $0 + ($1.minutes ?? 0) }
+    }
     package let plan: ReadingPlan
     package let paths: Set<String>
 
@@ -66,21 +73,20 @@ package struct Learning: Sendable {
     package var fresh: [StudyPoint] { selected.filter { $0.due == nil } }
     var assignments: [PlannedReading] { reading + selected.compactMap(\.assignment) }
     package var later: [PlannedReading] {
-        let scheduled = Set(assignments.map(\.path))
+        let scheduled = Set(assignments.map(\.path) + candidates.compactMap { $0.article?.path })
         return plan.items.filter { !scheduled.contains($0.path) }
     }
 
     package static let defaultMinutes = 45
 
-    package init(_ index: Index, at: Date = .now, minutes: Int = defaultMinutes, matchNewNotes: Bool = false) throws {
+    package init(_ index: Index, at: Date = .now, minutes: Int = defaultMinutes) throws {
         let log = try WorkspaceLog(index.workspace, for: .study)
-        var plan = ReadingPlan(index, events: log.reading)
-        if matchNewNotes { try plan.matchNewNotes(at: at) }
+        var plan = ReadingPlan(index, events: log.reading.filter { $0.at <= at })
+        plan.matchNewNotes(at: at)
         day = localDay(at)
         budget = max(0, minutes)
         self.plan = plan
         paths = Set(plan.targets.values)
-        var large = Set<String>()
         for path in paths.sorted() {
             guard let doc = index.documents[path] else { continue }
             if doc.bytes >= 12_000 { large.insert(path) }
@@ -94,8 +100,8 @@ package struct Learning: Sendable {
                                         line: card.block?.line, block: card.block?.id, back: card.back)
             }
         }
-        let used = restore(log.points, through: at)
-        schedule(large: large, used: used)
+        usedLarge = restore(log.points, through: at).intersection(large)
+        schedule(at: at)
     }
 
     private mutating func restore(_ log: [PointEvent], through at: Date) -> Set<String> {
@@ -108,6 +114,8 @@ package struct Learning: Sendable {
             let id = event.id
             let date = localDay(event.at)
             switch event.type {
+            case .today, .backlog:
+                points[id]?.task = event
             case .plan:
                 if date == day { points[id]?.advice = event.advice }
             case .pin, .unpin:
@@ -123,7 +131,10 @@ package struct Learning: Sendable {
                     charged[id] = cost
                     if let point = points[id] { used.insert(point.path) }
                 }
-                if last[id] == nil || event.rating != nil { last[id] = event.at }
+                if last[id] == nil || event.rating != nil {
+                    points[id]?.task = nil
+                    last[id] = event.at
+                }
                 if let rating = event.rating {
                     if let previous = reviews[id]?.last, localDay(previous.0) == date { reviews[id]?.removeLast() }
                     reviews[id, default: []].append((event.at, rating))
@@ -141,73 +152,6 @@ package struct Learning: Sendable {
             if let path = plan.targets[item.path] { used.insert(path); spent += item.minutes ?? 0 }
         }
         return used
-    }
-
-    private mutating func schedule(large: Set<String>, used: Set<String>) {
-        var usedLarge = used.intersection(large)
-        func reserve(_ path: String, minutes: Int) -> Bool {
-            guard spent + planned + minutes <= budget else { return false }
-            if large.contains(path) {
-                guard usedLarge.count < 5 || usedLarge.contains(path) else { return false }
-                usedLarge.insert(path)
-            }
-            planned += minutes
-            return true
-        }
-        func readingMinutes(_ path: String) -> Int { large.contains(path) ? 12 : 8 }
-
-        let due = points.values.filter { $0.due.map { $0 <= day } ?? false }.sorted {
-            ($0.forgot ? 0 : 1, $0.due!, $0.id) < ($1.forgot ? 0 : 1, $1.due!, $1.id)
-        }
-        let manual = plan.due(on: day).compactMap { item in
-            plan.targets[item.path].map { (item: item, path: $0) }
-        }
-        let arranged = Set(manual.map(\.path))
-        let readingCost = manual.reduce(0) { $0 + readingMinutes($1.path) }
-        let standalone = due.filter { $0.block != nil || !arranged.contains($0.path) }
-        let reviewMinutes = 5
-        let compressed = spent + standalone.count * reviewMinutes + readingCost > budget
-        let pages = Dictionary(uniqueKeysWithValues: points.values.filter {
-            $0.block == nil && ($0.due ?? day) <= day
-        }.map { ($0.path, $0) })
-        for (var item, path) in manual {
-            let cost = compressed ? 5 : readingMinutes(path)
-            guard reserve(path, minutes: cost) else { deferred += 1; continue }
-            item.minutes = cost
-            if var point = pages[path] {
-                point.assignment = item
-                point.minutes = cost
-                selected.append(point)
-            } else { reading.append(item) }
-        }
-        for var point in standalone {
-            point.minutes = compressed ? 2 : reviewMinutes
-            guard reserve(point.path, minutes: point.minutes) else { deferred += 1; continue }
-            selected.append(point)
-        }
-        guard deferred == 0, due.filter({ $0.due! < day }).count < 5 else { return }
-
-        let reserved = Set(plan.items.compactMap { plan.targets[$0.path] })
-        var libraries = [String: Int]()
-        for (topic, count) in topics { libraries[String(topic.prefix { $0 != "/" }), default: 0] += count }
-        let total = libraries.values.reduce(0, +)
-        let heavy = Set(libraries.keys.filter { total >= 4 && libraries[$0, default: 0] * 2 > total })
-        var counts = topics
-        let fresh = points.values.filter { $0.due == nil && !reserved.contains($0.path) }
-        var groups = Dictionary(grouping: fresh.sorted { $0.id > $1.id }, by: \.topic)
-        let questionMinutes = 5
-        while spent + planned + questionMinutes <= budget {
-            func rank(_ p: StudyPoint) -> (Int, Int, Int, String) {
-                (heavy.contains(p.library) ? 1 : 0, libraries[p.library, default: 0], counts[p.topic, default: 0], p.id)
-            }
-            guard var point = groups.values.compactMap(\.last).min(by: { rank($0) < rank($1) }) else { break }
-            groups[point.topic]?.removeLast()
-            point.minutes = min(budget, point.block != nil ? questionMinutes : readingMinutes(point.path))
-            guard reserve(point.path, minutes: point.minutes) else { continue }
-            libraries[point.library, default: 0] += 1
-            counts[point.topic, default: 0] += 1
-            selected.append(point)
-        }
     }
 
     package func rate(_ id: String, grade: Grade, at: Date = .now) throws {

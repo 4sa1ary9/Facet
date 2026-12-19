@@ -64,7 +64,7 @@ struct ReadingSection: View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("今日学习").font(.title2.bold())
+                    Text("今日待办").font(.title2.bold())
                     Spacer()
                     if let study = model.learning {
                         Text("已用 \(study.spent) · 待学 \(study.planned) 分钟").foregroundStyle(.secondary).monospacedDigit()
@@ -88,10 +88,14 @@ struct ReadingSection: View {
                 if !reviews.isEmpty { Text("待复习").font(.headline).padding(.top, 8).selectionDisabled(); points(reviews) }
                 if !study.reading.isEmpty { Text("继续读").font(.headline).padding(.top, 8).selectionDisabled(); rows(study.reading, scheduled: true) }
                 if !fresh.isEmpty { Text("新知识").font(.headline).padding(.top, 8).selectionDisabled(); points(fresh) }
-                if study.deferred > 0 {
-                    Text("\(study.deferred) 项暂未排入，后续优先安排。").foregroundStyle(.secondary)
+                if study.planned == 0 {
+                    Text(study.spent > 0 ? "今天的学习已完成。" : "还没有今日待办。生成后会显示在这里。")
+                        .foregroundStyle(.secondary)
                 }
-                if study.planned == 0 { Text("今天没有更多安排。").foregroundStyle(.secondary) }
+                if !study.candidates.isEmpty {
+                    CandidateSection(study: study, model: model, browser: browser, change: change)
+                        .id(study.day)
+                }
                 let later = study.later
                 if !later.isEmpty {
                     DisclosureGroup("后续阅读 · \(later.count)") { rows(later, scheduled: false) }
@@ -118,10 +122,14 @@ struct ReadingSection: View {
                 .contextMenu {
                     Button("关联知识点…") { model.presentMaterial(point.path, browser: browser) }
                     if let item = point.assignment {
+                        Button("退回候选区") { change(item, .add) }
+                        Button("下次学 \(point.library) 时读") { change(item, .next) }
                         Button("阅读移到明天") { change(item, .tomorrow) }
                         Button("随机 3–7 天后回访") { change(item, .revisit) }
                         Button("同目录有新笔记时回访") { change(item, .similar) }
                         Button("移除阅读安排") { change(item, .dismiss) }
+                    } else {
+                        Button("退回候选区") { model.returnToCandidates(point, browser: browser) }
                     }
                 }
                 .selectionDisabled()
@@ -147,9 +155,14 @@ struct ReadingSection: View {
                 } else { Text("文件已移走").foregroundStyle(.secondary) }
                 Menu("阅读安排", systemImage: "ellipsis.circle") {
                     if let target { Button("关联知识点…") { model.presentMaterial(target, browser: browser) } }
-                    if item.day != day { Button("移到今天") { change(item, .today) } }
+                    if scheduled {
+                        Button("退回候选区") { change(item, .add) }
+                    } else {
+                        Button("放入候选区") { change(item, .add) }
+                    }
                     if item.day <= day { Button("移到明天") { change(item, .tomorrow) } }
                     Menu("有价值，以后再读") {
+                        if let target { Button("下次学 \(target.prefix { $0 != "/" }) 时读") { change(item, .next) } }
                         Button("随机 3–7 天后") { change(item, .revisit) }
                         Button("同目录有新笔记时") { change(item, .similar) }.disabled(target == nil)
                     }
@@ -163,13 +176,13 @@ struct ReadingSection: View {
     private func change(_ item: PlannedReading, _ action: PlannedReading.Action) {
         guard let index = browser.index else { return }
         do {
-            var plan = try ReadingPlan(index)
+            var plan = try Learning(index, minutes: model.minutes).plan
             try plan.change(item, to: action)
             model.refreshStudy(browser)
             if action == .revisit, let next = plan.items.first(where: { $0.path == item.path }) {
                 model.selectionMessage = "已安排在 \(next.day) 回访。"
             } else if action == .similar {
-                model.selectionMessage = "同目录出现新笔记时，将一起列入今日学习。"
+                model.selectionMessage = "同目录出现新笔记时，将一起列入候选区。"
             }
         } catch { model.refreshStudy(browser); model.selectionMessage = error.localizedDescription }
     }

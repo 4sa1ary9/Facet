@@ -37,7 +37,7 @@ extension Workspace {
 }
 
 struct WorkspaceLog {
-    enum Selection { case decisions, reading, study }
+    enum Selection { case decisions, reading, today, study }
     private struct Header: Decodable { let type: String }
 
     private(set) var reviews = [ReviewEvent]()
@@ -74,6 +74,9 @@ struct WorkspaceLog {
             switch selection {
             case .decisions: try collect(&reviews)
             case .reading: try collect(&reading)
+            case .today:
+                try collect(&reading)
+                if type == PointEvent.Kind.today.rawValue { try collect(&points) }
             case .study:
                 try collect(&reading)
                 try collect(&points)

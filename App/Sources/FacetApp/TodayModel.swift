@@ -65,7 +65,7 @@ final class TodayModel {
         }
     }
     var wish = ""
-    var tomorrow = true
+    var tomorrow = false
     var plan: ReadingPlan? { learning?.plan }
     private(set) var active: String?
     private(set) var message: String?
@@ -217,11 +217,29 @@ extension TodayModel {
     func refreshStudy(_ browser: BrowserModel) {
         guard let index = browser.index else { learning = nil; return }
         do {
-            learning = try Learning(index, minutes: minutes, matchNewNotes: true)
+            learning = try Learning(index, minutes: minutes)
         } catch {
             learning = nil
             selectionMessage = error.localizedDescription
         }
+    }
+
+    func readNext(_ path: String, browser: BrowserModel) {
+        refreshStudy(browser)
+        guard var plan else { return }
+        do {
+            try plan.readNext(path)
+            refreshStudy(browser)
+            selectionMessage = "下次学习 \(path.prefix { $0 != "/" }) 时，这篇文章会出现在候选区。"
+        } catch { browser.message = error.localizedDescription }
+    }
+
+    func returnToCandidates(_ point: StudyPoint, browser: BrowserModel) {
+        refreshStudy(browser)
+        do {
+            try learning?.returnToCandidates(point)
+            refreshStudy(browser)
+        } catch { selectionMessage = error.localizedDescription }
     }
 
     func presentMaterial(_ path: String, browser: BrowserModel, finish: Bool = false, pointID: String? = nil) {
@@ -313,7 +331,7 @@ extension TodayModel {
                     guard !current.cancelled else { throw CancellationError() }
                     guard !valid.isEmpty else { throw FacetError("没有符合要求的新文档。") }
                     pending = .reading(valid, date, wish)
-                    selectionMessage = "建议安排在 \(date)"
+                    selectionMessage = "确认后加入阅读候选 · \(date)"
                     return
                 }
                 var prompt = request
@@ -366,7 +384,7 @@ extension TodayModel {
                 refreshStudy(browser)
                 guard let learning else { return }
                 try learning.confirm(advice)
-                selectionMessage = "已将自测题和重点加入今日学习。"
+                selectionMessage = "已保存自测题和重点，待办由你勾选生成。"
             case let .reminders(titles, day):
                 guard day == localDay(.now) else { throw FacetError("日期已过，请重新规划。") }
                 try Agenda.addReminders(titles)

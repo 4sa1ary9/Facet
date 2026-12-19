@@ -30,6 +30,8 @@ struct ReadingPlanTests {
             let extra = try plan.suggest(using: ProcessingRun(), agent: agent, recent: [], wish: "附加字段", day: day, executable: fake)
             #expect(extra.map(\.path) == [model])
             let scoped = try Index(workspace: root, scope: "cv-crack", databaseURL: db)
+            #expect(try scoped.today(at: start).items.isEmpty)
+            try plan.change(#require(plan.latest[frequency]), to: .today, at: start)
             #expect(try scoped.today(at: start).items.map(\.text) == ["[[cv-crack/wiki/frequency/频域.md]]"])
             #expect(throws: FacetError.self) {
                 try plan.suggest(using: ProcessingRun(), agent: agent, recent: [], wish: "无效回复", day: day, executable: fake)
@@ -59,6 +61,8 @@ struct ReadingPlanTests {
             let result = try plan.add(preview, day: day, wish: nil, at: start)
             #expect(result.count == 1 && result.message.contains(model))
             #expect(plan.latest[frequency]?.reason == preview.first?.reason)
+            #expect(try index.today(at: start).items.isEmpty)
+            try plan.change(#require(plan.latest[frequency]), to: .today, at: start)
             #expect(try index.today(at: start).items.count == 1)
             #expect(plan.selection(preview, day: day).accepted.isEmpty)
         }
@@ -104,14 +108,20 @@ struct ReadingPlanTests {
             try "其他".write(to: root.appendingPathComponent("llm/wiki/新增.md"), atomically: true, encoding: .utf8)
             try index.refresh()
             plan = try ReadingPlan(index)
-            try plan.matchNewNotes(at: start + 2)
+            plan.matchNewNotes(at: start + 2)
             #expect(plan.items.isEmpty)
             let new = "artificial-intelligence/wiki/新注意力.md"
             try "注意力".write(to: root.appendingPathComponent(new), atomically: true, encoding: .utf8)
             try index.refresh()
             plan = try ReadingPlan(index)
-            try plan.matchNewNotes(at: start + 3)
-            try plan.matchNewNotes(at: start + 4)
+            plan.matchNewNotes(at: start + 3)
+            plan.matchNewNotes(at: start + 4)
+            #expect(plan.items.map(\.path).sorted() == [path, new].sorted())
+            #expect(try ReadingPlan(index).items.isEmpty)
+            let preview = try Learning(index, at: start + 5)
+            let old = try #require(preview.candidates.first { $0.article?.path == path })
+            try preview.generate([old.id], at: start + 5)
+            #expect(try index.today(at: start + 5).items.map(\.text) == ["[[\(path)]]"])
             #expect(try ReadingPlan(index).items.map(\.path).sorted() == [path, new].sorted())
         }
     }

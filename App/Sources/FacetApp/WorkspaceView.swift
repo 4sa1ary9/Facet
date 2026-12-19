@@ -189,6 +189,9 @@ struct WorkspaceView: View {
             Menu("更多", systemImage: "ellipsis.circle") {
                 if let path = model.path {
                     Button("关联知识点…", systemImage: "pin") { today.presentMaterial(path, browser: model) }
+                    Button("下次学 \(path.prefix { $0 != "/" }) 时读", systemImage: "bookmark") {
+                        today.readNext(path, browser: model)
+                    }
                     Button("读完并确认知识点…", systemImage: "checkmark.circle") {
                         today.presentMaterial(path, browser: model, finish: true)
                     }

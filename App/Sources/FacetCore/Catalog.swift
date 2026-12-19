@@ -110,10 +110,33 @@ extension Index {
     public func today(at date: Date = Date()) throws -> Plan {
         var result = Plan(date: localDay(date))
         // 只用本次索引范围内的文档构造链接，不向受限调用方返回愿望或跨库推荐理由。
-        let reading = try ReadingPlan(self)
+        let log = try WorkspaceLog(workspace, for: .today)
+        let reading = ReadingPlan(self, events: log.reading.filter { $0.at <= date })
         for item in reading.entries(on: result.date) {
             guard let path = reading.targets[item.path] else { continue }
             result.items.append(.init(done: item.action == .done, text: "[[\(path)]]", notes: []))
+        }
+        if log.points.contains(where: { localDay($0.at) == result.date }) {
+            let events = try WorkspaceLog(workspace, for: .study).points
+            var tasks = [String: Bool]()
+            var learned = Set<String>()
+            for event in PointEvent.resolvingMoves(in: events, through: date) {
+                let id = event.id
+                switch event.type {
+                case .today where localDay(event.at) == result.date: tasks[id] = false
+                case .backlog: tasks[id] = nil
+                case .learn, .review:
+                    if learned.insert(id).inserted || event.rating != nil {
+                        if tasks[id] != nil { tasks[id] = true }
+                    }
+                default: break
+                }
+            }
+            for card in try list(filter: "cards") {
+                guard let id = card.id, let done = tasks[id], let path = card.path else { continue }
+                let anchor = card.block.map { "#^" + $0 } ?? ""
+                result.items.append(.init(done: done, text: "[[\(path)\(anchor)]]", notes: []))
+            }
         }
         let file = try workspace.file(".facet/plans/" + result.date + ".md")
         guard FileManager.default.fileExists(atPath: file.path) else { return result }

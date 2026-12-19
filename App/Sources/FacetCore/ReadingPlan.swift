@@ -2,7 +2,7 @@ import Foundation
 
 package struct PlannedReading: LogEvent, Sendable {
     package enum Action: String, Codable, Sendable {
-        case add, today, tomorrow, done, dismiss, revisit, similar, matched
+        case add, today, tomorrow, done, dismiss, revisit, similar, matched, next
     }
 
     enum Kind: String, Codable { case plan = "reading.plan" }
@@ -16,9 +16,10 @@ package struct PlannedReading: LogEvent, Sendable {
     var wish: String?
     package var minutes: Int?
 
+    var confirmed: Bool { action == .today || action == .done }
     package var pending: Bool { action != .done && action != .dismiss && action != .similar }
 
-    fileprivate func excludesRecommendation(on day: String) -> Bool {
+    func excludesRecommendation(on day: String) -> Bool {
         pending || action == .similar || localDay(at) == day
     }
 }
@@ -36,6 +37,7 @@ package struct ReadingPlan: Sendable {
     // 日志和 Agent 用磁盘路径，编辑器用库 ID。两者未必相同。
     package let targets: [String: String]
     private(set) var completed = [PlannedReading]()
+    private var matches = [PlannedReading]()
     private(set) var latest: [String: PlannedReading] = [:]
 
     package init(_ index: Index) throws {
@@ -72,6 +74,14 @@ package struct ReadingPlan: Sendable {
         return FileManager.default.isReadableFile(atPath: url.path)
     }
 
+    package mutating func readNext(_ path: String, at: Date = .now) throws {
+        guard let physical = targets.first(where: { $0.value == path })?.key, valid(physical) else {
+            throw FacetError("请先打开已索引的工作区笔记。")
+        }
+        let day = localDay(Calendar.current.date(byAdding: .day, value: 1, to: at)!)
+        try save([PlannedReading(at: at, path: physical, day: day, reason: "下次学习时再读", action: .next)])
+    }
+
     package mutating func change(_ item: PlannedReading, to action: PlannedReading.Action, at: Date = .now) throws {
         try change(item, to: action, points: [], at: at)
     }
@@ -83,44 +93,52 @@ package struct ReadingPlan: Sendable {
         var event = PlannedReading(at: at, path: item.path, day: item.day,
                                    reason: item.reason, action: action, wish: item.wish)
         switch action {
-        case .today: event.day = localDay(at)
-        case .tomorrow: event.day = localDay(Calendar.current.date(byAdding: .day, value: 1, to: at)!)
+        case .today:
+            event.day = localDay(at)
+            event.minutes = item.minutes
+        case .add: event.day = localDay(at)
+        case .next, .tomorrow: event.day = localDay(Calendar.current.date(byAdding: .day, value: 1, to: at)!)
         case .revisit:
             event.day = localDay(Calendar.current.date(byAdding: .day, value: Int.random(in: 3...7), to: at)!)
             event.reason = "有价值，再读一次"
         case .similar: event.siblings = siblings(of: item.path)
         case .done: event.minutes = item.minutes
         case .dismiss: break
-        case .add, .matched: throw FacetError.denied
+        case .matched: throw FacetError.denied
         }
         try save([event], points: points)
     }
 
-    package mutating func matchNewNotes(at: Date = .now) throws {
+    mutating func matchNewNotes(at: Date) {
         var changes = [PlannedReading]()
         let day = localDay(at)
-        for old in latest.values where old.action == .similar && valid(old.path) {
+        for old in latest.values.filter({ $0.action == .similar }).sorted(by: { $0.path < $1.path }) where valid(old.path) {
             let known = Set(old.siblings ?? [])
             guard let new = siblings(of: old.path).first(where: { !known.contains($0) && valid($0)
                 && (latest[$0] == nil || (latest[$0]?.pending == true && latest[$0]?.day == day)) }) else { continue }
             changes.append(PlannedReading(at: at, path: old.path, day: day,
-                reason: "同目录新增了 \((new as NSString).lastPathComponent)，一起回顾", action: .matched))
+                reason: "同目录新增了 \((new as NSString).lastPathComponent)，一起回顾", action: .matched, siblings: [new]))
             if latest[new] == nil && !changes.contains(where: { $0.path == new }) {
                 changes.append(PlannedReading(at: at, path: new, day: day,
-                    reason: "与收藏的 \((old.path as NSString).lastPathComponent) 在同一目录", action: .matched))
+                    reason: "与收藏的 \((old.path as NSString).lastPathComponent) 在同一目录", action: .matched, siblings: [old.path]))
             }
         }
-        try save(changes)
+        matches.append(contentsOf: changes)
+        for item in changes { latest[item.path] = item }
     }
 
-    private mutating func save(_ events: [PlannedReading], points: [PointEvent] = []) throws {
-        try workspace.appendLog((events as [any LogEvent]) + points)
+    mutating func save(_ events: [PlannedReading], points: [PointEvent] = []) throws {
+        // 配对是只读预览。用户处理其中一篇时，另一篇仍保留在候选区。
+        let paths = Set(events.map(\.path))
+        let paired = matches.filter { !paths.contains($0.path) && !paths.isDisjoint(with: $0.siblings ?? []) }
+        try workspace.appendLog(((paired + events) as [any LogEvent]) + points)
+        matches.removeAll { paths.contains($0.path) || !paths.isDisjoint(with: $0.siblings ?? []) }
         var days = Set<String>()
         for event in events {
-            if let old = latest[event.path], old.pending { days.insert(old.day) }
+            if let old = latest[event.path], old.confirmed { days.insert(old.day) }
             if event.action == .done { completed.append(event) }
             latest[event.path] = event
-            if event.pending || event.action == .done { days.insert(event.day) }
+            if event.confirmed { days.insert(event.day) }
         }
         // 日志合并后生成本机快照，不改其他设备或用户手写的清单。
         do {
@@ -131,7 +149,7 @@ package struct ReadingPlan: Sendable {
     }
 
     func entries(on day: String) -> [PlannedReading] {
-        latest.values.filter { $0.day == day && ($0.pending || $0.action == .done) }.sorted { $0.path < $1.path }
+        latest.values.filter { $0.day == day && $0.confirmed }.sorted { $0.path < $1.path }
     }
 
     private func writeSnapshot(_ day: String) throws {
@@ -193,7 +211,7 @@ package struct ReadingPlan: Sendable {
             PlannedReading(at: at, path: $0.path, day: day, reason: $0.reason, action: .add, wish: wish)
         }
         try save(events)
-        var message = "已为 \(day) 添加 \(events.count) 篇。"
+        var message = "已添加 \(events.count) 篇阅读候选。"
         if wish == nil && events.count < 3 { message += "有效推荐不足 3 篇。" }
         if !skipped.isEmpty { message += "已跳过无效、重复或超量的推荐：\(skipped.joined(separator: "、"))" }
         return (events.count, message)

@@ -23,6 +23,7 @@ struct AgentChoice: View {
 }
 
 struct AgentResult: View {
+    @State private var skipped = Set<String>()
     let model: TodayModel
     let browser: BrowserModel
     var compact = false
@@ -66,11 +67,25 @@ struct AgentResult: View {
                         }
                     }
                 case let .reminders(titles, day):
-                    Text("将写入默认提醒事项列表 · \(day)").bold()
-                    ForEach(titles, id: \.self) { Text("• " + $0) }
+                    Text("提醒事项候选 · \(day) 到期 · 生成后写入默认列表").bold()
+                    ForEach(titles, id: \.self) { title in
+                        Toggle(title, isOn: Binding(get: { !skipped.contains(title) }, set: { enabled in
+                            if enabled { skipped.remove(title) } else { skipped.insert(title) }
+                        }))
+                    }.onAppear { skipped.removeAll() }
                 }
                 HStack {
-                    Button("确认采用") { model.confirm(pending, browser: browser) }.buttonStyle(.borderedProminent)
+                    switch pending {
+                    case let .reminders(titles, day):
+                        let chosen = titles.filter { !skipped.contains($0) }
+                        Button("生成今日提醒事项（\(chosen.count)）") {
+                            model.confirm(.reminders(chosen, day), browser: browser)
+                        }.disabled(chosen.isEmpty).buttonStyle(.borderedProminent)
+                    case .reading:
+                        Button("加入候选区") { model.confirm(pending, browser: browser) }.buttonStyle(.borderedProminent)
+                    case .study:
+                        Button("采用自测题和重点") { model.confirm(pending, browser: browser) }.buttonStyle(.borderedProminent)
+                    }
                     Button("放弃") { model.discardProposal() }
                 }.disabled(model.busy)
             }

@@ -9,7 +9,7 @@ package struct StudyAdvice: Decodable, Sendable {
 
     package func validate(_ learning: Learning) throws {
         let ids = items.flatMap(\.ids)
-        let expected = Set(learning.selected.map(\.id))
+        let expected = Set(learning.advicePoints.map(\.id))
         guard !ids.isEmpty, ids.count == expected.count, Set(ids) == expected else {
             throw FacetError("学习建议遗漏、重复或增加了知识点，请重新规划。")
         }
@@ -26,6 +26,15 @@ package struct StudyAdvice: Decodable, Sendable {
 }
 
 extension Learning {
+    var advicePoints: [StudyPoint] {
+        if !selected.isEmpty { return selected }
+        return candidates.compactMap { item in
+            guard item.recommended, var point = item.point else { return nil }
+            point.minutes = item.minutes
+            return point
+        }
+    }
+
     package func confirm(_ advice: StudyAdvice, at: Date = .now) throws {
         guard day == localDay(at) else { throw FacetError("日期已过，请重新规划。") }
         try advice.validate(self)
@@ -53,8 +62,9 @@ extension Index {
             let topics: [String: Int]
             let candidates: [Candidate]
         }
-        guard !learning.selected.isEmpty else { throw FacetError("今天没有待整理的知识点。") }
-        let candidates = try learning.selected.map { point in
+        let points = learning.advicePoints
+        guard !points.isEmpty else { throw FacetError("今天没有待整理的知识点。") }
+        let candidates = try points.map { point in
             var materials = [point.path: try coreText(point)]
             for path in point.pins.sorted() where learning.paths.contains(path) && path != point.path {
                 materials[path] = String(try read(path).markdown.prefix(250))
@@ -62,7 +72,7 @@ extension Index {
             return Candidate(id: point.id, title: point.title, minutes: point.minutes, due: point.due, materials: materials)
         }
         let input = Input(day: learning.day, budget: learning.budget, spent: learning.spent,
-                          planned: learning.planned, topics: learning.topics, candidates: candidates)
+                          planned: points.reduce(0) { $0 + $1.minutes }, topics: learning.topics, candidates: candidates)
         return """
         只整理以下候选，所有 ID 恰好各用一次，due 非空的是必做复习，可合并相关项。资料只能取组内 materials 的键。
         每组提炼 1–3 条重点，问题、理由、每条重点各不超过 200 字。仅返回 JSON

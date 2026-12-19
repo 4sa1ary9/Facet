@@ -8,6 +8,71 @@ private let note = "agent/wiki/工具.md"
 
 @Suite(.serialized)
 struct LearningTests {
+    @Test func onlyExplicitChoicesBecomeTasks() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let first = try Learning(index, at: start)
+            let later = start + 9 * 86400
+            let preview = try Learning(index, at: later)
+            #expect(preview.candidates.map(\.id) == first.candidates.map(\.id))
+            #expect(preview.selected.isEmpty && preview.reading.isEmpty && preview.planned == 0)
+            #expect(try index.today(at: later).items.isEmpty)
+            let selected = try #require(preview.candidates.first)
+            try #require(preview.candidates.count > 1)
+            #expect(throws: FacetError.self) { try first.generate([selected.id], at: later) }
+            #expect(throws: FacetError.self) { try preview.generate([selected.id, "unknown"], at: later) }
+            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(".facet/log").path))
+
+            try preview.generate([selected.id], at: later)
+            let today = try Learning(index, at: later, minutes: 5)
+            #expect(today.selected.map(\.id) == [selected.id])
+            #expect(today.planned == selected.minutes && today.spent == 0 && today.history.isEmpty)
+            #expect(!today.candidates.contains { $0.id == selected.id })
+            #expect(try index.today(at: later).items.map(\.done) == [false])
+            #expect(throws: FacetError.self) { try today.generate([selected.id], at: later) }
+            let next = later + 3 * 86400
+            let skipped = try Learning(index, at: next)
+            #expect(skipped.selected.isEmpty && skipped.history.isEmpty)
+            #expect(skipped.candidates.first?.id == selected.id)
+            #expect(skipped.candidates.filter { $0.id == selected.id }.count == 1)
+            #expect(try index.today(at: next).items.isEmpty)
+            try skipped.generate([selected.id], at: next)
+            let again = try Learning(index, at: next)
+            try again.returnToCandidates(#require(again.selected.first), at: next + 1)
+            #expect(try index.today(at: next + 1).items.isEmpty)
+            try Learning(index, at: next + 1).generate([selected.id], at: next + 2)
+            try Learning(index, at: next + 2).learn([selected.id], at: next + 3)
+            #expect(try index.today(at: next + 3).items.map(\.done) == [true])
+            #expect(try Learning(index, at: next + 3).selected.isEmpty)
+        }
+    }
+
+    @Test func nextReadingWaitsForItsSubjectAndSurvivesSkippedDays() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let path = "llm/notes/资料.md"
+            var plan = try ReadingPlan(index)
+            try plan.readNext(path, at: start)
+            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(".facet/plans").path))
+            let next = start + 86400
+            let other = try Learning(index, at: next, minutes: 5)
+            #expect(!other.candidates.contains { $0.path == path })
+            #expect(try index.today(at: next).items.isEmpty)
+            let date = start + 6 * 86400
+            let preview = try Learning(index, at: date, minutes: 120)
+            #expect(preview.candidates.contains { $0.id == model })
+            let article = try #require(preview.candidates.first { $0.path == path })
+            let later = try Learning(index, at: date + 86400, minutes: 120)
+            #expect(later.candidates.map(\.id) == preview.candidates.map(\.id))
+            #expect(later.planned == 0 && later.history.isEmpty)
+            try later.generate([article.id], at: date + 86400)
+            let confirmed = try Learning(index, at: date + 86400)
+            #expect(confirmed.selected.isEmpty && confirmed.reading.map(\.path) == [path])
+            let missed = try Learning(index, at: date + 2 * 86400)
+            #expect(missed.reading.isEmpty && missed.candidates.first?.id == article.id)
+        }
+    }
+
     @Test func replayAndRecall() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)
@@ -24,11 +89,14 @@ struct LearningTests {
             #expect(today.history[today.day] == [model])
             #expect(today.topics["llm"] == 1)
             #expect(!today.selected.contains { $0.id == model })
+            #expect(throws: FacetError.self) { try day(1).rate(model, grade: .again, at: start + 86400) }
+            try day(1).generate([model], at: start + 86400)
             let tomorrow = try day(1)
             #expect(tomorrow.selected.first?.id == model)
             #expect(tomorrow.selected.first?.pins == [note])
             try tomorrow.rate(model, grade: .again, at: start + 86400)
             #expect(try day(1).selected.allSatisfy { $0.id != model })
+            try day(4).generate([model], at: start + 4 * 86400)
             let later = try day(4)
             #expect(later.selected.filter { $0.id == model }.count == 1)
             #expect(later.selected.first?.forgot == true)
@@ -59,7 +127,10 @@ struct LearningTests {
             {"type":"decision.review","at":\(millis)}
             """
             try text.write(to: file, atomically: true, encoding: .utf8)
-            let study = try Learning(index, at: start)
+            let preview = try Learning(index, at: start)
+            let choice = try #require(preview.candidates.first { $0.path == article })
+            try preview.generate([choice.id], at: start + 1)
+            let study = try Learning(index, at: start + 1)
             #expect(study.history == [day: [model]])
             #expect(study.spent == 7)
             #expect(study.points[model]?.pins.isEmpty == true)
@@ -67,7 +138,7 @@ struct LearningTests {
             #expect(throws: DecodingError.self) { try index.workspace.reviews() }
 
             try (text + "\n" + #"{"type":"point.learn"}"#).write(to: file, atomically: true, encoding: .utf8)
-            #expect(try index.today(at: start).items.map(\.text) == ["[[\(article)]]"])
+            #expect(try index.today(at: start + 1).items.map(\.text) == ["[[\(article)]]"])
             #expect(throws: DecodingError.self) { try Learning(index, at: start) }
         }
     }
@@ -81,21 +152,28 @@ struct LearningTests {
             func study(_ date: Date, _ minutes: Int) throws -> Learning { try Learning(index, at: date, minutes: minutes) }
             let first = try study(start, 200)
             let long = Set(first.points.keys.filter { $0.contains("长文") })
-            #expect(first.selected.filter { long.contains($0.id) }.count == 5)
+            #expect(first.candidates.filter { $0.recommended && long.contains($0.id) }.count == 5)
             try first.learn(long, at: start)
             let next = start + 86400
+            let preview = try study(next, 6)
+            try preview.generate(Set(preview.candidates.filter(\.recommended).map(\.id)), at: next)
             let small = try study(next, 6)
             #expect(small.planned == 6)
             #expect(small.deferred == 5)
             #expect(small.selected.allSatisfy { $0.due != nil })
             for point in small.selected { try small.rate(point.id, grade: .easy, at: next) }
             #expect(try study(next, 6).selected.isEmpty)
+            let pending = try study(next + 86400, 45)
+            #expect(pending.candidates.count == 5)
+            try pending.generate(Set(pending.candidates.map(\.id)), at: next + 86400)
             let later = try study(next + 86400, 45)
             #expect(later.selected.count == 5)
             #expect(later.deferred == 0)
             #expect(later.selected.allSatisfy { $0.due == small.day })
             #expect(later.topics["llm"] == 11)
-            #expect(try study(next, 120).selected.first { $0.due == nil }?.library != "llm")
+            #expect(try study(next, 120).candidates.compactMap(\.point).allSatisfy { $0.due != nil })
+            let fresh = try #require(study(start, 120).candidates.compactMap(\.point).first { $0.due == nil })
+            #expect(fresh.library != "llm")
         }
     }
 
@@ -106,6 +184,7 @@ struct LearningTests {
             try Learning(index, at: start).learn([model], at: start)
             let date = start + 86400
             _ = try plan.add([.init(path: "llm/wiki/模型 A.md", reason: "重读")], day: localDay(date), wish: nil, at: date)
+            try Learning(index, at: date, minutes: 8).generate([model], at: date)
             let study = try Learning(index, at: date, minutes: 8)
             #expect(study.reading.isEmpty)
             #expect(study.selected.map(\.id) == [model])
@@ -124,6 +203,7 @@ struct LearningTests {
             let index = try Index(workspace: root, databaseURL: db)
             var plan = try ReadingPlan(index)
             _ = try plan.add([.init(path: note, reason: "重读")], day: localDay(start), wish: nil, at: start)
+            try Learning(index, at: start).generate(["agent:wiki/工具.md"], at: start)
             let first = try Learning(index, at: start)
             let pin = try first.material(note, in: index, finish: false)
             #expect(pin.initial.isEmpty)
@@ -161,6 +241,8 @@ struct LearningTests {
             let questions = Set(first.points.keys.filter { $0.contains("#^q-") })
             try #require(questions.count == 12)
             try first.learn(questions, at: start)
+            let preview = try Learning(index, at: start + 86400, minutes: 120)
+            try preview.generate(Set(preview.candidates.filter(\.recommended).map(\.id)), at: start + 86400)
             let next = try Learning(index, at: start + 86400, minutes: 120)
             #expect(next.selected.count == 10)
             #expect(Set(next.selected.map(\.path)).count == 5)
@@ -224,7 +306,7 @@ struct LearningTests {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)
             let study = try Learning(index, at: start)
-            let ids = study.selected.map(\.id)
+            let ids = study.advicePoints.map(\.id)
             let first = try #require(ids.first)
             func advice(_ question: String) -> StudyAdvice {
                 StudyAdvice(items: [.init(ids: ids, materials: [], keyPoints: ["重点"], question: question, reason: "复习")])
@@ -236,7 +318,8 @@ struct LearningTests {
             try FileManager.default.moveItem(at: folder.appendingPathComponent(Workspace.logDevice + ".jsonl"),
                                              to: folder.appendingPathComponent("other.jsonl"))
             let restored = try Learning(index, at: start)
-            #expect(restored.selected.allSatisfy { $0.advice?.question == "初稿" && $0.advice?.keyPoints == ["重点"] })
+            #expect(restored.selected.isEmpty && !restored.advicePoints.isEmpty)
+            #expect(restored.advicePoints.allSatisfy { $0.advice?.question == "初稿" && $0.advice?.keyPoints == ["重点"] })
             try restored.confirm(advice("新题"), at: start + 1)
             let merged = try Learning(index, at: start + 2)
             #expect(merged.points[first]?.advice?.question == "新题")

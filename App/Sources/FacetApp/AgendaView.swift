@@ -30,7 +30,7 @@ struct AgendaView: View {
     private var tasks: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
-                Label("今日待办 · \(reminders.count)", systemImage: "checklist").font(.headline)
+                Label("提醒事项 · \(reminders.count)", systemImage: "checklist").font(.headline)
                 if reminders.isEmpty {
                     Text(request == nil ? "没有到期的待办" : "正在读取…").foregroundStyle(.secondary)
                 } else {
@@ -80,7 +80,7 @@ struct AgendaView: View {
     private func access(_ type: EKEntityType, _ status: EKAuthorizationStatus) -> some View {
         let name = type == .event ? "日历" : "提醒事项"
         return HStack {
-            Label(type == .event ? "今日日程" : "今日待办", systemImage: type == .event ? "calendar" : "checklist")
+            Label(type == .event ? "今日日程" : "提醒事项", systemImage: type == .event ? "calendar" : "checklist")
                 .font(.headline)
             Spacer()
             if status == .notDetermined || status == .writeOnly {

@@ -75,7 +75,7 @@ struct WorkspaceView: View {
                 .frame(minWidth: 460, minHeight: 340)
                 .navigationTitle(model.agentPage ? "Agent" : model.title)
                 .navigationSubtitle(model.agentPage ? "" : subtitle)
-                .toolbar { actions }
+                .toolbar(id: "Facet.workspace") { actions }
         }
         .tint(accent)
         .onChange(of: model.reading, initial: true) { applyReadingStyle() }
@@ -135,32 +135,57 @@ struct WorkspaceView: View {
         }
     }
 
-    @ToolbarContentBuilder private var actions: some ToolbarContent {
-        ToolbarItemGroup(placement: .navigation) {
+    @ToolbarContentBuilder private var actions: some CustomizableToolbarContent {
+        ToolbarItem(id: "back", placement: .primaryAction) {
             Button("后退", systemImage: "chevron.left") { model.navigate(backwards: true) }
                 .help("后退 (⌘[)").disabled(!model.canGoBack)
+        }.defaultCustomization(.hidden)
+        ToolbarItem(id: "forward", placement: .primaryAction) {
             Button("前进", systemImage: "chevron.right") { model.navigate(backwards: false) }
                 .help("前进 (⌘])").disabled(!model.canGoForward)
+        }.defaultCustomization(.hidden)
+        ToolbarItem(id: "open", placement: .primaryAction) {
+            Button("快速打开", systemImage: "magnifyingglass") { model.present(.notes) }
+                .help(model.file == nil ? "快速打开 (⌘O) · 全文搜索" : "快速打开 (⌘O) · 全文搜索 · 大纲 · 反向链接")
+                .pointerStyle(.link)
         }
-        if #available(macOS 26, *) { ToolbarSpacer(.fixed, placement: .navigation) }
-        ToolbarItemGroup(placement: .navigation) {
-            Button("快速打开", systemImage: "magnifyingglass") { model.present(.notes) }.help("快速打开 (⌘O)")
-            Button("Agent", systemImage: "bubble.left.and.bubble.right") {
+        ToolbarItem(id: "dashboard", placement: .primaryAction) {
+            Button("控制台", systemImage: "rectangle.grid.2x2") { model.showDashboard(model.library) }
+                .help("控制台").pointerStyle(.link)
+        }
+        if #available(macOS 26, *) {
+            ToolbarSpacer(.flexible, placement: .primaryAction)
+        } else {
+            ToolbarItem(id: "space", placement: .primaryAction) { Spacer() }
+        }
+        ToolbarItem(id: "search", placement: .primaryAction) {
+            Button("全文搜索", systemImage: "text.magnifyingglass") { model.present(.fullText) }
+                .help("全文搜索 (⇧⌘F)").pointerStyle(.link)
+        }.defaultCustomization(.hidden)
+        if model.file != nil && !model.agentPage {
+            ToolbarItem(id: "outline", placement: .primaryAction) {
+                Button("大纲", systemImage: "list.bullet") { model.present(.outline) }
+                    .help("笔记大纲 (⇧⌘O)").pointerStyle(.link)
+            }.defaultCustomization(.hidden)
+            ToolbarItem(id: "links", placement: .primaryAction) {
+                Button("反向链接", systemImage: "link") { model.present(.backlinks) }
+                    .help("反向链接（\(model.backlinks.count)） ⇧⌘L").pointerStyle(.link)
+            }.defaultCustomization(.hidden)
+            if model.editable && model.modified {
+                ToolbarItem(id: "save", placement: .primaryAction) {
+                    Button(Copy.save, action: model.save).help("保存 (⌘S)").pointerStyle(.link)
+                }
+            }
+        }
+        ToolbarItem(id: "agent", placement: .primaryAction) {
+            Button(model.agentPage ? "返回工作台" : "Agent",
+                   systemImage: model.agentPage ? "arrow.uturn.backward" : "bubble.left.and.bubble.right") {
+                model.picker = nil
                 model.agentPage.toggle()
                 if model.agentPage { today.loadPresets() }
-            }.help(model.agentPage ? "返回工作台" : "Agent")
-            Button("控制台", systemImage: "rectangle.grid.2x2") { model.showDashboard(model.library) }.help("控制台")
+            }.help(model.agentPage ? "返回工作台" : "Agent").pointerStyle(.link)
         }
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button("大纲", systemImage: "list.bullet") { model.present(.outline) }
-                .help("笔记大纲 (⇧⌘O)").disabled(model.file == nil)
-            Button("反向链接", systemImage: "link") { model.present(.backlinks) }
-                .help("反向链接（\(model.backlinks.count)） ⇧⌘L").disabled(model.file == nil)
-        }
-        if #available(macOS 26, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button(Copy.save, systemImage: "square.and.arrow.down", action: model.save)
-                .help("保存 (⌘S)").disabled(!model.editable || !model.modified)
+        ToolbarItem(id: "more", placement: .primaryAction) {
             Menu("更多", systemImage: "ellipsis.circle") {
                 if let path = model.path {
                     Button("关联知识点…", systemImage: "pin") { today.presentMaterial(path, browser: model) }
@@ -168,7 +193,9 @@ struct WorkspaceView: View {
                         today.presentMaterial(path, browser: model, finish: true)
                     }
                 }
-                Button("在笔记中查找", systemImage: "text.magnifyingglass", action: model.find).disabled(model.file == nil)
+                if model.file != nil {
+                    Button("在笔记中查找", systemImage: "text.magnifyingglass", action: model.find)
+                }
                 Button("全文搜索", systemImage: "magnifyingglass") { model.present(.fullText) }
                 Menu("正文字号（\(model.reading.size)）", systemImage: "textformat.size") {
                     TextSizeCommands(model: model)
@@ -183,8 +210,11 @@ struct WorkspaceView: View {
                 Button(model.refreshing ? "正在刷新…" : "刷新工作区", systemImage: "arrow.clockwise") { model.refresh() }
                     .disabled(model.refreshing)
                 Divider()
+                Button("自定义工具栏…", systemImage: "slider.horizontal.3") {
+                    NSApp.keyWindow?.toolbar?.runCustomizationPalette(nil)
+                }
                 Button("设置…", systemImage: "gearshape") { openSettings() }
-            }.menuIndicator(.hidden).help("更多操作")
+            }.menuIndicator(.hidden).help("更多操作").pointerStyle(.link)
         }
     }
 }

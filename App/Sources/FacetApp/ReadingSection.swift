@@ -92,10 +92,8 @@ struct ReadingSection: View {
                     Text(study.spent > 0 ? "今天的学习已完成。" : "还没有今日待办。生成后会显示在这里。")
                         .foregroundStyle(.secondary)
                 }
-                if !study.candidates.isEmpty {
-                    CandidateSection(study: study, model: model, browser: browser, change: change)
-                        .id(study.day)
-                }
+                CandidateSection(study: study, model: model, browser: browser, change: change)
+                    .id(study.day)
                 let later = study.later
                 if !later.isEmpty {
                     DisclosureGroup("后续阅读 · \(later.count)") { rows(later, scheduled: false) }

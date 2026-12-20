@@ -51,7 +51,7 @@ extension Learning {
 extension Index {
     package func studyPrompt(_ learning: Learning) throws -> String {
         struct Candidate: Encodable {
-            let id, title: String
+            let id, title, area: String
             let minutes: Int
             let due: String?
             let materials: [String: String]
@@ -63,18 +63,19 @@ extension Index {
             let candidates: [Candidate]
         }
         let points = learning.advicePoints
-        guard !points.isEmpty else { throw FacetError("今天没有待整理的知识点。") }
+        guard !points.isEmpty else { throw FacetError("请先在候选区让 Agent 推荐，或勾选知识点生成今日待办。") }
         let candidates = try points.map { point in
             var materials = [point.path: try coreText(point)]
             for path in point.pins.sorted() where learning.paths.contains(path) && path != point.path {
                 materials[path] = String(try read(path).markdown.prefix(250))
             }
-            return Candidate(id: point.id, title: point.title, minutes: point.minutes, due: point.due, materials: materials)
+            return Candidate(id: point.id, title: point.title, area: learning.plan.area(of: point.path).rawValue,
+                             minutes: point.minutes, due: point.due, materials: materials)
         }
         let input = Input(day: learning.day, budget: learning.budget, spent: learning.spent,
                           planned: points.reduce(0) { $0 + $1.minutes }, topics: learning.topics, candidates: candidates)
         return """
-        只整理以下候选，所有 ID 恰好各用一次，due 非空的是必做复习，可合并相关项。资料只能取组内 materials 的键。
+        只整理以下候选，所有 ID 恰好各用一次，due 非空的是到期复习，同一 area 内可合并相关项。资料只能取组内 materials 的键。
         每组提炼 1–3 条重点，问题、理由、每条重点各不超过 200 字。仅返回 JSON
         {"items":[{"ids":["ID"],"question":"闭卷问题","keyPoints":["重点"],"materials":["路径"],"reason":"理由"}]}
         \(String(decoding: try JSONEncoder().encode(input), as: UTF8.self))

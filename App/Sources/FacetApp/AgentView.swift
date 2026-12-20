@@ -50,10 +50,19 @@ struct AgentResult: View {
             if let pending = model.pending {
                 switch pending {
                 case let .reading(picks, _, _):
-                    ForEach(picks, id: \.path) { pick in
-                        if let target = model.plan?.targets[pick.path] {
-                            Button(pick.path) { browser.resume(target) }
-                            Text(pick.reason).foregroundStyle(.secondary)
+                    ForEach(StudyArea.allCases, id: \.self) { area in
+                        let group = picks.filter { $0.area == area }
+                        if !group.isEmpty {
+                            Text(area.rawValue).bold()
+                            ForEach(group) { pick in
+                                if let target = model.plan?.targets[pick.path] {
+                                    let point = model.learning?.points[pick.id]
+                                    Button(point?.title ?? browser.notes[target]?.title ?? pick.path) {
+                                        browser.open(target, line: point?.line)
+                                    }
+                                    Text(pick.reason).foregroundStyle(.secondary)
+                                }
+                            }
                         }
                     }
                 case let .study(advice, _):

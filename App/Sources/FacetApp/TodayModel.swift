@@ -217,7 +217,7 @@ extension TodayModel {
     func refreshStudy(_ browser: BrowserModel) {
         guard let index = browser.index else { learning = nil; return }
         do {
-            learning = try Learning(index, minutes: minutes)
+            learning = try Learning(index, minutes: minutes, preview: false)
         } catch {
             learning = nil
             selectionMessage = error.localizedDescription
@@ -322,16 +322,19 @@ extension TodayModel {
         Task {
             defer { run = nil }
             do {
-                if role.output == .picks, let plan = learning?.plan {
+                if role.output == .picks, let index, let learning {
                     let wish = input.isEmpty ? nil : input
                     let valid = try await Task.detached(priority: .userInitiated) {
-                        let picks = try plan.suggest(using: current, agent: agent, recent: recent, wish: wish, day: date, model: model, preset: role)
-                        return plan.selection(picks, day: date).accepted
+                        let preview = try Learning.recommendationPreview(index, minutes: learning.budget)
+                        let plan = preview.plan
+                        let picks = try plan.suggest(using: current, agent: agent, recent: recent, wish: wish, day: date,
+                                                     preview: preview, model: model, preset: role)
+                        return plan.selection(picks, day: date, preview: preview).accepted
                     }.value
                     guard !current.cancelled else { throw CancellationError() }
-                    guard !valid.isEmpty else { throw FacetError("没有符合要求的新文档。") }
+                    guard !valid.isEmpty else { throw FacetError("没有符合要求的候选。") }
                     pending = .reading(valid, date, wish)
-                    selectionMessage = "确认后加入阅读候选 · \(date)"
+                    selectionMessage = "确认后加入候选区 · \(date)"
                     return
                 }
                 var prompt = request
@@ -374,10 +377,11 @@ extension TodayModel {
         do {
             switch proposal {
             case let .reading(picks, date, wish):
-                refreshStudy(browser)
-                guard var plan else { return }
+                guard let index = browser.index else { throw FacetError("正在准备索引，请稍后重试。") }
                 guard date >= localDay(.now) else { throw FacetError("日期已过，请重新选文。") }
-                selectionMessage = try plan.add(picks, day: date, wish: wish).message
+                let preview = try Learning.recommendationPreview(index, minutes: minutes)
+                var plan = preview.plan
+                selectionMessage = try plan.add(picks, day: date, wish: wish, preview: preview).message
                 self.wish = ""
             case let .study(advice, day):
                 guard day == localDay(.now) else { throw FacetError("日期已过，请重新规划。") }

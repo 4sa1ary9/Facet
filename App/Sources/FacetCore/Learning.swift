@@ -4,6 +4,7 @@ struct PointEvent: LogEvent {
     enum Kind: String, Codable {
         case learn = "point.learn", review = "point.review", plan = "point.plan"
         case today = "point.today", backlog = "point.backlog"
+        case candidate = "point.candidate"
         case pin = "point.pin", unpin = "point.unpin", move = "point.move"
     }
     let type: Kind
@@ -14,6 +15,7 @@ struct PointEvent: LogEvent {
     var minutes: Int?
     var redirects: [String: String]?
     var advice: StudyPoint.Advice?
+    var reason: String?
 
     // 倒序合并后续移动，旧路径重新使用时，其新记录不受之前的移动影响。
     static func resolvingMoves(in log: [Self], through at: Date) -> [Self] {
@@ -38,6 +40,7 @@ package struct StudyPoint: Identifiable, Sendable {
         package let keyPoints: [String]
     }
     var task: PointEvent?
+    var suggestion: PointEvent?
     package var advice: Advice?
     package let id, title, path, topic: String
     package let line: Int?
@@ -79,7 +82,7 @@ package struct Learning: Sendable {
 
     package static let defaultMinutes = 45
 
-    package init(_ index: Index, at: Date = .now, minutes: Int = defaultMinutes) throws {
+    package init(_ index: Index, at: Date = .now, minutes: Int = defaultMinutes, preview: Bool = true) throws {
         let log = try WorkspaceLog(index.workspace, for: .study)
         var plan = ReadingPlan(index, events: log.reading.filter { $0.at <= at })
         plan.matchNewNotes(at: at)
@@ -101,7 +104,7 @@ package struct Learning: Sendable {
             }
         }
         usedLarge = restore(log.points, through: at).intersection(large)
-        schedule(at: at)
+        schedule(at: at, preview: preview)
     }
 
     private mutating func restore(_ log: [PointEvent], through at: Date) -> Set<String> {
@@ -116,6 +119,9 @@ package struct Learning: Sendable {
             switch event.type {
             case .today, .backlog:
                 points[id]?.task = event
+                points[id]?.suggestion = nil
+            case .candidate:
+                points[id]?.suggestion = event
             case .plan:
                 if date == day { points[id]?.advice = event.advice }
             case .pin, .unpin:
@@ -133,6 +139,7 @@ package struct Learning: Sendable {
                 }
                 if last[id] == nil || event.rating != nil {
                     points[id]?.task = nil
+                    points[id]?.suggestion = nil
                     last[id] = event.at
                 }
                 if let rating = event.rating {

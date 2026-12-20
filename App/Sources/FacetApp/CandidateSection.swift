@@ -10,6 +10,7 @@ struct CandidateSection: View {
 
     var body: some View {
         let items = study.candidates
+        let groups = Dictionary(grouping: items) { study.plan.area(of: $0.path) }
         let selection = items.filter { chosen.isEmpty ? $0.recommended : chosen.contains($0.id) }
         let minutes = selection.reduce(0) { $0 + $1.minutes }
         VStack(alignment: .leading, spacing: 10) {
@@ -17,21 +18,37 @@ struct CandidateSection: View {
                 Text("候选区").font(.headline)
                 Text(items.count, format: .number).foregroundStyle(.secondary)
                 Spacer()
+                if let role = model.presets.first(where: { $0.id == "reading" && $0.output == .picks }) {
+                    Button("让 Agent 推荐") { model.send(role, browser: browser) }
+                        .disabled(model.busy)
+                }
                 if !chosen.isEmpty {
                     Button("清空勾选") { chosen.removeAll() }.buttonStyle(.borderless)
                 }
-                Button(chosen.isEmpty ? "按推荐生成今日待办" : "生成今日待办") {
-                    generate(Set(selection.map(\.id)))
+                if !selection.isEmpty {
+                    Button(chosen.isEmpty ? "按推荐生成今日待办" : "生成今日待办") {
+                        generate(Set(selection.map(\.id)))
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
-                .buttonStyle(.borderedProminent).disabled(selection.isEmpty)
             }
-            Text(chosen.isEmpty
-                 ? "推荐 \(selection.count) 项，共 \(minutes) 分钟。也可以勾选想做的几项。"
-                 : "已选 \(selection.count) 项，共 \(minutes) 分钟。只会加入勾选的内容。")
-                .font(.callout).foregroundStyle(.secondary)
-            ForEach(items) { item in
-                if item.id != items.first?.id { Divider().padding(.leading, 28) }
-                row(item)
+            if selection.isEmpty {
+                Text(items.isEmpty ? "让 Agent 结合学习记录推荐知识点和文章。" : "可以直接勾选，也可以让 Agent 推荐。")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else {
+                Text(chosen.isEmpty
+                     ? "推荐 \(selection.count) 项，共 \(minutes) 分钟。也可以勾选想做的几项。"
+                     : "已选 \(selection.count) 项，共 \(minutes) 分钟。只会加入勾选的内容。")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(StudyArea.allCases, id: \.self) { area in
+                if let group = groups[area] {
+                    Text(area.rawValue).font(.subheadline.weight(.semibold))
+                    ForEach(group) { item in
+                        if item.id != group.first?.id { Divider().padding(.leading, 28) }
+                        row(item)
+                    }
+                }
             }
         }
         .onChange(of: items.map(\.id)) { _, ids in chosen.formIntersection(ids) }
@@ -48,7 +65,7 @@ struct CandidateSection: View {
                 Button(title) {
                     if let point = item.point { browser.open(point.path, line: point.line) }
                     else { browser.resume(item.path) }
-                }.buttonStyle(.plain).pointerStyle(.link).fontWeight(.medium).lineLimit(2).help(item.article?.reason ?? item.path)
+                }.buttonStyle(.plain).pointerStyle(.link).fontWeight(.medium).lineLimit(2).help(item.suggestion ?? item.article?.reason ?? item.path)
                 HStack(spacing: 6) {
                     if item.recommended { Text("推荐").foregroundStyle(.tint) }
                     Text("\(item.reason) · \(topic) · \(item.minutes) 分钟").foregroundStyle(.secondary)

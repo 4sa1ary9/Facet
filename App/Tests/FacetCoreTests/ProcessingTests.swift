@@ -29,6 +29,35 @@ private func process(_ workspace: Workspace, _ fake: URL, agent: RecordAgent = .
 
 @Suite(.serialized)
 struct ProcessingTests {
+    @Test func markdownAttachmentIsNotARecord() throws {
+        try withWorkspace { root, db in
+            let workspace = try Workspace(root)
+            let fake = try workspace.file("fake-agent")
+            let folder = String(bridge.dropLast(3))
+            try FileManager.default.createDirectory(at: workspace.file(folder), withIntermediateDirectories: false)
+            let attachment = folder + "/record.md"
+            let source = """
+            ---
+            type: decision
+            review_at: 2001-01-01
+            slot: later
+            process_at: 2001-01-01T09:00:00+08:00
+            ---
+            AttachmentOnly
+            """
+            try source.write(to: workspace.file(attachment), atomically: true, encoding: .utf8)
+            try deliver(root, path: bridge, slot: "later")
+            let inbox = try workspace.inbox(agent: .claude, executable: fake)
+            #expect(inbox.pending.map(\.path) == [bridge])
+            #expect(!inbox.decisions.contains { $0.path == attachment })
+            try FileManager.default.removeItem(at: workspace.file(bridge))
+            #expect(try process(workspace, fake).isEmpty)
+            #expect(try String(contentsOf: workspace.file(attachment), encoding: .utf8) == source)
+            let index = try Index(workspace: root, scope: "records", databaseURL: db)
+            #expect(try index.recall("AttachmentOnly").isEmpty)
+        }
+    }
+
     @Test func skippedRoundsLeavePending() throws {
         try fixture { workspace, fake in
             try deliver(workspace.root, slot: "later")

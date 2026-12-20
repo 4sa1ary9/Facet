@@ -25,6 +25,11 @@ struct Delivery: Codable, Hashable {
 }
 
 package struct Record: Sendable {
+    // Clewline 删除记录后仍保留同名附件目录，不能依赖主文件是否存在。
+    static func isAttachment(_ relative: String) -> Bool {
+        relative.prefixMatch(of: #/[0-9]{4}/[0-9]{2}/[0-9]{8}-[0-9]{6}-[^/]+//#) != nil
+    }
+
     package let path: String
     package let body: String
     let source: String
@@ -91,7 +96,7 @@ extension Workspace {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
         var items = [Record]()
         try records.root.forEachDescendant(keys: keys) { url, relative in
-            guard url.pathExtension.lowercased() == "md" else { return }
+            guard url.pathExtension.lowercased() == "md", !Record.isAttachment(relative) else { return }
             let path = "records/" + relative
             do {
                 let info = try url.resourceValues(forKeys: keys)

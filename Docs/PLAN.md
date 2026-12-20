@@ -27,7 +27,7 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 | 应用 | 职责 | 接口 |
 |---|---|---|
 | Clewline（`~/Projects/Clewline`） | 菜单栏小工具：速记、中转槽、Skills 管理、调用链路 | 每条速记或拖进来的内容写成知识库 `records/` 里的一个 Markdown 文件；投递就是给它加 `slot` 和 `process_at`（见 §3.4 和 Clewline PLAN §5） |
-| Facet | 知识库、学习、AI、对外检索与记忆 | 索引记录库、手动消化到期投递、`facet` CLI、`facet mcp` |
+| Facet | 知识库、学习、AI、对外检索与记忆 | 索引记录库、消化到期投递、`facet` CLI、`facet mcp` |
 
 ### 1.2 现有资产
 
@@ -121,7 +121,7 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 | M03 | 检索返回片段（标题路径、小节起始行、片段、块 ID）；读取可按标题、起始行或块只取一节 | 补充：避免上下文污染 | M1 |
 | M04 | 全文检索：FTS5 BM25，中文先切词再入索引 | 补充 | M1 |
 | M05 | 学习状态对外：`today`、`learning_state` 工具 | 补充：Facet 独有的用户记忆 | M1 / M2b |
-| M06 | 手动逐条消化到期的 Clewline 的投递，按槽处理并回写结果或错误（§3.4）。Facet.app 和 `facet process` 共用 FacetCore | 用户（软件间联动） | M1.5 |
+| M06 | 逐条消化到期的 Clewline 投递，默认手动，可开启自动处理，按槽回写结果或错误（§3.4）。Facet.app 和 `facet process` 共用 FacetCore | 用户（软件间联动） | M1.5 |
 | M07 | 决策记录：`type: decision` 的记录带候选、结论、理由、复查日期（`review_at`），到期提醒复查 | 用户（防遗忘） | M1.5 |
 | M08 | `facet recall` 与 MCP `recall` 先用全文检索召回旧决策，返回结论、理由和日期。随后扩展到记忆与混合检索 | 用户（防遗忘）+ 调研 | M1.5 / M4 |
 | M09 | 语义检索：本地 embedding，与 BM25 用 RRF 融合；分块带「文档标题 › 小节路径」前缀 | 用户（RAG 分层） | M4 |
@@ -203,7 +203,9 @@ Clewline 将速记和投递写入 `records/YYYY/MM/*.md`，原记录留在原处
 
 ### 3.5 M1.5 消化流程
 
-应用默认打开 `~/Documents/Knowledge`，可用环境变量 `FACET_WORKSPACE` 指定其他工作区。启动和每分钟只刷新列表，用户手动触发处理。「立即处理」（⌘R）和 `facet process` 共用 FacetCore。扫描工作区根的 `records/**/*.md`，按 `process_at` 升序逐条处理已到期、有 `slot` 且没有 `processed_at` 的记录。
+应用默认打开 `~/Documents/Knowledge`，可用环境变量 `FACET_WORKSPACE` 指定其他工作区。默认手动处理。「立即处理」（⌘R）和 `facet process` 共用 FacetCore。在设置中开启「自动处理到期投递」后，Facet 运行时每分钟检查一次，建议仅在一台 Mac 开启。
+
+扫描工作区根的 `records/**/*.md`，按 `process_at` 升序逐条处理已到期、有 `slot` 且没有 `processed_at` 的记录。跳过 Clewline 的 `YYYY/MM/YYYYMMDD-HHMMSS-名称/` 附件目录。目录里的 Markdown 仍可全文检索，主记录删除后也不参与投递、决策复查或决策召回。
 
 | 情况 | 实际行为 |
 |---|---|

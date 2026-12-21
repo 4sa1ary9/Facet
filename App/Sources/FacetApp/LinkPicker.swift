@@ -85,7 +85,6 @@ struct LinkPicker: View {
     let model: BrowserModel
     let mode: PickerMode
     let accent: Color
-    let onChoose: () -> Void
     @FocusState private var focused: Bool
     @State private var query = ""
     @State private var selection: TextSelection?
@@ -113,11 +112,11 @@ struct LinkPicker: View {
                         else if items.indices.contains(selected) { choose(items[selected]) }
                     }
                 if loading { ProgressView().controlSize(.small) }
-                Button("关闭", systemImage: "xmark.circle.fill") { model.picker = nil }
+                Button("关闭", systemImage: "xmark.circle.fill") { model.dismissPicker(cancelled: true) }
                     .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary).help("关闭 (Esc)")
             }
             .padding(16)
-            Picker("搜索范围", selection: Binding(get: { mode }, set: { model.picker = $0 })) {
+            Picker("搜索范围", selection: Binding(get: { mode }, set: { if $0 != mode { model.present($0) } })) {
                 ForEach(PickerMode.allCases, id: \.self) { option in
                     if model.isNote || option == .notes || option == .fullText {
                         Text(option == .backlinks ? "反向链接 (\(model.backlinks.count))" : option.rawValue).tag(option)
@@ -152,7 +151,7 @@ struct LinkPicker: View {
             selected = max(0, min(selected + (key.key == .upArrow ? -1 : 1), items.count - 1))
             return .handled
         }
-        .onExitCommand { model.picker = nil }
+        .onExitCommand { model.dismissPicker(cancelled: true) }
     }
 
     private var results: some View {
@@ -288,9 +287,8 @@ struct LinkPicker: View {
 
     private func choose(_ item: ResultRow) {
         guard !loading, model.picker == mode else { return }
-        onChoose()
         focused = false
-        model.picker = nil
+        model.dismissPicker()
         if mode == .notes, term.isEmpty {
             model.resume(item.path)
             return

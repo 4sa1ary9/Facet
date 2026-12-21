@@ -359,7 +359,21 @@ extension WorkspaceTests {
         browser.focus(left)
         browser.openNote(files[3])
         browser.focus(right)
+
+        // 取消搜索可以续写草稿，但文内查找和历史导航都要接管输入。
+        let selection = NSRange(location: 4, length: 2)
+        browser.present(.notes)
+        browser.composerSelection = selection
+        browser.dismissPicker(cancelled: true)
+        #expect(browser.composerSelection == selection)
+        browser.present(.notes)
+        browser.composerSelection = selection
+        browser.find()
+        #expect(browser.picker == nil && browser.composerSelection == nil && browser.editor.features.isFindOpen)
+        browser.present(.notes)
+        browser.composerSelection = selection
         browser.navigate(backwards: true)
+        #expect(browser.picker == nil && browser.composerSelection == nil)
         #expect(browser.left.file == files[3] && browser.right?.file == files[1])
         browser.focus(browser.left)
         browser.navigate(backwards: true)

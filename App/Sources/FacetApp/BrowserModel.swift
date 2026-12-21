@@ -212,8 +212,8 @@ final class BrowserModel {
             favorites = updated
         } catch { message = error.localizedDescription }
     }
-    var picker: PickerMode?
-    @ObservationIgnored private(set) var selectionBeforePicker: NSRange?
+    private(set) var picker: PickerMode?
+    @ObservationIgnored var composerSelection: NSRange?
     @ObservationIgnored var lastSearch: (term: String, path: String, line: Int?)?
     func title(of tab: WorkspaceDocument) -> String {
         guard let path = tab.path else { return "控制台" }
@@ -261,17 +261,23 @@ final class BrowserModel {
     var readingTarget: String? { readingTarget(for: active) }
 
     func present(_ mode: PickerMode) {
-        if picker == mode { picker = nil; return }
-        if picker == nil {
-            selectionBeforePicker = (NSApp.keyWindow?.firstResponder as? NSTextView)?.selectedRange()
+        if picker == mode { dismissPicker(cancelled: true); return }
+        if picker == nil, rightPanel == .agent {
+            composerSelection = (NSApp.keyWindow?.firstResponder as? NSTextView)?.selectedRange()
         }
         editor.features.closeFind()
         editor.textView.window?.makeFirstResponder(nil)
         picker = mode
     }
 
-    func find() {
+    // 只有取消搜索才恢复原输入。查找、打开结果和导航都有自己的焦点目标。
+    func dismissPicker(cancelled: Bool = false) {
+        if !cancelled { composerSelection = nil }
         picker = nil
+    }
+
+    func find() {
+        dismissPicker()
         editor.features.openFind()
     }
 
@@ -550,6 +556,7 @@ final class BrowserModel {
 
     func focus(_ tab: WorkspaceDocument) {
         guard let next = companionTab, tab === next.current else { return }
+        dismissPicker()
         editor.commitTableCell()
         if let window = editor.scrollView.window, let responder = window.firstResponder as? NSView,
            responder.isDescendant(of: editor.scrollView) { window.makeFirstResponder(nil) }
@@ -568,7 +575,7 @@ final class BrowserModel {
     }
 
     func activate(_ tab: WorkspaceDocument, history: Bool = true) {
-        picker = nil
+        dismissPicker()
         guard tab !== active, let owner = tabs.first(where: { $0.contains(tab) }) else { return }
         editor.commitTableCell()
         rememberReadingLine(active)
@@ -649,7 +656,7 @@ final class BrowserModel {
     }
 
     func openNote(_ url: URL) {
-        picker = nil
+        dismissPicker()
         guard let destination = libraries.first(where: { url.path.hasPrefix($0.root.path + "/") }),
               url.matchesResolvedPath else { message = Copy.openFailed; return }
         do { _ = try show(url, in: destination, line: nil, restoring: nil) }
@@ -839,7 +846,7 @@ final class BrowserModel {
 
     func navigate(backwards: Bool) {
         guard let target = backwards ? history.back.popLast() : history.forward.popLast() else { return }
-        picker = nil
+        dismissPicker()
         let previous = visit(active)
         guard open(target.path, restoring: target) else {
             if backwards { history.back.append(target) } else { history.forward.append(target) }

@@ -71,11 +71,15 @@ private struct ResultRow: Sendable {
 }
 
 struct LinkPicker: View {
-    private struct Search: Equatable {
+    private struct Query: Equatable {
         let mode: PickerMode
         let term: String
-        let revision: Int
         let path: String?
+    }
+
+    private struct Search: Equatable {
+        let query: Query
+        let revision: Int
     }
 
     let model: BrowserModel
@@ -87,11 +91,13 @@ struct LinkPicker: View {
     @State private var selected = 0
     @State private var items = [ResultRow]()
     @State private var displayed: Search?
-    @State private var submitted: Search?
+    @State private var submitted: Query?
     @State private var error: String?
 
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var request: Search { Search(mode: mode, term: term, revision: model.revision, path: model.path) }
+    private var request: Search {
+        Search(query: Query(mode: mode, term: term, path: model.path), revision: model.revision)
+    }
     private var loading: Bool { displayed != request }
 
     var body: some View {
@@ -101,8 +107,8 @@ struct LinkPicker: View {
                 TextField(mode.prompt, text: $query, selection: $selection)
                     .textFieldStyle(.plain).interfaceFont(.title3).focused($focused)
                     .onSubmit {
-                        // 全文检索有输入延迟，回车只对这一轮结果生效。
-                        if loading { submitted = request }
+                        // 只刷新索引时仍要响应回车，但必须等到新版结果返回。
+                        if loading { submitted = request.query }
                         else if items.indices.contains(selected) { choose(items[selected]) }
                     }
                 if loading { ProgressView().controlSize(.small) }
@@ -214,7 +220,7 @@ struct LinkPicker: View {
 
     private func search(_ search: Search) async {
         guard !Task.isCancelled, request == search else { return }
-        if submitted != search { submitted = nil }
+        if submitted != search.query { submitted = nil }
         error = nil
         var rows = [ResultRow]()
         var initial = 0
@@ -257,7 +263,7 @@ struct LinkPicker: View {
         selected = initial
         items = rows
         displayed = search
-        if submitted == search {
+        if submitted == search.query {
             submitted = nil
             if rows.indices.contains(initial) { choose(rows[initial]) }
         }

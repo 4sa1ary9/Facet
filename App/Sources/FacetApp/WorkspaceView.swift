@@ -236,7 +236,7 @@ struct WorkspaceView: View {
                     FavoriteButton(browser: model, id: path)
                     if let study = today.learning, let task = study.activeTask(for: path) {
                         if let item = study.reading.first(where: { study.plan.targets[$0.path] == task.path }) {
-                            Button("今天读到这里…", systemImage: "bookmark") { today.readingProgress = item }
+                            Button("记录阅读进度…", systemImage: "bookmark") { today.readingProgress = item }
                         }
                         RelatedTaskButton(source: task, model: today, menu: true)
                     } else {

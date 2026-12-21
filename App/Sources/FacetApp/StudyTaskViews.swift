@@ -161,7 +161,7 @@ struct ReadingProgressSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("今天读到这里").font(.title2.bold())
+            Text("记录阅读进度").font(.title2.bold())
             if let study = model.learning, let path = study.plan.targets[item.path] {
                 Text(verbatim: study.link(path).title).font(.headline).lineLimit(2)
             }
@@ -206,7 +206,7 @@ struct StudyDurationMenu: View {
 
     var body: some View {
         let options = Set([2, 5, 8, 10, 12, 15, 20, 25, 30, 45, 60, task.minutes, min(60, maximum)])
-        Menu("调整时长", systemImage: "clock") {
+        Menu("调整预计时长", systemImage: "clock") {
             Picker("时长", selection: Binding(get: { task.minutes }, set: { value in
                 do {
                     try model.updateStudy(browser.index) { try $0.setMinutes(value, for: task) }

@@ -8,17 +8,23 @@ struct StudyTag: View {
     let browser: BrowserModel
 
     private var tag: (String, Color) {
-        if study.plan.area(of: path) == .research { return ("课题", .purple) }
-        if point?.career == true { return ("求职", .orange) }
         let library = String(path.prefix { $0 != "/" })
         let folder = browser.libraries.first { $0.id == library }?.root.lastPathComponent
-        switch (folder ?? library).lowercased() {
-        case "llm", "llms": return ("LLM", .blue)
-        case "agent", "agents": return ("Agent", .teal)
-        case "algorithm", "algorithms": return ("算法", .indigo)
-        case "artificial-intelligence": return ("AI", .blue)
-        default: return (library, .secondary)
+        let names = [library, folder].compactMap { $0?.lowercased() }
+        if point?.career == true || names.contains("career") { return ("career", .orange) }
+        for name in names {
+            switch name {
+            case "computer-vision", "cv": return ("cv", .purple)
+            case "llm", "llms": return ("llm", .blue)
+            case "agent", "agents": return ("agent", .teal)
+            case "algorithm", "algorithms": return ("algorithm", .indigo)
+            case "artificial-intelligence", "ai": return ("ai", .blue)
+            default: continue
+            }
         }
+        let name = names.first { $0.allSatisfy(\.isASCII) }
+        if study.plan.area(of: path) == .research { return (name ?? "research", .purple) }
+        return (name ?? "personal", .secondary)
     }
 
     var body: some View {

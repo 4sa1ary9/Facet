@@ -35,6 +35,10 @@ package struct StudyTask: Identifiable, Sendable {
     package var id: String { point?.id ?? Self.readingID(path) }
     package static func readingID(_ path: String) -> String { "reading/" + path }
 
+    func matchesAssignment(_ other: StudyTask) -> Bool {
+        id == other.id && path == other.path && article?.at == other.article?.at && point?.task?.at == other.point?.task?.at
+    }
+
     package func stage(in plan: ReadingPlan) -> Stage {
         if point?.due != nil { return .review }
         if article != nil && plan.inProgress(path) { return .ongoing }
@@ -334,8 +338,7 @@ extension Learning {
 
     package func setMinutes(_ minutes: Int, for task: StudyTask, at: Date = .now) throws {
         guard day == localDay(at), (1...240).contains(minutes) else { throw FacetError("请重新确认日期和时长。") }
-        if var current = today.first(where: { $0.id == task.id }),
-           current.article?.at == task.article?.at, current.point?.task?.at == task.point?.task?.at {
+        if var current = today.first(where: { $0.matchesAssignment(task) }) {
             guard minutes - current.minutes <= remainingMinutes else {
                 throw FacetError("今天最多还可增加 \(remainingMinutes) 分钟。")
             }
@@ -384,11 +387,16 @@ extension Learning {
         }
     }
 
-    package func returnToCandidates(_ id: String, at: Date = .now) throws {
-        guard day == localDay(at), let point = selected.first(where: { $0.id == id && $0.assignment == nil }) else {
+    package func returnToCandidates(_ task: StudyTask, at: Date = .now) throws {
+        guard day == localDay(at), let current = today.first(where: { $0.matchesAssignment(task) }) else {
             throw FacetError("今日待办已变化，请刷新。")
         }
-        try plan.workspace.appendLog([PointEvent(type: .backlog, at: at, id: point.id, minutes: point.minutes)])
+        if let item = current.article {
+            var plan = plan
+            try plan.change(item, to: .add, at: at)
+        } else {
+            try plan.workspace.appendLog([PointEvent(type: .backlog, at: at, id: current.id, minutes: current.minutes)])
+        }
     }
 
     package func removeCandidate(_ id: String, at: Date = .now) throws {

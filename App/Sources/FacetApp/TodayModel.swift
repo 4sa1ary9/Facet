@@ -292,11 +292,11 @@ extension TodayModel {
 
     func presentMaterial(_ path: String, browser: BrowserModel, finish: Bool = false, pointID: String? = nil) {
         refreshStudy(browser)
-        guard let learning, let index = browser.index else {
+        guard let learning else {
             browser.message = selectionMessage ?? "请先打开已索引的工作区笔记。"
             return
         }
-        do { materials = try learning.material(path, in: index, finish: finish, pointID: pointID) }
+        do { materials = try learning.material(path, finish: finish, pointID: pointID) }
         catch { browser.message = error.localizedDescription }
     }
 }

@@ -39,6 +39,47 @@ struct ReadingPlanTests {
         }
     }
 
+    @Test func withdrawnAndRescheduledPointsInvalidateOpenConfirmations() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let id = "llm:wiki/模型 A.md"
+            func study(_ offset: TimeInterval) throws -> Learning { try Learning(index, at: start + offset, preview: false) }
+            try study(0).addToToday(id, at: start)
+            let assigned = try study(1)
+            let request = try assigned.material(model, finish: true, pointID: id)
+            let toolbar = try assigned.material(model, finish: true)
+            #expect(toolbar.preselected == [id])
+            let previous = try #require(assigned.scheduledTask(for: model))
+            try assigned.returnToCandidates(previous, at: start + 2)
+            let withdrawn = try study(3)
+            #expect(throws: FacetError.self) { try withdrawn.confirm(request, chosen: [id], at: start + 3) }
+            try withdrawn.generate([id], at: start + 4)
+            let restored = try study(5)
+            #expect(throws: FacetError.self) { try restored.confirm(toolbar, chosen: [id], at: start + 5) }
+            #expect(throws: FacetError.self) { try restored.returnToCandidates(previous, at: start + 5) }
+            #expect(try study(6).history.isEmpty)
+        }
+    }
+
+    @Test func returningAnArticleKeepsOneCandidateAndClearsThePublishedTask() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let article = "llm/notes/资料.md"
+            var plan = try ReadingPlan(index)
+            for path in [article, model] { try plan.offer(path, at: start) }
+            func study(_ offset: TimeInterval) throws -> Learning { try Learning(index, at: start + offset, preview: false) }
+            let box = try study(1)
+            try box.generate(Set(box.candidates.map(\.id)), at: start + 1)
+            let assigned = try study(2)
+            #expect(assigned.reading.count == 1 && assigned.selected.count == 1)
+            for task in assigned.today { try study(3).returnToCandidates(task, at: start + 3) }
+            let returned = try study(4)
+            #expect(returned.today.isEmpty && returned.planned == 0)
+            #expect(returned.candidates.map(\.path).sorted() == [article, model])
+            #expect(try index.today(at: start + 4).items.isEmpty)
+        }
+    }
+
     @Test func untimedReadingResumesAndOnlyCompletionCalibratesPaperTime() throws {
         try withWorkspace { root, db in
             let file = "computer-vision/notes/thin/note.md"
@@ -64,14 +105,14 @@ struct ReadingPlanTests {
             #expect(resumed.stage(in: next.plan) == .ongoing && resumed.minutes == 25)
             try next.generate([resumed.id], at: tomorrow)
             let finishing = try study(tomorrow + 1)
-            let request = try finishing.material(path, in: index, finish: true)
+            let request = try finishing.material(path, finish: true)
             #expect(throws: FacetError.self) { try finishing.confirm(request, chosen: [], actualMinutes: 0, at: tomorrow + 2) }
             try finishing.confirm(request, chosen: ["llm:wiki/模型 A.md"], actualMinutes: 17, at: tomorrow + 3)
             let done = try study(tomorrow + 4)
             #expect(done.spent == 17 && done.planned == 0 && !done.plan.inProgress(path))
             #expect(done.readingMinutes(path) == 17 && done.readingMinutes(model) == 8)
             #expect(done.plan.session(on: done.day, file: file)?.actualMinutes == 17)
-            let repeated = try done.material(path, in: index, finish: true)
+            let repeated = try done.material(path, finish: true)
             #expect(!repeated.canRecordTime)
         }
     }
@@ -84,13 +125,13 @@ struct ReadingPlanTests {
             let first = try Learning(index, at: start, preview: false)
             try first.addToToday(id, at: start)
             let active = try Learning(index, at: start + 1, preview: false)
-            let request = try active.material(model, in: index, finish: true, pointID: id)
-            let toolbar = try active.material(model, in: index, finish: true)
+            let request = try active.material(model, finish: true, pointID: id)
+            let toolbar = try active.material(model, finish: true)
             try active.confirm(request, chosen: [id], actualMinutes: 13, at: start + 2)
             let updated = try Learning(index, at: start + 3, preview: false)
             #expect(updated.spent == 13 && updated.actualMinutes(on: updated.day, path: model) == 13)
             #expect(updated.readingMinutes(article) == 13 && updated.readingHistory.isEmpty)
-            let reopened = try updated.material(model, in: index, finish: true)
+            let reopened = try updated.material(model, finish: true)
             #expect(!reopened.canRecordTime)
             #expect(throws: FacetError.self) { try updated.confirm(toolbar, chosen: [], actualMinutes: 20, at: start + 3) }
             var plan = updated.plan
@@ -100,11 +141,11 @@ struct ReadingPlanTests {
             #expect(item.minutes == 13)
             try next.generate([item.id], at: start + 6)
             let timed = try Learning(index, at: start + 7, preview: false)
-            try timed.confirm(timed.material(article, in: index, finish: true), chosen: [], at: start + 8)
+            try timed.confirm(timed.material(article, finish: true), chosen: [], at: start + 8)
             let tomorrow = start + 86400
             let review = try Learning(index, at: tomorrow, preview: false)
             #expect(review.candidates.first { $0.id == id }?.minutes == 5)
-            try review.confirm(review.material(article, in: index, finish: true), chosen: [], actualMinutes: 7, at: tomorrow + 1)
+            try review.confirm(review.material(article, finish: true), chosen: [], actualMinutes: 7, at: tomorrow + 1)
             let calibrated = try Learning(index, at: tomorrow + 2, preview: false)
             #expect(calibrated.spent == 7 && calibrated.readingMinutes(model) == 10)
         }
@@ -120,7 +161,7 @@ struct ReadingPlanTests {
             for (offset, minutes) in times.enumerated() {
                 let at = start + Double(offset) * 86400
                 let session = try Learning(index, at: at, preview: false)
-                try session.confirm(session.material(article, in: index, finish: true), chosen: [], actualMinutes: minutes, at: at)
+                try session.confirm(session.material(article, finish: true), chosen: [], actualMinutes: minutes, at: at)
             }
             let next = start + Double(times.count) * 86400
             let regular = try Learning(index, at: next, preview: false)
@@ -215,7 +256,7 @@ struct ReadingPlanTests {
             let tasks = try Learning(index, at: start + 5, preview: false)
             #expect(tasks.reading.count == 1 && tasks.fresh.map(\.id) == ["cv-crack:skeleton"])
             #expect(tasks.relatedTasks[article.id]?.map(\.id) == ["cv-crack:skeleton"])
-            let request = try tasks.material(article.path, in: index, finish: true)
+            let request = try tasks.material(article.path, finish: true)
             #expect(throws: FacetError.self) { try tasks.confirm(request, chosen: ["cv-crack:skeleton"], at: start + 6) }
             try tasks.confirm(request, chosen: [], at: start + 6)
             let last = try Learning(index, at: start + 7, preview: false)
@@ -244,7 +285,7 @@ struct ReadingPlanTests {
             try next.generate([id], at: start + 3)
             let scheduled = try Learning(index, at: start + 4, preview: false)
             #expect(scheduled.fresh.map(\.id) == [id] && scheduled.candidates.map(\.id) == [source.id])
-            try scheduled.returnToCandidates(id, at: start + 5)
+            try scheduled.returnToCandidates(#require(scheduled.today.first { $0.id == id }), at: start + 5)
             let returned = try Learning(index, at: start + 6, preview: false)
             let peer = try #require(returned.relatedTasks[source.id]?.first)
             try returned.separate(peer, from: returned.link(path), at: start + 6)
@@ -339,7 +380,7 @@ struct ReadingPlanTests {
             let finish = next + 3 * 86400
             try study(finish).generate([first.id], at: finish)
             let last = try study(finish + 1)
-            try last.confirm(last.material(path, in: index, finish: true), chosen: [], at: finish + 1)
+            try last.confirm(last.material(path, finish: true), chosen: [], at: finish + 1)
             let done = try study(finish + 2)
             #expect(!done.plan.inProgress(path) && done.spent == 25 && done.plan.completed.count == 1)
             #expect(done.plan.progress(on: localDay(start), file: a) == 18)
@@ -448,11 +489,11 @@ struct ReadingPlanTests {
             #expect(original != personal)
             try plan.readNext(personal, at: start)
             let study = try Learning(index, at: start, preview: false)
-            let finish = try study.material(original, in: index, finish: true)
+            let finish = try study.material(original, finish: true)
             try study.confirm(finish, chosen: [], at: start + 1)
             let updated = try Learning(index, at: start + 2, preview: false)
             #expect(updated.documentStatus(personal) == .read && updated.nextDocument(after: original) == nil)
-            try updated.confirm(updated.material(personal, in: index, finish: true), chosen: [], at: start + 2)
+            try updated.confirm(updated.material(personal, finish: true), chosen: [], at: start + 2)
             let events = try WorkspaceLog(index.workspace, for: .reading).reading
             #expect(events.filter { $0.action == .done }.map(\.path) == [main])
             #expect(updated.plan.latest[main]?.action == .next)
@@ -481,7 +522,7 @@ struct ReadingPlanTests {
             let article = try #require(box.candidates.first { $0.article?.path == main })
             try box.generate([article.id], at: start + 1)
             let study = try Learning(index, at: start + 1, preview: false)
-            try study.confirm(study.material(path, in: index, finish: true), chosen: [], at: start + 2)
+            try study.confirm(study.material(path, finish: true), chosen: [], at: start + 2)
             plan = try ReadingPlan(index)
             #expect(plan.selection([.init(path: original, reason: "重复")], day: study.day).accepted.isEmpty)
             try plan.readNext(path, at: start + 3)

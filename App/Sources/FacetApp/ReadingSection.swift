@@ -68,11 +68,7 @@ struct MaterialSheet: View {
             }
         }
         .frame(width: 480, height: 480).padding()
-        .onAppear {
-            chosen = request.finish && request.pointID == nil
-                ? request.initial.filter { model.learning?.points[$0]?.path == request.id }
-                : request.initial
-        }
+        .onAppear { chosen = request.preselected }
     }
 
     private func save() {
@@ -294,12 +290,8 @@ struct TodayTaskOptions: View {
 
     var body: some View {
         Button("退回候选区", systemImage: "arrow.uturn.backward") {
-            if let item = task.article {
-                model.change(item, to: .add, browser: browser)
-            } else {
-                do { try model.updateStudy(browser.index) { try $0.returnToCandidates(task.id) } }
-                catch { browser.message = error.localizedDescription }
-            }
+            do { try model.updateStudy(browser.index) { try $0.returnToCandidates(task) } }
+            catch { browser.message = error.localizedDescription }
         }
         if let item = task.article {
             Menu("阅读安排", systemImage: "calendar.badge.clock") {

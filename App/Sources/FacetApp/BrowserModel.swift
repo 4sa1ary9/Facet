@@ -173,7 +173,12 @@ final class BrowserModel {
         }
     }
     private(set) var notes = [String: LinkDestination]()
-    var sidebarVisible = true
+    var newNotesAtRoot: Bool {
+        didSet { defaults.set(newNotesAtRoot, forKey: DefaultsKey.newNotesAtRoot) }
+    }
+    var sidebarVisible: Bool {
+        didSet { defaults.set(sidebarVisible, forKey: DefaultsKey.sidebarVisible) }
+    }
     var section = StudySection.files
     var focusOnly = false
     private(set) var favorites = Set<String>()
@@ -300,7 +305,8 @@ final class BrowserModel {
             self.openAttachment(url)
         }
         editor.features.wikiCompletions = { [weak self] query, limit in
-            self?.completions(query, limit: limit) ?? []
+            guard let self, self.defaults.object(forKey: DefaultsKey.wikiSuggestions) as? Bool != false else { return [] }
+            return self.completions(query, limit: limit)
         }
     }
 
@@ -308,6 +314,8 @@ final class BrowserModel {
         self.databaseURL = databaseURL
         self.defaults = defaults
         reading = .saved(from: defaults)
+        newNotesAtRoot = defaults.bool(forKey: DefaultsKey.newNotesAtRoot)
+        sidebarVisible = defaults.object(forKey: DefaultsKey.sidebarVisible) as? Bool ?? true
         self.root = root.standardizedFileURL.resolvingSymlinksInPath()
         let home = WorkspaceDocument()
         let first = WorkspaceTab(home)
@@ -727,7 +735,17 @@ final class BrowserModel {
                 if let path = tab.path, let previous = pdfPages[path] { tab.page = max(1, previous) }
                 try tab.loadPDF(url)
             }
-            else { try load(Data(contentsOf: url), into: tab, restoring: nil) }
+            else {
+                let data = try Data(contentsOf: url)
+                if !data.isEmpty {
+                    switch defaults.string(forKey: DefaultsKey.noteMode) {
+                    case "source": tab.setMode(.source)
+                    case "preview": tab.setMode(.preview)
+                    default: break
+                    }
+                }
+                try load(data, into: tab, restoring: nil)
+            }
             if !beside, let owner = paperTab ?? paperTabForDocument(tab) {
                 owner.documents.append(tab)
             } else {
@@ -934,7 +952,7 @@ extension BrowserModel {
 
     var newNoteFolder: URL? {
         guard let library else { return nil }
-        let folder = file?.deletingLastPathComponent() ?? library.root
+        let folder = newNotesAtRoot ? library.root : file?.deletingLastPathComponent() ?? library.root
         return library.allowsEditing(folder.appendingPathComponent("笔记.md"), workspace: root) ? folder : nil
     }
 

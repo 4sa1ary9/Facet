@@ -1,0 +1,205 @@
+import EventKit
+import FacetCore
+import SwiftUI
+
+struct LibrarySettings: View {
+    let browser: BrowserModel
+
+    var body: some View {
+        SettingsGroup("工作区") {
+            FileLocation(label: "工作区目录", url: browser.root)
+            let config = browser.root.appendingPathComponent(Workspace.configPath)
+            if FileManager.default.fileExists(atPath: config.path) {
+                FileLocation(label: "工作区清单", url: config)
+            } else {
+                Text("未设置 workspace.json，自动发现工作区内的一级目录。").interfaceFont(.callout).foregroundStyle(.secondary)
+            }
+        }
+        SettingsGroup("索引") {
+            LabeledContent("\(browser.notes.count) 篇笔记 · \(browser.papers.count) 篇论文") {
+                Button(browser.refreshing ? "正在刷新…" : "刷新工作区") { browser.refresh() }
+                    .disabled(browser.refreshing)
+            }
+            if let check = browser.index?.check() {
+                Text("\(check.total) 条链接 · \(check.broken) 条断链 · \(check.ambiguous) 条歧义 · \(check.missingAnchor) 个缺失锚点")
+                    .interfaceFont(.callout).foregroundStyle(.secondary)
+            }
+            if let message = browser.message { Text(message).foregroundStyle(.secondary).textSelection(.enabled) }
+        }
+        SettingsGroup("已加载的知识库（\(browser.libraries.count)）") {
+            ForEach(browser.libraries, id: \.id) { library in
+                HStack {
+                    FileLocation(label: library.id, url: library.root)
+                    let yaml = library.root.appendingPathComponent("facet.yaml")
+                    if FileManager.default.fileExists(atPath: yaml.path) {
+                        Button("查看配置") { NSWorkspace.shared.activateFileViewerSelecting([yaml]) }.help(yaml.path)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct StudySettings: View {
+    let browser: BrowserModel
+    let model: TodayModel
+    @AppStorage(DefaultsKey.historyDays) private var days = 0
+
+    var body: some View {
+        SettingsGroup("每日学习") {
+            HStack {
+                Text("时间预算")
+                Spacer()
+                StudyBudget(model: model).fixedSize()
+            }
+            Text("控制台和 Agent 选文共用这个预算。调整预算会重新计算剩余时间，保留已安排的任务。")
+                .interfaceFont(.callout).foregroundStyle(.secondary)
+            LabeledContent("学习记录") {
+                Picker("学习记录", selection: $days) {
+                    Text("全部").tag(0)
+                    ForEach([7, 14, 30], id: \.self) { Text("最近 \($0) 个学习日").tag($0) }
+                }.labelsHidden().frame(width: 170)
+            }
+            Button("恢复默认设置") { model.minutes = Learning.defaultMinutes; days = 0 }
+                .disabled(model.minutes == Learning.defaultMinutes && days == 0)
+        }
+        SettingsGroup("推荐范围") {
+            ForEach(StudyArea.allCases, id: \.self) { area in
+                let ids = browser.libraries.filter { $0.studyArea == area && $0.writableFolder(in: browser.root) != nil }.map(\.id)
+                LabeledContent(area.rawValue) {
+                    Text(ids.isEmpty ? "未指定" : ids.joined(separator: "、")).multilineTextAlignment(.trailing)
+                        .foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
+            Text("按各库 facet.yaml 的 study_area 分组。可以在「知识库」中定位配置文件。")
+                .interfaceFont(.callout).foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct AgentSettings: View {
+    let model: TodayModel
+    @State private var reloadMessage: String?
+
+    var body: some View {
+        let folder = model.root.appendingPathComponent(".facet/presets")
+        SettingsGroup("Agent 与模型") {
+            LabeledContent("默认 Agent") { AgentChoice(model: model, preset: model.preset) }
+            Text("跟随预设时，各任务使用自己的 Agent。指定模型 ID 后，所有使用该 Agent 的预设都会生效。")
+                .interfaceFont(.callout).foregroundStyle(.secondary)
+        }
+        SettingsGroup("任务预设") {
+            HStack {
+                FileLocation(label: "预设目录", url: folder)
+                Button("重新加载") { reloadMessage = model.loadPresets() ?? "已重新加载预设。" }.disabled(model.busy)
+            }
+            if let reloadMessage { Text(reloadMessage).interfaceFont(.callout).textSelection(.enabled) }
+            ForEach(model.presets) { preset in
+                let (agent, name) = model.agentPreferences.choice(preset)
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(preset.output == .records ? "可按投递规则写入" : "只读")
+                        Text("范围　" + preset.scope)
+                        Text("预设工具　" + preset.tools.joined(separator: "、"))
+                        Text(preset.body).textSelection(.enabled)
+                        FileLocation(label: "预设文件", url: folder.appendingPathComponent(preset.id + ".md"))
+                    }.interfaceFont(.callout).foregroundStyle(.secondary).padding(.top, 6)
+                } label: {
+                    HStack {
+                        Label(preset.name, systemImage: preset.icon)
+                        Spacer()
+                        Text(agent.name + " · " + (name.isEmpty ? "默认模型" : name))
+                            .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct DeliverySettings: View {
+    let browser: BrowserModel
+    let model: TodayModel
+    @AppStorage(DefaultsKey.automatic) private var automatic = false
+
+    var body: some View {
+        SettingsGroup("Clewline") {
+            Toggle(Copy.automatic, isOn: $automatic).onChange(of: automatic) { model.tick() }
+            Text(Copy.automaticNote).interfaceFont(.callout).foregroundStyle(.secondary)
+            let (agent, name) = model.agentPreferences.choice(model.recordsPreset)
+            LabeledContent("处理投递") { Text(agent.name + " · " + (name.isEmpty ? "默认模型" : name)) }
+            HStack {
+                Text("待处理 \(model.inbox.pending.count) · 失败 \(model.inbox.failed.count) · 需要核对 \(model.inbox.check.count)")
+                Spacer()
+                Button("刷新状态") { model.refresh() }
+            }
+            if let message = model.message { Text(message).textSelection(.enabled) }
+        }
+        SettingsGroup("队列与处理方式") {
+            let slots = browser.index?.workspace.slots ?? [:]
+            let keys = Set(model.names.keys).union(slots.keys)
+            ForEach(keys.isEmpty ? ["knowledge", "memory", "later"] : keys.sorted(), id: \.self) { id in
+                let method = slots[id] ?? id
+                LabeledContent(model.names[id] ?? id) {
+                    Text(DeliveryMethod(rawValue: method) == nil ? "未映射" : Copy.slotName(method)).foregroundStyle(.secondary)
+                }
+            }
+            Text("自定义队列在工作区清单的 slots 中配置。未映射的投递会保留在待处理列表。")
+                .interfaceFont(.callout).foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct IntegrationSettings: View {
+    let browser: BrowserModel
+    @State private var scope = ""
+    @State private var eventAccess = EKEventStore.authorizationStatus(for: .event)
+    @State private var reminderAccess = EKEventStore.authorizationStatus(for: .reminder)
+
+    var body: some View {
+        SettingsGroup("系统权限") {
+            permission("日历", eventAccess, pane: "Calendars")
+            permission("提醒事项", reminderAccess, pane: "Reminders")
+            Text("首次授权请在控制台点按「允许访问」。在通用设置中可以隐藏日程和提醒事项。")
+                .interfaceFont(.callout).foregroundStyle(.secondary)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            eventAccess = EKEventStore.authorizationStatus(for: .event)
+            reminderAccess = EKEventStore.authorizationStatus(for: .reminder)
+        }
+        SettingsGroup("只读 MCP 服务") {
+            let scopes = browser.libraries.map(\.id) + (browser.index?.workspace.scopes.keys.sorted() ?? [])
+            if let first = scopes.first {
+                let selected = scopes.contains(scope) ? scope : first
+                LabeledContent("检索范围") {
+                    Picker("检索范围", selection: Binding(get: { selected }, set: { scope = $0 })) {
+                        ForEach(scopes, id: \.self) { Text(verbatim: $0).tag($0) }
+                    }.labelsHidden().frame(width: 210)
+                }
+                let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/facet")
+                if FileManager.default.isExecutableFile(atPath: helper.path) {
+                    let args = ["mcp", "--workspace", browser.root.path, "--scope", selected]
+                    let config = ["command": helper.path, "args": args] as [String: Any]
+                    if let data = try? JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .withoutEscapingSlashes]),
+                       let json = String(data: data, encoding: .utf8) {
+                        Text(verbatim: json).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                        Button("复制服务配置") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(json, forType: .string)
+                        }
+                    }
+                } else { Text("打包后的 Facet.app 中包含命令行工具。") }
+                Text("在 MCP 客户端中配置此服务。切换范围只更新上方示例。")
+                    .interfaceFont(.callout).foregroundStyle(.secondary)
+            } else { Text("加载知识库后可以选择检索范围。") }
+        }
+    }
+
+    private func permission(_ name: String, _ status: EKAuthorizationStatus, pane: String) -> some View {
+        LabeledContent(name) {
+            Text(status == .fullAccess ? "已授权" : status == .notDetermined ? "未请求" : "无完整访问权限")
+                .foregroundStyle(.secondary)
+            Link("系统设置…", destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)")!)
+        }
+    }
+}

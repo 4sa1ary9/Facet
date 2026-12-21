@@ -144,6 +144,7 @@ struct WorkspaceView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in model.refreshStudyFiles() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.refreshStudyFiles() }
+        .onChange(of: today.minutes) { today.refreshStudy(model) }
         .onChange(of: model.studyRevision) { today.refreshStudy(model) }
         .sheet(item: $today.materials) { request in
             MaterialSheet(request: request, model: today, browser: model)

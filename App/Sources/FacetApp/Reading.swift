@@ -8,6 +8,16 @@ enum DefaultsKey {
     static let automatic = "automatic"
     static let resumeOnLaunch = "resumeOnLaunch"
     static let expandProperties = "expandProperties"
+    static let noteMode = "noteMode"
+    static let wikiSuggestions = "wikiSuggestions"
+    static let newNotesAtRoot = "newNotesAtRoot"
+    static let sidebarVisible = "sidebarVisible"
+    static let sidebarWidth = "sidebarWidth"
+    static let showAgenda = "showAgenda"
+    static let recentCount = "recentCount"
+    static let historyDays = "historyDays"
+    static let checkSpelling = "checkSpelling"
+    static let textReplacement = "textReplacement"
 }
 
 enum Appearance: String {
@@ -82,56 +92,10 @@ struct PreferenceRow: LabeledContentStyle {
     }
 }
 
-struct SettingsView: View {
-    @Bindable var browser: BrowserModel
-    let today: TodayModel
-
-    private enum Page: String, CaseIterable {
-        case appearance = "外观", reading = "排版", general = "通用"
-
-        var symbol: String {
-            switch self {
-            case .appearance: "paintpalette"
-            case .reading: "book"
-            case .general: "gearshape"
-            }
-        }
-    }
-
-    @State private var page = Page.appearance
-
-    var body: some View {
-        HStack(spacing: 0) {
-            List(Page.allCases, id: \.self, selection: $page) { item in
-                Label(item.rawValue, systemImage: item.symbol).interfaceFont(.body).padding(.vertical, 3)
-            }
-            .listStyle(.sidebar)
-            .frame(width: 142)
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    Text(page.rawValue).interfaceFont(.title2).fontWeight(.semibold)
-                    switch page {
-                    case .appearance: AppearancePreferences(style: $browser.reading)
-                    case .reading: ReadingPreferences(style: $browser.reading)
-                    case .general: GeneralPreferences(model: today)
-                    }
-                }
-                .padding(.horizontal, 28).padding(.vertical, 24)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .labeledContentStyle(PreferenceRow())
-            }
-        }
-        .interfaceFont(.body)
-        .frame(width: 662, height: 510)
-    }
-}
-
-private struct AppearancePreferences: View {
+struct AppearancePreferences: View {
     @Binding var style: ReadingStyle
     private var interface = InterfacePreferences()
     @AppStorage(DefaultsKey.appearance) private var appearance = Appearance.system
-    private var sidebar = SidebarPreferences()
     private var themes = ThemeChoice()
 
     var body: some View {
@@ -174,29 +138,6 @@ private struct AppearancePreferences: View {
                 FontPicker(label: "代码字体", family: $style.codeFamily, monospaced: true)
                 Text("随正文大小").interfaceFont(.callout).foregroundStyle(.secondary)
                     .frame(width: 104, alignment: .trailing)
-            }
-        }
-        Divider()
-        VStack(alignment: .leading, spacing: 12) {
-            Text("侧栏").interfaceFont(.headline)
-            LabeledContent("笔记名称") {
-                Picker("笔记名称", selection: sidebar.$names) {
-                    Text("自动").tag(SidebarNames.automatic)
-                    Text("文件名").tag(SidebarNames.filename)
-                    Text("笔记标题").tag(SidebarNames.title)
-                }.labelsHidden().frame(width: 170)
-                    .help("自动模式下，note.md 显示笔记标题，其他笔记显示文件名。")
-            }
-            LabeledContent("PDF") {
-                Picker("PDF", selection: sidebar.$pdfs) {
-                    Text("仅文档").tag(SidebarPDF.documents)
-                    Text("全部显示").tag(SidebarPDF.all)
-                    Text("不显示").tag(SidebarPDF.none)
-                }.labelsHidden().frame(width: 170)
-            }
-            if sidebar.pdfs == .documents {
-                Text("隐藏 assets 和 TeX 工程目录中的 PDF 配图。")
-                    .interfaceFont(.callout).foregroundStyle(.secondary)
             }
         }
     }
@@ -250,7 +191,7 @@ private struct AppearancePreferences: View {
     }
 }
 
-private struct ReadingPreferences: View {
+struct ReadingPreferences: View {
     @Binding var style: ReadingStyle
     private var themes = ThemeChoice()
 
@@ -270,7 +211,7 @@ private struct ReadingPreferences: View {
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: 104)
         .background(palette.background, in: RoundedRectangle(cornerRadius: 10))
-        VStack(spacing: 14) {
+        SettingsGroup("正文布局") {
             LabeledContent("行距") {
                 Picker("行距", selection: $style.lineHeight) {
                     Text("紧凑").tag(1.45)
@@ -294,5 +235,33 @@ private struct ReadingPreferences: View {
         }
         let standard = ReadingStyle(family: style.family, codeFamily: style.codeFamily, size: style.size)
         Button("恢复默认排版") { style = standard }.disabled(style == standard)
+    }
+}
+
+struct SidebarSettings: View {
+    private var sidebar = SidebarPreferences()
+
+    var body: some View {
+        SettingsGroup("侧栏") {
+            LabeledContent("笔记名称") {
+                Picker("笔记名称", selection: sidebar.$names) {
+                    Text("自动").tag(SidebarNames.automatic)
+                    Text("文件名").tag(SidebarNames.filename)
+                    Text("笔记标题").tag(SidebarNames.title)
+                }.labelsHidden().frame(width: 170)
+                    .help("自动模式下，note.md 显示笔记标题，其他笔记显示文件名。")
+            }
+            LabeledContent("PDF") {
+                Picker("PDF", selection: sidebar.$pdfs) {
+                    Text("仅文档").tag(SidebarPDF.documents)
+                    Text("全部显示").tag(SidebarPDF.all)
+                    Text("不显示").tag(SidebarPDF.none)
+                }.labelsHidden().frame(width: 170)
+            }
+            if sidebar.pdfs == .documents {
+                Text("隐藏 assets 和 TeX 工程目录中的 PDF 配图。")
+                    .interfaceFont(.callout).foregroundStyle(.secondary)
+            }
+        }
     }
 }

@@ -50,7 +50,7 @@ package struct Library: Sendable {
 
     var careerPrefix: String { id == "career" || root.lastPathComponent == "career" ? "" : "career/" }
 
-    var studyArea: StudyArea {
+    package var studyArea: StudyArea {
         if let area = manifest.study_area { return area == "research" ? .research : .personal }
         return id == "computer-vision" || root.lastPathComponent == "computer-vision" ? .research : .personal
     }
@@ -74,10 +74,10 @@ package struct Library: Sendable {
 
 package struct Workspace: Sendable {
     package static let defaultPath = "~/Documents/Knowledge"
-    static let configPath = ".facet/workspace.json"
+    package static let configPath = ".facet/workspace.json"
     package let root: URL
     let explicitLibraries: Bool
-    let slots: [String: String]
+    package let slots: [String: String]
     var records: Library? { libraries.first { $0.root.path == root.appendingPathComponent("records").path } }
 
     private struct Config: Decodable {
@@ -88,7 +88,7 @@ package struct Workspace: Sendable {
     }
 
     package let libraries: [Library]
-    let scopes: [String: [String]]
+    package let scopes: [String: [String]]
 
     package init(_ url: URL) throws {
         let root = url.standardizedFileURL.resolvingSymlinksInPath()

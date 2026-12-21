@@ -171,6 +171,38 @@ struct WorkspaceTests {
 }
 
 extension WorkspaceTests {
+    @Test func editorPreferencesRespectOpenDocumentsAndEmptyNotes() throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
+        let folder = root.appendingPathComponent("books/wiki", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let note = folder.appendingPathComponent("资料.md")
+        let blank = folder.appendingPathComponent("新笔记.md")
+        try Data("# 资料".utf8).write(to: note)
+        try Data().write(to: blank)
+        defaults.set("preview", forKey: DefaultsKey.noteMode)
+        let browser = BrowserModel(root: root, defaults: defaults)
+        browser.openNote(note)
+        #expect(!browser.editor.textView.isEditable && browser.editable)
+        #expect(browser.newNoteFolder?.path == folder.path)
+        browser.newNotesAtRoot = true
+        #expect(browser.newNoteFolder?.path == folder.deletingLastPathComponent().path)
+        browser.openNote(blank)
+        #expect(browser.editor.textView.isEditable)
+        defaults.set("source", forKey: DefaultsKey.noteMode)
+        browser.openNote(note)
+        #expect(!browser.editor.textView.isEditable)
+        let reopened = BrowserModel(root: root, defaults: defaults)
+        reopened.openNote(note)
+        #expect(reopened.editor.textView.isEditable && reopened.active.mode == .source)
+        #expect(reopened.newNotesAtRoot)
+    }
+
     @Test func independentPanesAndDraftReferences() async throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))

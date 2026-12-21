@@ -15,7 +15,7 @@ extension WorkspaceView {
                 .onChange(of: model.active.id, initial: true) { reader.scrollTo(model.activeTab.id) }
             }
             Button("新建笔记", systemImage: "plus", action: model.newNote)
-                .labelStyle(.iconOnly).disabled(model.newNoteFolder == nil).help("在当前目录新建笔记 (⌘T)")
+                .labelStyle(.iconOnly).disabled(model.newNoteFolder == nil).help("新建笔记 (⌘T)")
             if model.isNote {
                 Picker("文档模式", selection: Binding(get: { model.active.mode }, set: model.active.setMode)) {
                     Text("源码").tag(RenderPlanner.Mode.source)
@@ -241,6 +241,8 @@ private struct PaneFocus: NSViewRepresentable {
 
 private struct EditorView: NSViewRepresentable {
     let editor: EditorController
+    @AppStorage(DefaultsKey.checkSpelling) private var checkSpelling = false
+    @AppStorage(DefaultsKey.textReplacement) private var textReplacement = true
 
     func makeNSView(context: Context) -> NSView {
         let host = Host()
@@ -249,7 +251,11 @@ private struct EditorView: NSViewRepresentable {
         return host
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    func updateNSView(_ nsView: NSView, context: Context) {
+        let text = editor.textView
+        if text.checksSpelling != checkSpelling { text.checksSpelling = checkSpelling }
+        if text.isAutomaticTextReplacementEnabled != textReplacement { text.isAutomaticTextReplacementEnabled = textReplacement }
+    }
 
     private final class Host: NSView {
         weak var editor: EditorController?

@@ -103,10 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 struct GeneralPreferences: View {
-    @Bindable var model: TodayModel
-    @AppStorage(DefaultsKey.automatic) private var automatic = false
     @AppStorage(DefaultsKey.resumeOnLaunch) private var resume = false
-    @AppStorage(DefaultsKey.expandProperties) private var expandProperties = false
     @State private var login = SMAppService.mainApp.status
     @State private var message: String?
 
@@ -125,27 +122,6 @@ struct GeneralPreferences: View {
                 Button(Copy.allowLogin) { SMAppService.openSystemSettingsLoginItems() }
             }
             if let message { Text(message).foregroundStyle(.red) }
-            Toggle(isOn: $expandProperties) {
-                Text("打开笔记时展开属性").frame(maxWidth: .infinity, alignment: .leading)
-            }
-            Divider().padding(.vertical, 4)
-            let records = model.recordsPreset
-            let (backend, name) = model.agentPreferences.choice(records)
-            LabeledContent {
-                AgentChoice(model: model, preset: records)
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Agent 与模型")
-                    Text("处理投递使用 \(backend.name) · \(name.isEmpty ? "默认模型" : name)")
-                        .interfaceFont(.callout).foregroundStyle(.secondary).textSelection(.enabled)
-                }
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle(isOn: $automatic) {
-                    Text(Copy.automatic).frame(maxWidth: .infinity, alignment: .leading)
-                }.onChange(of: automatic) { model.tick() }
-                Text(Copy.automaticNote).interfaceFont(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
         }
         .toggleStyle(.switch)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

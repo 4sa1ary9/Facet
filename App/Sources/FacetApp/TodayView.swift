@@ -22,6 +22,8 @@ struct TodayView: View {
     let model: TodayModel
     let browser: BrowserModel
     @State private var now = Date()
+    @AppStorage(DefaultsKey.showAgenda) private var showAgenda = true
+    @AppStorage(DefaultsKey.recentCount) private var recentCount = 5
     private var themes = ThemeChoice()
     @FocusState private var selection: String?
     @State private var decision: Record?
@@ -32,7 +34,8 @@ struct TodayView: View {
         VStack(spacing: 0) {
             header.workspaceHeader()
             GeometryReader { proxy in
-                let wide = proxy.size.width >= 850
+                let showSidebar = showAgenda || !sections.isEmpty || (recentCount > 0 && !browser.recent.isEmpty)
+                let wide = proxy.size.width >= 850 && showSidebar
                 HStack(alignment: .top, spacing: 0) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
@@ -90,7 +93,7 @@ struct TodayView: View {
     }
 
     @ViewBuilder private func sidebar(_ sections: [(String, [Row])]) -> some View {
-        AgendaView(now: now).dashboardCard()
+        if showAgenda { AgendaView(now: now).dashboardCard() }
         ForEach(sections, id: \.0) { title, items in
             VStack(alignment: .leading, spacing: 8) {
                 Text(title).interfaceFont(.headline)
@@ -115,7 +118,7 @@ struct TodayView: View {
                 }
             }.dashboardCard()
         }
-        let recent = browser.recent.compactMap { browser.notes[$0] }.prefix(5)
+        let recent = browser.recent.compactMap { browser.notes[$0] }.prefix(max(0, recentCount))
         if !recent.isEmpty {
             DisclosureGroup("最近打开") {
                 ForEach(recent, id: \.path) { item in

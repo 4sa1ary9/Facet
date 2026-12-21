@@ -90,6 +90,7 @@ struct ReadingSection: View {
     @Bindable var model: TodayModel
     let browser: BrowserModel
     let now: Date
+    @AppStorage(DefaultsKey.historyDays) private var historyDays = 0
     private var day: String { localDay(now) }
 
     var body: some View {
@@ -112,12 +113,13 @@ struct ReadingSection: View {
                 if !later.isEmpty {
                     DisclosureGroup("后续阅读 · \(later.count)") { laterRows(later) }.dashboardCard()
                 }
-                let dates = Set(study.history.keys).union(study.readingHistory.keys)
+                let dates = Set(study.history.keys).union(study.readingHistory.keys).sorted(by: >)
+                    .prefix(historyDays > 0 ? historyDays : Int.max)
                 DisclosureGroup("学习记录 · \(dates.count) 天") {
                     if dates.isEmpty {
                         Text("读完文章、学完知识点或完成复习后，记录会显示在这里。").foregroundStyle(.secondary)
                     }
-                    ForEach(dates.sorted(by: >), id: \.self) { date in
+                    ForEach(dates, id: \.self) { date in
                         Text(date).interfaceFont(.headline)
                         ForEach((study.readingHistory[date] ?? []).sorted(), id: \.self) { file in
                             if let path = study.plan.targets[file] {
@@ -174,9 +176,8 @@ struct ReadingSection: View {
                     }
                 }
                 Spacer(minLength: 0)
-                Stepper("每天 \(model.minutes) 分钟", value: $model.minutes, in: 5...240, step: 5)
+                StudyBudget(model: model)
                     .fixedSize().controlSize(.small).foregroundStyle(.secondary)
-                    .onChange(of: model.minutes) { model.refreshStudy(browser) }
             }
             if !model.handwritten.isEmpty {
                 let detail = handwrittenDone == 0 ? "\(pending) 项" : "\(pending) 项待办 · 已完成 \(handwrittenDone) 项"
@@ -557,5 +558,13 @@ struct StudyPreview: NSViewRepresentable {
                 invalidateIntrinsicContentSize()
             }
         }
+    }
+}
+
+struct StudyBudget: View {
+    @Bindable var model: TodayModel
+
+    var body: some View {
+        Stepper("每天 \(model.minutes) 分钟", value: $model.minutes, in: 5...240, step: 5)
     }
 }

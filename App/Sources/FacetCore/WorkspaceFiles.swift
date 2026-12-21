@@ -53,7 +53,7 @@ extension Library {
          root.appendingPathComponent(layer("raw"), isDirectory: true).standardizedFileURL]
     }
 
-    fileprivate func writableFolder(in workspace: URL) -> String? {
+    package func writableFolder(in workspace: URL) -> String? {
         guard let folder = root.path(relativeTo: workspace),
               !folder.lowercased().split(separator: "/").contains(where: {
                   $0.hasPrefix(".") || $0 == "raw" || $0 == "records"

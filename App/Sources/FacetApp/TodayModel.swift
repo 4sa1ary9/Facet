@@ -305,8 +305,8 @@ extension TodayModel {
     var preset: AgentPreset? { presets.first { $0.id == presetID } }
     var recordsPreset: AgentPreset? { presets.first { $0.output == .records } }
 
-    func loadPresets() {
-        guard !busy else { return }
+    @discardableResult func loadPresets() -> String? {
+        guard !busy else { return "Agent 正在运行。" }
         do {
             let previous = preset
             let records = recordsPreset
@@ -316,7 +316,11 @@ extension TodayModel {
             if let records, agentPreferences.choice(records).agent != agentPreferences.choice(recordsPreset).agent {
                 refresh()
             }
-        } catch { selectionMessage = error.localizedDescription }
+            return nil
+        } catch {
+            selectionMessage = error.localizedDescription
+            return error.localizedDescription
+        }
     }
 
     private var sessionKey: String {

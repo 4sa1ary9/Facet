@@ -13,7 +13,7 @@ struct WorkspaceLayout<Controls: View, Tabs: View, Sidebar: View, Detail: View>:
     @ViewBuilder let sidebar: () -> Sidebar
     @ViewBuilder let detail: () -> Detail
 
-    @AppStorage("sidebarWidth") private var sidebarWidth = 240.0
+    @AppStorage(DefaultsKey.sidebarWidth) private var sidebarWidth = 240.0
     private let widths = 190.0...450.0
     private let inset: CGFloat = 10
     private let barHeight: CGFloat = 40

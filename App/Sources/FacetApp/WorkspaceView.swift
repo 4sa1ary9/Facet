@@ -134,9 +134,6 @@ struct WorkspaceView: View {
         .sheet(item: $today.relatedSource) { source in
             RelatedTaskSheet(source: source, model: today, browser: model)
         }
-        .sheet(item: $today.readingProgress) { item in
-            ReadingProgressSheet(item: item, model: today, browser: model)
-        }
         .onAppear(perform: model.start)
         .onDisappear(perform: model.stop)
         .overlay(alignment: .bottom) {
@@ -234,17 +231,19 @@ struct WorkspaceView: View {
             Menu("更多", systemImage: "ellipsis.circle") {
                 if let path = model.readingTarget {
                     FavoriteButton(browser: model, id: path)
-                    if let study = today.learning, let task = study.activeTask(for: path) {
-                        if let item = study.reading.first(where: { study.plan.targets[$0.path] == task.path }) {
-                            Button("记录阅读进度…", systemImage: "bookmark") { today.readingProgress = item }
-                        }
+                    let task = today.learning?.activeTask(for: path)
+                    let item = today.learning?.reading.first { today.plan?.targets[$0.path] == task?.path }
+                    if let item { ReadingOptions(item: item, model: today, browser: model) }
+                    if let task {
                         RelatedTaskButton(source: task, model: today, menu: true)
                     } else {
                         Button("加入阅读候选", systemImage: "book") { today.offerReading(path, browser: model) }
                     }
                     Button("设为参考资料…", systemImage: "pin") { today.presentMaterial(path, browser: model) }
-                    Button("下次学 \(path.prefix { $0 != "/" }) 时读", systemImage: "bookmark") {
-                        today.readNext(path, browser: model)
+                    if item == nil {
+                        Button("下次学 \(path.prefix { $0 != "/" }) 时读", systemImage: "bookmark") {
+                            today.readNext(path, browser: model)
+                        }
                     }
                     Button("读完并确认知识点…", systemImage: "checkmark.circle") {
                         today.presentMaterial(path, browser: model, finish: true)

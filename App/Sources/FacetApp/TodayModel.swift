@@ -53,7 +53,6 @@ final class TodayModel {
     }
     var materials: MaterialRequest?
     var relatedSource: StudyLink?
-    var readingProgress: PlannedReading?
     private(set) var presets = [AgentPreset]()
     private(set) var presetID = "ask"
     var draft = ""
@@ -281,7 +280,9 @@ extension TodayModel {
                 var plan = study.plan
                 try plan.change(item, to: action)
             }
-            if action == .revisit, let next = plan?.items.first(where: { $0.path == item.path }) {
+            if action == .progress {
+                browser.message = "已保留进度，明天回到候选区继续读。"
+            } else if action == .revisit, let next = plan?.items.first(where: { $0.path == item.path }) {
                 browser.message = "已安排在 \(next.day) 回访。"
             } else if action == .similar {
                 browser.message = "同目录出现新笔记时，将一起列入候选区。"

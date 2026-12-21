@@ -181,9 +181,6 @@ struct CandidateSection: View {
                     model.checkedCandidates.formUnion(peers.union([item.id]))
                 }
             }
-            if item.article != nil, study.plan.isResearchPaper(item.path) {
-                StudyDurationMenu(task: item, model: model, browser: browser)
-            }
             RelatedTaskButton(source: study.link(item.path, point: item.point), model: model, menu: true)
             Divider()
             FavoriteButton(browser: browser, id: item.point?.id ?? item.path)

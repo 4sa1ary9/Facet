@@ -16,6 +16,7 @@ package struct PlannedReading: LogEvent, Sendable, Identifiable {
     var siblings: [String]?
     var wish: String?
     package var minutes: Int?
+    package var actualMinutes: Int?
     package var suggested: Bool?
     var rank: Int?
     package var automatic: Bool?
@@ -60,7 +61,6 @@ package struct ReadingPlan: Sendable {
     }
     static let pickLimit = 5
     static let paperLimit = "每天只安排一篇课题论文。其他论文会留在候选区。"
-    static let paperMinutes = 25
     private struct Reply: Decodable {
         struct Item: Decodable { let path, reason, id, relatedTo: String? }
         let picks: [Item]
@@ -76,7 +76,7 @@ package struct ReadingPlan: Sendable {
     private var sessions = [String: PlannedReading]()
     var completed: [PlannedReading] { sessions.values.filter { $0.action == .done } }
     var readingSessions: Dictionary<String, PlannedReading>.Values { sessions.values }
-    private var started = [String: Int]()
+    private var started = [String: PlannedReading]()
     private var paperDays = [String: String]()
     private var matches = [PlannedReading]()
     private(set) var latest: [String: PlannedReading] = [:]
@@ -124,13 +124,19 @@ package struct ReadingPlan: Sendable {
     func paper(on day: String) -> String? { paperDays[day].flatMap { targets[$0] } }
 
     package func lastSession(_ path: String) -> Int? {
-        files[canonical(path)].flatMap { started[$0] }
+        files[canonical(path)].flatMap { started[$0]?.minutes }
     }
 
-    package func inProgress(_ path: String) -> Bool { lastSession(path) != nil }
+    package func inProgress(_ path: String) -> Bool {
+        files[canonical(path)].flatMap { started[$0] } != nil
+    }
+
+    package func session(on date: String, file: String) -> PlannedReading? {
+        sessions[date + "/" + file]
+    }
 
     package func progress(on date: String, file: String) -> Int? {
-        let session = sessions[date + "/" + file]
+        let session = session(on: date, file: file)
         return session?.action == .progress ? session?.minutes : nil
     }
 
@@ -149,9 +155,10 @@ package struct ReadingPlan: Sendable {
             if let old = sessions[key] {
                 if old.action == .done && (event.action == .progress || (old.confirmed && !event.confirmed)) { return }
                 if (old.minutes ?? 0) > (event.minutes ?? 0) { event.minutes = old.minutes }
+                if event.actualMinutes == nil { event.actualMinutes = old.actualMinutes }
             }
             sessions[key] = event
-            if event.action == .progress { started[event.path] = event.minutes }
+            if event.action == .progress { started[event.path] = event }
         }
         if event.action == .done || event.action == .dismiss { started[event.path] = nil }
         if papers.contains(event.path) {
@@ -211,14 +218,15 @@ package struct ReadingPlan: Sendable {
         return file
     }
 
-    mutating func finish(_ path: String, at: Date, points: [PointEvent]) throws {
+    mutating func finish(_ path: String, at: Date, points: [PointEvent], actualMinutes: Int? = nil) throws {
         let physical = try file(for: path)
         let day = localDay(at)
         if sessions[day + "/" + physical]?.action == .done {
             try workspace.appendLog(points)
             return
         }
-        try save([.init(at: at, path: physical, day: day, reason: "直接读完", action: .done, direct: true)], points: points)
+        try save([.init(at: at, path: physical, day: day, reason: "直接读完", action: .done,
+                        actualMinutes: actualMinutes, direct: true)], points: points)
     }
 
     package mutating func offer(_ path: String, at: Date = .now) throws {
@@ -265,8 +273,8 @@ package struct ReadingPlan: Sendable {
                 throw FacetError("阅读安排已变化，请刷新后记录进度。")
             }
             event.day = localDay(Calendar.current.date(byAdding: .day, value: 1, to: at)!)
-            if action == .progress {
-                guard let minutes, (1...1440).contains(minutes) else { throw FacetError("请填写实际阅读分钟数。") }
+            if action == .progress, let minutes {
+                guard (1...1440).contains(minutes) else { throw FacetError("请填写实际阅读分钟数。") }
                 event.minutes = minutes
             }
         case .next, .tomorrow: event.day = localDay(Calendar.current.date(byAdding: .day, value: 1, to: at)!)
@@ -274,7 +282,9 @@ package struct ReadingPlan: Sendable {
             event.day = localDay(Calendar.current.date(byAdding: .day, value: Int.random(in: 3...7), to: at)!)
             event.reason = "有价值，再读一次"
         case .similar: event.siblings = siblings(of: item.path)
-        case .done: event.minutes = item.minutes
+        case .done:
+            event.minutes = item.minutes
+            event.actualMinutes = minutes
         case .dismiss: break
         case .matched: throw FacetError.denied
         }

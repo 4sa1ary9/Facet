@@ -125,11 +125,6 @@ extension Learning {
         """
     }
 
-    func readingMinutes(_ path: String) -> Int {
-        if plan.isResearchPaper(path) { return min(ReadingPlan.paperMinutes, max(5, budget)) }
-        return large.contains(path) ? 12 : 8
-    }
-
     private struct StudyBudget {
         let allowance: Int
         var reserved = 0
@@ -140,7 +135,7 @@ extension Learning {
 
         mutating func reserve(_ minutes: Int, for path: String, paper isPaper: Bool) -> String? {
             if isPaper, let paper, paper != path { return ReadingPlan.paperLimit }
-            guard minutes <= remaining else { return "今天还剩 \(allowance) 分钟，请调整时长或减少勾选。" }
+            guard minutes <= remaining else { return "今天还剩 \(allowance) 分钟，请减少勾选或调整每日预算。" }
             if large.contains(path) && !occupied.contains(path) {
                 guard occupied.count < 5 else { return "每天最多安排 5 份大文档。" }
                 occupied.insert(path)

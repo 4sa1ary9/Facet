@@ -14,6 +14,7 @@ struct PointEvent: LogEvent {
     var rating: Learning.Grade?
     var material: String?
     var minutes: Int?
+    var actualMinutes: Int?
     var redirects, physical: [String: String]?
     var advice: StudyPoint.Advice?
     var reason: String?
@@ -57,6 +58,12 @@ package struct Learning: Sendable {
     package private(set) var topics = [String: Int]()
     var large = Set<String>()
     var usedLarge = Set<String>()
+    private var estimates = [ReadingKind: Int]()
+    private var recordedMinutes = [String: Int]()
+
+    package func actualMinutes(on date: String, path: String) -> Int? {
+        recordedMinutes[date + "/" + path]
+    }
     package internal(set) var candidates = [StudyTask]()
     package internal(set) var selected = [StudyPoint]()
     package internal(set) var reading = [PlannedReading]()
@@ -135,6 +142,7 @@ package struct Learning: Sendable {
 
     private mutating func restore(_ log: [PointEvent], through at: Date) -> Set<String> {
         var used = Set<String>()
+        var samples = [String: (path: String, at: Date, minutes: Int)]()
         var reviews = [String: [(Date, Grade)]]()
         var last = [String: Date]()
         var charged = [String: Int]()
@@ -166,7 +174,10 @@ package struct Learning: Sendable {
                 if history[date, default: []].insert(id).inserted {
                     if date >= since, let topic = points[id]?.topic { topics[topic, default: 0] += 1 }
                 }
-                if date == day, let cost = event.minutes, cost > charged[id, default: 0] {
+                if event.type == .learn, let actual = event.actualMinutes, let point = points[id], point.block == nil {
+                    samples[date + "/" + point.path] = (point.path, event.at, actual)
+                }
+                if date == day, let cost = event.actualMinutes ?? event.minutes, cost > charged[id, default: 0] {
                     spent += cost - charged[id, default: 0]
                     charged[id] = cost
                     if let point = points[id] { used.insert(point.path) }
@@ -194,13 +205,37 @@ package struct Learning: Sendable {
                 history[date]?.first { points[$0]?.block == nil && points[$0]?.path == target }
             }
             if page == nil { readingHistory[date, default: []].insert(item.path) }
-            // 两台设备分别记录整页阅读与复习时，只计较高的一次估时。
-            if date == day, let path, item.direct != true || item.minutes != nil {
+            if item.action == .done, let actual = item.actualMinutes, let path {
+                samples[date + "/" + path] = (path, item.at, actual)
+            }
+            // 两台设备分别记录整页阅读与复习时，只计较高的一次用时。
+            let cost = item.actualMinutes ?? item.minutes
+            if date == day, let path, item.direct != true || cost != nil {
                 used.insert(path)
-                spent += max(0, (item.minutes ?? 0) - (page.flatMap { charged[$0] } ?? 0))
+                spent += max(0, (cost ?? 0) - (page.flatMap { charged[$0] } ?? 0))
             }
         }
+        // 只用读完时亲自填写的样本，避免把计划时间反复当成实际速度。
+        recordedMinutes = samples.mapValues(\.minutes)
+        let groups = Dictionary(grouping: samples.values) { readingKind($0.path) }
+        for (kind, values) in groups {
+            let recent = values.sorted { ($0.at, $0.path) > ($1.at, $1.path) }.prefix(7).map(\.minutes).sorted()
+            estimates[kind] = (recent[(recent.count - 1) / 2] + recent[recent.count / 2] + 1) / 2
+        }
         return used
+    }
+
+    private enum ReadingKind: Int { case article = 8, longArticle = 12, paper = 25 }
+
+    private func readingKind(_ path: String) -> ReadingKind {
+        if plan.isResearchPaper(path) { return .paper }
+        return large.contains(path) ? .longArticle : .article
+    }
+
+    func readingMinutes(_ path: String) -> Int {
+        let kind = readingKind(path)
+        if let estimate = estimates[kind] { return min(estimate, max(5, budget)) }
+        return kind == .paper ? min(kind.rawValue, max(5, budget)) : kind.rawValue
     }
 
     package func rate(_ id: String, grade: Grade, at: Date = .now) throws {
@@ -211,10 +246,10 @@ package struct Learning: Sendable {
         try record([event], finishing: item.assignment, at: at)
     }
 
-    func record(_ events: [PointEvent], finishing item: PlannedReading?, at: Date) throws {
+    func record(_ events: [PointEvent], finishing item: PlannedReading?, at: Date, actualMinutes: Int? = nil) throws {
         if let item {
             var plan = plan
-            try plan.change(item, to: .done, points: events, at: at)
+            try plan.change(item, to: .done, points: events, at: at, minutes: actualMinutes)
         } else {
             try plan.workspace.appendLog(events)
         }

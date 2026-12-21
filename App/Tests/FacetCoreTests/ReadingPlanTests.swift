@@ -7,6 +7,97 @@ private let frequency = "computer-vision/wiki/frequency/频域.md"
 private let start = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 12))!
 
 struct ReadingPlanTests {
+    @Test func untimedReadingResumesAndOnlyCompletionCalibratesPaperTime() throws {
+        try withWorkspace { root, db in
+            let file = "computer-vision/notes/thin/note.md"
+            let index = try Index(workspace: root, databaseURL: db)
+            func study(_ at: Date) throws -> Learning { try Learning(index, at: at, preview: false) }
+            var plan = try ReadingPlan(index)
+            let path = try #require(plan.targets[file])
+            try plan.offer(path, at: start)
+            let first = try study(start)
+            let task = try #require(first.candidates.first)
+            try first.generate([task.id], at: start + 1)
+            let today = try study(start + 2)
+            plan = today.plan
+            try plan.change(#require(today.reading.first), to: .progress, at: start + 3)
+            let paused = try study(start + 4)
+            #expect(paused.plan.inProgress(path) && paused.plan.lastSession(path) == nil)
+            #expect(paused.plan.paper(on: paused.day) == path && paused.plan.completed.isEmpty)
+            #expect(paused.spent == 0 && paused.today.isEmpty && paused.candidates.isEmpty)
+            #expect(paused.readingHistory[paused.day] == [file] && paused.history.isEmpty)
+            let tomorrow = start + 86400
+            let next = try study(tomorrow)
+            let resumed = try #require(next.candidates.first)
+            #expect(resumed.stage(in: next.plan) == .ongoing && resumed.minutes == 25)
+            try next.generate([resumed.id], at: tomorrow)
+            let finishing = try study(tomorrow + 1)
+            let request = try finishing.material(path, in: index, finish: true)
+            #expect(throws: FacetError.self) { try finishing.confirm(request, chosen: [], actualMinutes: 0, at: tomorrow + 2) }
+            try finishing.confirm(request, chosen: ["llm:wiki/模型 A.md"], actualMinutes: 17, at: tomorrow + 3)
+            let done = try study(tomorrow + 4)
+            #expect(done.spent == 17 && done.planned == 0 && !done.plan.inProgress(path))
+            #expect(done.readingMinutes(path) == 17 && done.readingMinutes(model) == 8)
+            #expect(done.plan.session(on: done.day, file: file)?.actualMinutes == 17)
+            let repeated = try done.material(path, in: index, finish: true)
+            #expect(!repeated.canRecordTime)
+        }
+    }
+
+    @Test func onlyReportedWholePageTimesInformFuturePlans() throws {
+        try withWorkspace { root, db in
+            let article = "llm/notes/资料.md"
+            let id = "llm:wiki/模型 A.md"
+            let index = try Index(workspace: root, databaseURL: db)
+            let first = try Learning(index, at: start, preview: false)
+            try first.addToToday(id, at: start)
+            let active = try Learning(index, at: start + 1, preview: false)
+            let request = try active.material(model, in: index, finish: true, pointID: id)
+            let toolbar = try active.material(model, in: index, finish: true)
+            try active.confirm(request, chosen: [id], actualMinutes: 13, at: start + 2)
+            let updated = try Learning(index, at: start + 3, preview: false)
+            #expect(updated.spent == 13 && updated.actualMinutes(on: updated.day, path: model) == 13)
+            #expect(updated.readingMinutes(article) == 13 && updated.readingHistory.isEmpty)
+            let reopened = try updated.material(model, in: index, finish: true)
+            #expect(!reopened.canRecordTime)
+            #expect(throws: FacetError.self) { try updated.confirm(toolbar, chosen: [], actualMinutes: 20, at: start + 3) }
+            var plan = updated.plan
+            try plan.offer(article, at: start + 4)
+            let next = try Learning(index, at: start + 5, preview: false)
+            let item = try #require(next.candidates.first)
+            #expect(item.minutes == 13)
+            try next.generate([item.id], at: start + 6)
+            let timed = try Learning(index, at: start + 7, preview: false)
+            try timed.confirm(timed.material(article, in: index, finish: true), chosen: [], at: start + 8)
+            let tomorrow = start + 86400
+            let review = try Learning(index, at: tomorrow, preview: false)
+            #expect(review.candidates.first { $0.id == id }?.minutes == 5)
+            try review.confirm(review.material(article, in: index, finish: true), chosen: [], actualMinutes: 7, at: tomorrow + 1)
+            let calibrated = try Learning(index, at: tomorrow + 2, preview: false)
+            #expect(calibrated.spent == 7 && calibrated.readingMinutes(model) == 10)
+        }
+    }
+
+    @Test func readingEstimatesUseRecentComparableSessionsAndRespectTheBudget() throws {
+        try withWorkspace { root, db in
+            let article = "llm/notes/资料.md"
+            let long = "llm/notes/长文.md"
+            try Data(String(repeating: "内容", count: 2500).utf8).write(to: root.appendingPathComponent(long))
+            let index = try Index(workspace: root, databaseURL: db)
+            let times = [2, 10, 11, 12, 13, 14, 15, 120]
+            for (offset, minutes) in times.enumerated() {
+                let at = start + Double(offset) * 86400
+                let session = try Learning(index, at: at, preview: false)
+                try session.confirm(session.material(article, in: index, finish: true), chosen: [], actualMinutes: minutes, at: at)
+            }
+            let next = start + Double(times.count) * 86400
+            let regular = try Learning(index, at: next, preview: false)
+            #expect(regular.readingMinutes(model) == 13 && regular.readingMinutes(long) == 12)
+            let busy = try Learning(index, at: next, minutes: 10, preview: false)
+            #expect(busy.readingMinutes(model) == 10)
+        }
+    }
+
     @Test func studyStagesAndAdjustedMinutesSurviveReload() throws {
         try withWorkspace { root, db in
             let article = "llm/notes/资料.md", paper = "computer-vision/notes/thin/note.md"

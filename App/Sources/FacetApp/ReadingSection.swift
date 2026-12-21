@@ -97,7 +97,7 @@ struct ReadingSection: View {
                     .id(study.day).dashboardCard()
                 let later = study.later
                 if !later.isEmpty {
-                    DisclosureGroup("后续阅读 · \(later.count)") { rows(later, scheduled: false) }.dashboardCard()
+                    DisclosureGroup("后续阅读 · \(later.count)") { laterRows(later) }.dashboardCard()
                 }
                 let dates = Set(study.history.keys).union(study.readingHistory.keys)
                 DisclosureGroup("学习记录 · \(dates.count) 天") {
@@ -130,14 +130,18 @@ struct ReadingSection: View {
     private var todayTasks: some View {
         let handwrittenDone = model.handwritten.count(where: \.done)
         let pending = model.handwritten.count - handwrittenDone
+        let tasks = model.learning?.today ?? []
+        let groups = model.learning.map { study in Dictionary(grouping: tasks) { $0.stage(in: study.plan) } } ?? [:]
+        let single = model.handwritten.isEmpty && groups.count == 1 ? groups.keys.first : nil
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("今日待办").font(.title3.weight(.semibold))
-                        if let study = model.learning {
-                            let count = study.selected.count + study.reading.count + pending
-                            if count > 0 { Text("\(count) 项").foregroundStyle(.secondary).monospacedDigit() }
+                        let count = tasks.count + pending
+                        if count > 0 {
+                            Text(single.map { "\($0.rawValue) \(count) 项" } ?? "\(count) 项")
+                                .foregroundStyle(.secondary).monospacedDigit()
                         }
                     }
                     .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
@@ -154,14 +158,16 @@ struct ReadingSection: View {
                 let detail = handwrittenDone == 0 ? "\(pending) 项" : "\(pending) 项待办 · 已完成 \(handwrittenDone) 项"
                 taskGroup("手写计划", detail) { handwrittenRows }
             }
-            if let study = model.learning {
-                points("待复习", study.reviews)
-                let grouped = Dictionary(grouping: study.reading) { item in
-                    study.plan.targets[item.path].map(study.plan.inProgress) ?? false
+            ForEach(StudyTask.Stage.allCases, id: \.self) { stage in
+                if let items = groups[stage] {
+                    let minutes = items.reduce(0) { $0 + $1.minutes }
+                    taskGroup(single == nil ? stage.rawValue : nil, "\(items.count) 项 · 约 \(minutes) 分钟") {
+                        ForEach(items) { task in
+                            if task.id != items.first?.id { Divider().padding(.leading, 30) }
+                            StudyRow(task: task, model: model, browser: browser)
+                        }
+                    }
                 }
-                articles("继续读", grouped[true] ?? [])
-                articles("待阅读", grouped[false] ?? [])
-                points("新知识点", study.fresh)
             }
         }
     }
@@ -176,14 +182,16 @@ struct ReadingSection: View {
     }
 
     @ViewBuilder
-    private func taskGroup(_ title: String, _ detail: String, @ViewBuilder content: () -> some View) -> some View {
+    private func taskGroup(_ title: String?, _ detail: String, @ViewBuilder content: () -> some View) -> some View {
         Divider()
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title).font(.headline)
-                Text(detail).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+            if let title {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(title).font(.headline)
+                    Text(detail).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                }
+                .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
             }
-            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
             content()
         }
     }
@@ -205,29 +213,6 @@ struct ReadingSection: View {
         }
     }
 
-    @ViewBuilder
-    private func articles(_ title: String, _ items: [PlannedReading]) -> some View {
-        if !items.isEmpty {
-            let minutes = items.reduce(0) { $0 + ($1.minutes ?? 0) }
-            taskGroup(title, "\(items.count) 项 · 约 \(minutes) 分钟") {
-                rows(items, scheduled: true)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func points(_ title: String, _ items: [StudyPoint]) -> some View {
-        if !items.isEmpty {
-            let minutes = items.reduce(0) { $0 + $1.minutes }
-            taskGroup(title, "\(items.count) 项 · 约 \(minutes) 分钟") {
-                ForEach(items) { point in
-                    if point.id != items.first?.id { Divider().padding(.leading, 30) }
-                    StudyRow(point: point, model: model, browser: browser)
-                }
-            }
-        }
-    }
-
     private func articleLink(_ path: String, reason: String? = nil) -> some View {
         let paper = browser.papers.first { $0.path == path }
         let title = paper?.title ?? browser.notes[path]?.title ?? path
@@ -236,77 +221,67 @@ struct ReadingSection: View {
             .accessibilityLabel(title).accessibilityHint(reason ?? "")
     }
 
-    private func rows(_ items: [PlannedReading], scheduled: Bool) -> some View {
-        ForEach(items, id: \.path) { item in
-            if item.path != items.first?.path { Divider().padding(.leading, scheduled ? 30 : 0) }
+    private func laterRows(_ items: [PlannedReading]) -> some View {
+        ForEach(items) { item in
+            if item.path != items.first?.path { Divider() }
             let target = model.plan?.targets[item.path]
             HStack(spacing: 12) {
-                if scheduled, let target {
-                    Button("读完并确认知识点", systemImage: "circle") { model.presentMaterial(target, browser: browser, finish: true) }
-                        .labelStyle(.iconOnly).font(.title3).frame(width: 18).pointerStyle(.link).help("读完并确认知识点")
-                }
                 VStack(alignment: .leading, spacing: 3) {
                     if let target, let study = model.learning {
                         HStack(alignment: .firstTextBaseline, spacing: 7) {
                             articleLink(target, reason: item.reason).buttonStyle(.plain).fontWeight(.medium).lineLimit(2)
                             StudyTag(path: target, study: study, browser: browser)
                         }
-                        HStack(spacing: 10) {
-                            if scheduled, study.plan.isResearchPaper(target), let minutes = item.minutes {
-                                PaperDuration(item: item, minutes: minutes, model: model, browser: browser)
-                            } else {
-                                Text(readingDetail(item, target: target))
-                                    .foregroundStyle(.secondary).font(.callout).lineLimit(1).truncationMode(.middle)
-                            }
-                            if scheduled {
-                                RelatedTaskButton(source: study.link(target), model: model)
-                            }
-                        }
+                        Text(readingDetail(item, target: target))
+                            .foregroundStyle(.secondary).font(.callout).lineLimit(1).truncationMode(.middle)
                     } else { Text(item.path).lineLimit(2).help(item.path) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if let target {
-                    Button { browser.resume(target) } label: {
-                        Text(model.plan?.inProgress(target) == true ? "继续读" : "开始读").frame(minWidth: 52)
-                    }.buttonStyle(.borderless).pointerStyle(.link)
+                    Button("查看原文") { browser.resume(target) }.pointerStyle(.link)
                 } else { Text("文件已移走").foregroundStyle(.secondary) }
                 Menu("阅读安排", systemImage: "ellipsis.circle") {
-                    if scheduled {
-                        Button("今天读到这里…", systemImage: "bookmark") { model.readingProgress = item }
-                        if let target, let study = model.learning {
-                            RelatedTaskButton(source: study.link(target), model: model, menu: true)
-                        }
-                    }
                     if let target { Button("设为参考资料…") { model.presentMaterial(target, browser: browser) } }
-                    if scheduled {
-                        Button("退回候选区") { change(item, .add) }
-                    } else {
-                        Button("放入候选区") { change(item, .add) }
-                    }
-                    if item.day <= day { Button("移到明天") { change(item, .tomorrow) } }
-                    Menu("有价值，以后再读") {
-                        if let target { Button("下次学 \(target.prefix { $0 != "/" }) 时读") { change(item, .next) } }
-                        Button("随机 3–7 天后") { change(item, .revisit) }
-                        Button("同目录有新笔记时") { change(item, .similar) }.disabled(target == nil)
-                    }
-                    Divider()
-                    Button("不读了") { change(item, .dismiss) }
+                    Button("放入候选区") { change(item, .add) }
+                    ReadingOptions(item: item, model: model, browser: browser)
                 }.labelStyle(.iconOnly).menuIndicator(.hidden).pointerStyle(.link).help("阅读安排")
             }.padding(.vertical, 5).buttonStyle(.borderless)
         }
     }
 
-    private func readingDetail(_ item: PlannedReading, target: String?) -> String {
-        let path = target ?? item.path
+    private func readingDetail(_ item: PlannedReading, target path: String) -> String {
         var details = [String]()
         if item.action == .next { details.append("下次学习时推荐") }
         else if item.day != day { details.append(item.day) }
         if let line = browser.readingLines[path] { details.append("读到第 \(line + 1) 行") }
-        if item.action == .today, let minutes = item.minutes { details.append("约 \(minutes) 分钟") }
         if details.isEmpty { details.append(item.reason) }
         return details.joined(separator: " · ")
     }
 
     private func change(_ item: PlannedReading, _ action: PlannedReading.Action) {
+        model.change(item, to: action, browser: browser)
+    }
+}
+
+private struct ReadingOptions: View {
+    let item: PlannedReading
+    let model: TodayModel
+    let browser: BrowserModel
+
+    var body: some View {
+        let target = model.plan?.targets[item.path]
+        if let day = model.learning?.day, item.day <= day {
+            Button("移到明天") { change(.tomorrow) }
+        }
+        Menu("有价值，以后再读") {
+            if let target { Button("下次学 \(target.prefix { $0 != "/" }) 时读") { change(.next) } }
+            Button("随机 3–7 天后") { change(.revisit) }
+            Button("同目录有新笔记时") { change(.similar) }.disabled(target == nil)
+        }
+        Divider()
+        Button("移除阅读安排") { change(.dismiss) }
+    }
+
+    private func change(_ action: PlannedReading.Action) {
         model.change(item, to: action, browser: browser)
     }
 }
@@ -323,75 +298,111 @@ private extension Learning.Grade {
 }
 
 struct StudyRow: View {
-    let point: StudyPoint
+    let task: StudyTask
     let model: TodayModel
     let browser: BrowserModel
     @State private var answer: (path: String, line: Int?, text: String)?
 
-    private func change(_ item: PlannedReading, _ action: PlannedReading.Action) {
-        model.change(item, to: action, browser: browser)
+    private var scheduled: Bool {
+        task.article != nil || model.learning?.selected.contains(where: { $0.id == task.id }) == true
+    }
+
+    private func open() {
+        if let point = task.point { browser.open(point.path, line: point.line) }
+        else { browser.resume(task.path) }
+    }
+
+    private func toggleStudy() {
+        if answer != nil { answer = nil; return }
+        guard let index = browser.index else { return }
+        let line = model.plan?.inProgress(task.path) == true ? browser.readingLines[task.path] : nil
+        do { answer = try index.excerpt(task, readingLine: line) }
+        catch { browser.message = error.localizedDescription }
     }
 
     @ViewBuilder private var actions: some View {
-        FavoriteButton(browser: browser, id: point.id)
         if let study = model.learning {
-            RelatedTaskButton(source: study.link(point.path, point: point), model: model, menu: true)
+            if scheduled {
+                StudyDurationMenu(task: task, model: model, browser: browser,
+                                  maximum: task.minutes + study.remainingMinutes)
+            }
+            RelatedTaskButton(source: study.link(task.path, point: task.point), model: model, menu: true)
         }
-        Button("设为参考资料…") { model.presentMaterial(point.path, browser: browser) }
-        if let item = point.assignment {
-            Button("退回候选区") { change(item, .add) }
-            Button("下次学 \(point.library) 时读") { change(item, .next) }
-            Button("阅读移到明天") { change(item, .tomorrow) }
-            Button("随机 3–7 天后回访") { change(item, .revisit) }
-            Button("同目录有新笔记时回访") { change(item, .similar) }
-            Button("移除阅读安排") { change(item, .dismiss) }
-        } else if model.learning?.selected.contains(where: { $0.id == point.id }) == true {
+        if let article = task.article, task.point == nil {
+            Button("今天读到这里…", systemImage: "bookmark") { model.readingProgress = article }
+        }
+        Divider()
+        FavoriteButton(browser: browser, id: task.point?.id ?? task.path)
+        Button("设为参考资料…") { model.presentMaterial(task.path, browser: browser) }
+        if scheduled {
+            Divider()
             Button("退回候选区") {
-                do { try model.updateStudy(browser.index) { try $0.returnToCandidates(point.id) } }
-                catch { browser.message = error.localizedDescription }
+                if let article = task.article {
+                    model.change(article, to: .add, browser: browser)
+                } else {
+                    do { try model.updateStudy(browser.index) { try $0.returnToCandidates(task.id) } }
+                    catch { browser.message = error.localizedDescription }
+                }
+            }
+            if let article = task.article {
+                ReadingOptions(item: article, model: model, browser: browser)
             }
         }
     }
 
+    private var detail: String {
+        var parts = [String]()
+        if let point = task.point {
+            let topic = point.topic.split(separator: "/").dropFirst().joined(separator: "/")
+            if !topic.isEmpty { parts.append(topic) }
+        } else if model.plan?.inProgress(task.path) == true, let line = browser.readingLines[task.path] {
+            parts.append("读到第 \(line + 1) 行")
+        }
+        if task.minutes > 0 { parts.append("\(task.minutes) 分钟") }
+        return parts.joined(separator: " · ")
+    }
+
     var body: some View {
-        let advice = point.advice
+        let point = task.point
+        let paper = point == nil ? browser.papers.first { $0.path == task.path } : nil
+        let title = point?.title ?? paper?.title ?? browser.notes[task.path]?.title ?? task.path
+        let advice = point?.advice
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
-                if point.due == nil {
-                    Button("学完", systemImage: "circle") {
-                        model.presentMaterial(point.path, browser: browser, finish: true, pointID: point.id)
-                    }.labelStyle(.iconOnly).font(.title3).frame(width: 18).pointerStyle(.link).help("学完并确认知识点")
+                if point?.due == nil {
+                    Button("完成", systemImage: "circle") {
+                        model.presentMaterial(task.path, browser: browser, finish: true, pointID: point?.id)
+                    }.labelStyle(.iconOnly).font(.title3).frame(width: 18).pointerStyle(.link)
+                        .help(point == nil ? "读完并确认知识点" : "学完并确认知识点")
                 } else {
                     Image(systemName: "arrow.clockwise").font(.title3).frame(width: 18).foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
-                        Button(point.title) { browser.open(point.path, line: point.line) }
+                        Button(action: open) { Text(verbatim: paper?.shortTitle ?? title) }
                             .buttonStyle(.plain).pointerStyle(.link).fontWeight(.medium).lineLimit(2)
-                            .multilineTextAlignment(.leading).help(point.title + "\n" + point.path)
+                            .multilineTextAlignment(.leading).accessibilityLabel(title)
+                            .help([title, task.path, task.article?.reason].compactMap { $0 }.joined(separator: "\n"))
                         if let study = model.learning {
-                            StudyTag(path: point.path, point: point, study: study, browser: browser)
+                            StudyTag(path: task.path, point: point, study: study, browser: browser)
                         }
                     }
                     HStack(spacing: 10) {
-                        let topic = point.topic.split(separator: "/").dropFirst().joined(separator: "/")
-                        let minutes = point.minutes > 0 ? "\(point.minutes) 分钟" : ""
-                        Text([topic, minutes].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        let text = detail
+                        if !text.isEmpty { Text(text).lineLimit(1).truncationMode(.middle) }
                         if let study = model.learning {
-                            RelatedTaskButton(source: study.link(point.path, point: point), model: model)
+                            RelatedTaskButton(source: study.link(task.path, point: point), model: model)
                         }
-                    }
+                    }.font(.callout).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                Button(answer == nil ? "查看重点" : "收起重点", systemImage: answer == nil ? "chevron.down" : "chevron.up") {
-                    do { answer = answer == nil ? try browser.index?.excerpt(point) : nil }
-                    catch { browser.message = error.localizedDescription }
-                }.buttonStyle(.borderless).pointerStyle(.link)
-                Menu("知识点操作", systemImage: "ellipsis.circle") { actions }
-                    .labelStyle(.iconOnly).menuIndicator(.hidden).pointerStyle(.link).help("知识点操作")
+                Button(answer == nil ? "进入学习" : "收起卡片",
+                       systemImage: answer == nil ? "chevron.down" : "chevron.up", action: toggleStudy)
+                    .buttonStyle(.borderless).pointerStyle(.link).fixedSize()
+                Menu("学习操作", systemImage: "ellipsis.circle") { actions }
+                    .labelStyle(.iconOnly).menuIndicator(.hidden).pointerStyle(.link).help("学习操作")
             }
             Group {
-                if point.assignment != nil, point.due != nil {
+                if task.article != nil, point?.due != nil {
                     Text("评分后同时完成阅读安排").font(.caption).foregroundStyle(.secondary)
                 }
                 if let advice { Text(verbatim: advice.question) }
@@ -401,19 +412,23 @@ struct StudyRow: View {
                             Label("学习重点", systemImage: "text.book.closed").font(.headline)
                             Spacer()
                             Button("查看原文", systemImage: "arrow.up.right") {
-                                browser.open(answer.path, line: answer.line)
+                                if point == nil { browser.resume(task.path) }
+                                else { browser.open(answer.path, line: answer.line) }
                             }.buttonStyle(.borderless).pointerStyle(.link)
                         }
-                        if let item = point.assignment { Text(verbatim: item.reason).font(.callout).foregroundStyle(.secondary) }
                         if let advice {
                             ForEach(advice.keyPoints.indices, id: \.self) { i in
                                 Text(verbatim: "• " + advice.keyPoints[i]).fontWeight(.medium)
                             }
                             Divider()
                         }
-                        StudyPreview(text: answer.text, path: answer.path, browser: browser)
-                            .id(answer.text).fixedSize(horizontal: false, vertical: true)
-                        if point.due != nil && model.learning?.selected.contains(where: { $0.id == point.id }) == true {
+                        if answer.text.isEmpty {
+                            Text("这篇笔记暂无正文。").foregroundStyle(.secondary)
+                        } else {
+                            StudyPreview(text: answer.text, path: answer.path, browser: browser)
+                                .id(answer.text).fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let point, point.due != nil, scheduled {
                             HStack(spacing: 6) {
                                 ForEach(Learning.Grade.allCases, id: \.self) { grade in
                                     Button(grade.label) {
@@ -429,7 +444,7 @@ struct StudyRow: View {
                     .padding(.horizontal, 16).padding(.vertical, 14)
                     .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
                 }
-                if !point.pins.isEmpty {
+                if let point, !point.pins.isEmpty {
                     DisclosureGroup("参考资料 · \(point.pins.count)") {
                         ForEach(point.pins.sorted(), id: \.self) { path in
                             HStack {
@@ -470,10 +485,7 @@ struct StudyPreview: NSViewRepresentable {
             guard let index = browser?.index, let target = try? index.resolve(click.markup, from: path).path else { return nil }
             return try? index.fileURL(for: target)
         }
-        let start = Markdown(text, filename: path).bodyStart
-        var body = text.components(separatedBy: "\n").dropFirst(start)
-        if body.first?.wholeMatch(of: /#{1,6}\s+核心理解\s*/) != nil { body = body.dropFirst() }
-        editor.load(body.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
+        editor.load(text)
         return editor
     }
 

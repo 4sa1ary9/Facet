@@ -5,7 +5,13 @@ package enum StudyArea: String, CaseIterable {
     case personal = "个人积累"
 }
 
-package struct StudyCandidate: Identifiable, Sendable {
+package struct StudyTask: Identifiable, Sendable {
+    package enum Stage: String, CaseIterable, Sendable {
+        case fresh = "新"
+        case review = "复习"
+        case ongoing = "继续"
+    }
+
     package let path: String
     package var point: StudyPoint?
     package var article: PlannedReading?
@@ -28,6 +34,19 @@ package struct StudyCandidate: Identifiable, Sendable {
     }
     package var id: String { point?.id ?? Self.readingID(path) }
     package static func readingID(_ path: String) -> String { "reading/" + path }
+
+    package func stage(in plan: ReadingPlan) -> Stage {
+        if point?.due != nil { return .review }
+        if article != nil && plan.inProgress(path) { return .ongoing }
+        return .fresh
+    }
+}
+
+extension StudyTask {
+    package init(point: StudyPoint) {
+        self.init(path: point.path, point: point, article: point.assignment, minutes: point.minutes,
+                  reason: point.assignment?.reason ?? "")
+    }
 }
 
 extension Learning {
@@ -133,7 +152,7 @@ extension Learning {
     }
 
     private var available: StudyBudget {
-        StudyBudget(allowance: max(0, budget - spent - planned), occupied: usedLarge, large: large, paper: plan.paper(on: day))
+        StudyBudget(allowance: remainingMinutes, occupied: usedLarge, large: large, paper: plan.paper(on: day))
     }
 
     mutating func schedule(preview: Bool) {
@@ -144,8 +163,8 @@ extension Learning {
             plan.targets[item.path].map { (item: item, path: $0) }
         }
         var reserved = Set<String>()
-        var backlog = [(at: Date, item: StudyCandidate)]()
-        var next = [StudyCandidate]()
+        var backlog = [(at: Date, item: StudyTask)]()
+        var next = [StudyTask]()
         for (var item, path) in articles {
             let carried = item.action == .progress || (item.action == .today && item.day < day)
             let cost = (carried ? nil : item.minutes) ?? readingMinutes(path)
@@ -168,7 +187,7 @@ extension Learning {
                 case .revisit, .matched: "回访"
                 default: "选文"
                 }
-                let candidate = StudyCandidate(path: path, point: page, article: item, minutes: cost, reason: reason)
+                let candidate = StudyTask(path: path, point: page, article: item, minutes: cost, reason: reason)
                 if item.action == .next && page?.due == nil { next.append(candidate) }
                 else { backlog.append((item.at, candidate)) }
             }
@@ -199,9 +218,9 @@ extension Learning {
         waiting += due.map {
             .init(path: $0.path, point: $0, minutes: 5, reason: $0.forgot ? "上次忘记" : "复习")
         }
-        if !preview { waiting.sort(by: StudyCandidate.priority) }
+        if !preview { waiting.sort(by: StudyTask.priority) }
         let compressed = waiting.reduce(0) { $0 + $1.minutes } > capacity.remaining
-        func priority(_ item: StudyCandidate) -> Int {
+        func priority(_ item: StudyTask) -> Int {
             if item.article != nil && plan.inProgress(item.path) { return 0 }
             if item.unfinished { return 1 }
             if compressed && item.point?.due != nil { return 2 }
@@ -300,7 +319,7 @@ extension Learning {
         try schedule([.init(path: point.path, point: point, minutes: cost, reason: "手动选择")], at: at)
     }
 
-    package func limit(for chosen: [StudyCandidate]) -> String? {
+    package func limit(for chosen: [StudyTask]) -> String? {
         var capacity = available
         for item in chosen {
             let paper = item.point?.block == nil && plan.isResearchPaper(item.path)
@@ -318,25 +337,32 @@ extension Learning {
         try plan.change(item, to: minutes == 0 ? .unread : .progress, points: [], at: at, minutes: minutes)
     }
 
-    package func setPaperMinutes(_ minutes: Int, for item: PlannedReading, at: Date = .now) throws {
-        guard day == localDay(at), let path = plan.targets[item.path], plan.isResearchPaper(path),
-              plan.latest[item.path]?.at == item.at, item.pending, item.day <= day, (1...240).contains(minutes) else {
-            throw FacetError("阅读安排已更新，请刷新后重试。")
+    package func setMinutes(_ minutes: Int, for task: StudyTask, at: Date = .now) throws {
+        guard day == localDay(at), (1...240).contains(minutes) else { throw FacetError("请重新确认日期和时长。") }
+        if var current = today.first(where: { $0.id == task.id }),
+           current.article?.at == task.article?.at, current.point?.task?.at == task.point?.task?.at {
+            guard minutes - current.minutes <= remainingMinutes else {
+                throw FacetError("今天最多还可增加 \(remainingMinutes) 分钟。")
+            }
+            current.minutes = minutes
+            try saveToday([current], at: at)
+        } else if let item = task.article, plan.isResearchPaper(task.path),
+                  candidates.contains(where: { $0.id == task.id && $0.article?.at == item.at }) {
+            var plan = plan
+            try plan.save([.init(at: at, path: item.path, day: day, reason: item.reason, action: .add,
+                                 wish: item.wish, minutes: minutes, suggested: item.suggested,
+                                 rank: item.rank, originalReason: item.originalReason)])
+        } else {
+            throw FacetError("学习安排已更新，请刷新后重试。")
         }
-        let scheduled = item.action == .today && item.day == day
-        if scheduled, let old = reading.first(where: { $0.path == item.path })?.minutes,
-           minutes > old && minutes - old > available.remaining {
-            throw FacetError("今天最多还可增加 \(available.remaining) 分钟。")
-        }
-        var plan = plan
-        let update = PlannedReading(at: at, path: item.path, day: day, reason: item.reason,
-                                    action: scheduled ? .today : .add, wish: item.wish, minutes: minutes,
-                                    suggested: item.suggested, rank: item.rank, originalReason: item.originalReason)
-        try plan.save([update])
     }
 
-    private func schedule(_ chosen: [StudyCandidate], at: Date) throws {
+    private func schedule(_ chosen: [StudyTask], at: Date) throws {
         if let message = limit(for: chosen) { throw FacetError(message) }
+        try saveToday(chosen, at: at)
+    }
+
+    private func saveToday(_ chosen: [StudyTask], at: Date) throws {
         var articles = [PlannedReading]()
         var events = [PointEvent]()
         for item in chosen {

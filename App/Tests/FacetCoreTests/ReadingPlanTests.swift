@@ -7,6 +7,54 @@ private let frequency = "computer-vision/wiki/frequency/频域.md"
 private let start = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 12))!
 
 struct ReadingPlanTests {
+    @Test func studyStagesAndAdjustedMinutesSurviveReload() throws {
+        try withWorkspace { root, db in
+            let article = "llm/notes/资料.md", paper = "computer-vision/notes/thin/note.md"
+            let concept = "cv-crack:skeleton", review = "llm:wiki/模型 A.md"
+            try Data("# 资料\n## 摘要\n先理解原理\n## 推导\n计算步骤".utf8)
+                .write(to: root.appendingPathComponent(article))
+            let index = try Index(workspace: root, databaseURL: db)
+            func study(_ at: Date) throws -> Learning { try Learning(index, at: at, minutes: 50, preview: false) }
+            var plan = try ReadingPlan(index)
+            try plan.offer(article, at: start)
+            let initial = try study(start)
+            let first = try #require(initial.candidates.first)
+            #expect(try index.excerpt(first, readingLine: nil).text == "先理解原理")
+            try initial.generate([first.id], at: start + 1)
+            let reading = try study(start + 2)
+            try reading.saveProgress(#require(reading.reading.first), minutes: 4, at: start + 3)
+            try reading.learn([review], at: start + 4)
+            let next = start + 86400
+            let paperPath = try #require(plan.targets[paper])
+            try plan.offer(paperPath, at: next)
+            try plan.offer(model, at: next)
+            try study(next).addToToday(concept, at: next + 1)
+            let box = try study(next + 2)
+            try box.generate(Set(box.candidates.map(\.id)), at: next + 3)
+            let mixed = try study(next + 4)
+            let grouped = Dictionary(grouping: mixed.today) { $0.stage(in: mixed.plan) }
+            #expect(grouped[.fresh]?.map(\.id) == [StudyTask.readingID(paperPath), concept])
+            #expect(grouped[.review]?.map(\.id) == [review])
+            #expect(grouped[.ongoing]?.map(\.id) == [first.id])
+            let continued = try #require(grouped[.ongoing]?.first)
+            #expect(try index.excerpt(continued, readingLine: 4).text == "## 推导\n计算步骤")
+            let newPoint = try #require(mixed.today.first { $0.id == concept })
+            #expect(throws: FacetError.self) { try mixed.setMinutes(25, for: newPoint, at: next + 5) }
+            try mixed.setMinutes(5, for: newPoint, at: next + 5)
+            let adjusted = try study(next + 6)
+            #expect(adjusted.planned == mixed.planned - newPoint.minutes + 5)
+            #expect(throws: FacetError.self) { try adjusted.setMinutes(8, for: newPoint, at: next + 7) }
+            try adjusted.setMinutes(10, for: continued, at: next + 7)
+            let merged = try #require(grouped[.review]?.first)
+            try study(next + 8).setMinutes(5, for: merged, at: next + 8)
+            let booked = try study(next + 9)
+            #expect(booked.planned == 45 && booked.today.count == 4)
+            try booked.rate(review, grade: .good, at: next + 10)
+            let done = try study(next + 11)
+            #expect(done.spent == 5 && done.planned == 40 && done.today.count == 3)
+        }
+    }
+
     @Test func picksOnlyConnectVerifiedPeersAndNeverFollowTheNextLink() throws {
         try withWorkspace { root, db in
             let paper = "computer-vision/notes/thin/note.md"
@@ -138,7 +186,7 @@ struct ReadingPlanTests {
             #expect(first.minutes == 25 && second.minutes == 25)
             #expect(throws: FacetError.self) { try box.generate([first.id, second.id], at: start + 2) }
             #expect(try index.today(at: start + 2).items.isEmpty)
-            try box.setPaperMinutes(30, for: #require(first.article), at: start + 3)
+            try box.setMinutes(30, for: first, at: start + 3)
             try study(start + 4).generate([first.id], at: start + 4)
             let today = try study(start + 5)
             #expect(today.planned == 30 && today.spent == 0)

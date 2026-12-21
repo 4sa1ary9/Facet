@@ -114,14 +114,14 @@ struct CandidateSection: View {
         if let limit { Text(limit).font(.callout).foregroundStyle(chosen.isEmpty ? Color.secondary : .orange) }
     }
 
-    private func row(_ item: StudyCandidate) -> some View {
+    private func row(_ item: StudyTask) -> some View {
         let note = browser.notes[item.path]
         let paper = browser.papers.first { $0.path == item.path }
         let full = item.point?.title ?? paper?.title ?? note?.title ?? item.path
         let title = item.point?.block == nil ? paper?.shortTitle ?? full : full
         let library = note?.library ?? String(item.path.prefix { $0 != "/" })
-        let isPaper = item.point?.block == nil && study.plan.isResearchPaper(item.path)
         let selected = model.checkedCandidates.contains(item.id)
+        let stage = item.stage(in: study.plan)
         return HStack(alignment: .firstTextBaseline, spacing: 9) {
             Toggle(title, isOn: Binding(get: { selected }, set: { value in
                 if value { model.checkedCandidates.insert(item.id) } else { model.checkedCandidates.remove(item.id) }
@@ -142,25 +142,12 @@ struct CandidateSection: View {
                         Image(systemName: "star.fill").font(.caption).foregroundStyle(.tint)
                             .accessibilityLabel("推荐").help("当前预算内的推荐项")
                     }
-                    if isPaper, let article = item.article {
-                        PaperDuration(item: article, minutes: item.minutes, model: model, browser: browser)
-                    } else {
-                        Text("\(item.minutes) 分钟").monospacedDigit().font(.callout).foregroundStyle(.secondary).fixedSize()
-                    }
+                    Text("\(stage.rawValue) · \(item.minutes) 分钟")
+                        .monospacedDigit().font(.callout).foregroundStyle(.secondary).fixedSize()
                     actions(item, library: library)
                 }
-                HStack(spacing: 10) {
-                    if item.article != nil, let minutes = study.plan.lastSession(item.path) {
-                        Label("继续读 · 上次读了 \(minutes) 分钟", systemImage: "bookmark.fill")
-                    } else if item.unfinished {
-                        Text(item.article == nil ? "上次未完成" : "上次未读")
-                    } else if item.point?.due != nil {
-                        Text(item.point?.forgot == true ? "待复习 · 上次忘记" : "待复习")
-                    } else {
-                        Text(item.point == nil ? "待阅读" : "新知识点")
-                    }
-                    RelatedTaskButton(source: study.link(item.path, point: item.point), model: model)
-                }.font(.callout).foregroundStyle(.secondary)
+                if let detail = progress(item, stage) { Text(detail).font(.callout).foregroundStyle(.secondary) }
+                RelatedTaskButton(source: study.link(item.path, point: item.point), model: model)
                 if let suggestion = item.suggestion {
                     Text(verbatim: suggestion).lineSpacing(2).font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
@@ -174,7 +161,16 @@ struct CandidateSection: View {
                     in: RoundedRectangle(cornerRadius: 9))
     }
 
-    private func actions(_ item: StudyCandidate, library: String) -> some View {
+    private func progress(_ item: StudyTask, _ stage: StudyTask.Stage) -> String? {
+        if stage == .ongoing, let minutes = study.plan.lastSession(item.path) {
+            return "上次读了 \(minutes) 分钟"
+        }
+        if item.point?.forgot == true { return "上次忘记" }
+        if item.unfinished { return item.article == nil ? "上次未完成" : "上次未读" }
+        return nil
+    }
+
+    private func actions(_ item: StudyTask, library: String) -> some View {
         Menu("候选操作", systemImage: "ellipsis.circle") {
             Button("加入待办") { addToToday([item]) }
                 .disabled(study.limit(for: [item]) != nil)
@@ -184,6 +180,9 @@ struct CandidateSection: View {
                 Button("一起勾选关联任务") {
                     model.checkedCandidates.formUnion(peers.union([item.id]))
                 }
+            }
+            if item.article != nil, study.plan.isResearchPaper(item.path) {
+                StudyDurationMenu(task: item, model: model, browser: browser)
             }
             RelatedTaskButton(source: study.link(item.path, point: item.point), model: model, menu: true)
             Divider()
@@ -213,7 +212,7 @@ struct CandidateSection: View {
         .fixedSize().pointerStyle(.link).help("候选操作")
     }
 
-    private func addToToday(_ items: [StudyCandidate]) {
+    private func addToToday(_ items: [StudyTask]) {
         do {
             try model.updateStudy(browser.index) { current in
                 guard current.day == study.day else { throw FacetError("日期已变更，请重新确认候选。") }

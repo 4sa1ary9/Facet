@@ -29,7 +29,7 @@ extension Learning {
         let target = plan.canonical(path)
         let item = assignment(for: target, pointID: pointID)
         if finish, item != nil, reviews.contains(where: { $0.assignment?.path == item?.path }) {
-            throw FacetError("这篇阅读已和复习合并，请在今日待办中查看重点并自评，评分会同时记录读完。")
+            throw FacetError("这篇阅读已和复习合并，请在今日待办中点「进入学习」并自评，评分会同时记录读完。")
         }
         let initial: Set<String>
         if finish, let pointID {

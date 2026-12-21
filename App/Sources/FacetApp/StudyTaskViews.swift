@@ -38,18 +38,15 @@ struct RelatedTaskButton: View {
     var body: some View {
         if let study = model.learning {
             let related = study.relatedTasks[source.id] ?? []
-            let hasChoices = !study.choices(for: source.id).isEmpty
             if menu {
-                if !related.isEmpty || hasChoices {
+                if !related.isEmpty || !study.choices(for: source.id).isEmpty {
                     Button("关联任务…", systemImage: "link") { model.relatedSource = source }
                 }
-            } else if !related.isEmpty || (source.pointID == nil && hasChoices) {
+            } else if let first = related.first {
                 let extra = related.count == 1 ? "" : " 等 \(related.count) 项"
-                let label = related.first.map { "关联 " + $0.title + extra } ?? "选择关联任务"
-                Button(label, systemImage: "link") { model.relatedSource = source }
+                Button("关联 " + first.title + extra, systemImage: "link") { model.relatedSource = source }
                     .lineLimit(1).buttonStyle(.borderless).pointerStyle(.link).font(.callout)
-                    .foregroundStyle(.tint)
-                    .help(related.isEmpty ? "选择需要一起学的内容" : related.map(\.title).joined(separator: "、"))
+                    .help(related.map(\.title).joined(separator: "、"))
             }
         }
     }
@@ -193,22 +190,25 @@ struct ReadingProgressSheet: View {
     }
 }
 
-struct PaperDuration: View {
-    let item: PlannedReading
-    let minutes: Int
+struct StudyDurationMenu: View {
+    let task: StudyTask
     let model: TodayModel
     let browser: BrowserModel
+    var maximum = 240
 
     var body: some View {
-        Menu("本次 \(minutes) 分钟") {
-            ForEach([5, 10, 15, 20, 25, 30, 45, 60], id: \.self) { value in
-                Button("\(value) 分钟") {
-                    do {
-                        try model.updateStudy(browser.index) { try $0.setPaperMinutes(value, for: item) }
-                    } catch { browser.message = error.localizedDescription }
-                }.disabled(value == minutes)
+        let options = Set([2, 5, 8, 10, 12, 15, 20, 25, 30, 45, 60, task.minutes, min(60, maximum)])
+        Menu("调整时长", systemImage: "clock") {
+            Picker("时长", selection: Binding(get: { task.minutes }, set: { value in
+                do {
+                    try model.updateStudy(browser.index) { try $0.setMinutes(value, for: task) }
+                } catch { browser.message = error.localizedDescription }
+            })) {
+                ForEach(options.filter { $0 <= maximum }.sorted(), id: \.self) { value in
+                    Text("\(value) 分钟").tag(value)
+                }
             }
-        }.menuStyle(.borderlessButton).fixedSize().font(.callout).monospacedDigit()
-            .help("调整这次阅读的预留时间，论文可以分多天读")
+            .pickerStyle(.inline).labelsHidden()
+        }
     }
 }

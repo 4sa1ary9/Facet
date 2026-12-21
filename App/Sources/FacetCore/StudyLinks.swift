@@ -6,7 +6,7 @@ package struct StudyLink: Identifiable, Sendable {
     package let status: String?
     // 整页在阅读和知识点之间切换时保持同一身份，题块各自独立。
     let key: String
-    package var id: String { pointID ?? StudyCandidate.readingID(path) }
+    package var id: String { pointID ?? StudyTask.readingID(path) }
 }
 
 extension Learning {
@@ -21,8 +21,7 @@ extension Learning {
     }
 
     var assignedTasks: [StudyLink] {
-        selected.map { link($0.path, point: $0, status: "今日待办") }
-            + reading.compactMap { plan.targets[$0.path].map { link($0, status: "今日待办") } }
+        today.map { link($0.path, point: $0.point, status: "今日待办") }
     }
 
     private var activeTasks: [StudyLink] {

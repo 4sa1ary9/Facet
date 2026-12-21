@@ -57,9 +57,14 @@ package struct Learning: Sendable {
     package private(set) var topics = [String: Int]()
     var large = Set<String>()
     var usedLarge = Set<String>()
-    package internal(set) var candidates = [StudyCandidate]()
+    package internal(set) var candidates = [StudyTask]()
     package internal(set) var selected = [StudyPoint]()
     package internal(set) var reading = [PlannedReading]()
+    package var today: [StudyTask] {
+        reading.compactMap { item in
+            plan.targets[item.path].map { StudyTask(path: $0, article: item, minutes: item.minutes ?? 0, reason: item.reason) }
+        } + selected.map(StudyTask.init(point:))
+    }
     package internal(set) var relatedTasks = [String: [StudyLink]]()
     var linkChoices = [String: [StudyLink]]()
     package internal(set) var deferred = 0
@@ -67,6 +72,7 @@ package struct Learning: Sendable {
     package var planned: Int {
         selected.reduce(0) { $0 + $1.minutes } + reading.reduce(0) { $0 + ($1.minutes ?? 0) }
     }
+    package var remainingMinutes: Int { max(0, budget - spent - planned) }
     package let plan: ReadingPlan
     package let paths: Set<String>
 
@@ -216,6 +222,28 @@ package struct Learning: Sendable {
 }
 
 extension Index {
+    package func excerpt(_ task: StudyTask, readingLine: Int?) throws -> (path: String, line: Int?, text: String) {
+        let summaries = ["TL;DR", "摘要", "核心理解", "概述", "Abstract"]
+        let source: (path: String, line: Int?, text: String)
+        if let point = task.point {
+            source = try excerpt(point)
+        } else {
+            let note = try document(task.path).note
+            let section = readingLine.flatMap { note.heading(at: $0) } ?? note.headings.first {
+                summaries.contains($0.path.last ?? "")
+            }
+            source = (task.path, section?.line, try read(task.path, line: section?.line).markdown)
+        }
+        let lines = Markdown.lines(in: source.text)
+        var body = lines.dropFirst(Markdown.frontmatter(in: lines)?.bodyStart ?? 0).drop(while: \.isEmpty)
+        if let heading = body.first?.wholeMatch(of: /(#{1,6})\s+(.+?)\s*/),
+           heading.1.count == 1 || summaries.contains(String(heading.2)) {
+            body = body.dropFirst()
+        }
+        let text = body.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (source.path, source.line, String(text.prefix(600)))
+    }
+
     package func coreText(_ point: StudyPoint) throws -> String {
         try excerpt(point, followAnswer: false).text
     }

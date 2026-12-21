@@ -50,11 +50,11 @@ package struct ReadingPlan: Sendable {
         package var id: String { candidateID ?? path }
         package var area: StudyArea = .personal
 
-        func candidate(in preview: Learning?) -> StudyCandidate? {
+        func candidate(in preview: Learning?) -> StudyTask? {
             guard let candidateID, let preview else { return nil }
             if let candidate = preview.candidates.first(where: { $0.id == candidateID }) { return candidate }
             guard relatedTo != nil, let point = preview.points[candidateID] else { return nil }
-            return StudyCandidate(path: point.path, point: point,
+            return StudyTask(path: point.path, point: point,
                                   minutes: point.block == nil ? preview.readingMinutes(point.path) : 5, reason: "关联学习")
         }
     }

@@ -221,7 +221,7 @@ private struct CardButton: View {
                     }
                 }
                 Divider()
-                StudyRow(point: selected ?? point, model: today, browser: browser)
+                StudyRow(task: StudyTask(point: selected ?? point), model: today, browser: browser)
             }
             .padding().frame(width: 428)
             .onChange(of: browser.path) { showing = false }

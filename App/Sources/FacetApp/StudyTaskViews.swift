@@ -30,7 +30,7 @@ struct StudyTag: View {
     var body: some View {
         let (name, color) = tag
         Text(verbatim: name)
-            .font(.callout.weight(.regular))
+            .interfaceFont(.callout).fontWeight(.regular)
             .foregroundStyle(color.mix(with: .primary, by: 0.35))
             .padding(.horizontal, 6).padding(.vertical, 1)
             .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
@@ -53,7 +53,7 @@ struct RelatedTaskButton: View {
             } else if let first = related.first {
                 let extra = related.count == 1 ? "" : " 等 \(related.count) 项"
                 Button("关联 " + first.title + extra, systemImage: "link") { model.relatedSource = source }
-                    .lineLimit(1).buttonStyle(.borderless).pointerStyle(.link).font(.callout)
+                    .lineLimit(1).buttonStyle(.borderless).pointerStyle(.link).interfaceFont(.callout)
                     .help(related.map(\.title).joined(separator: "、"))
             }
         }
@@ -70,10 +70,10 @@ struct RelatedTaskSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("关联任务").font(.title2.bold())
-            Text(verbatim: source.title).font(.headline).lineLimit(2)
+            Text("关联任务").interfaceFont(.title2).bold()
+            Text(verbatim: source.title).interfaceFont(.headline).lineLimit(2)
             Text("勾选这次需要一起学的内容。新选的会先加入候选，已有的只建立关联。每项单独记录进度。")
-                .font(.callout).foregroundStyle(.secondary)
+                .interfaceFont(.callout).foregroundStyle(.secondary)
             if let study = model.learning {
                 let related = study.relatedTasks[source.id] ?? []
                 let choices = study.choices(for: source.id)
@@ -92,7 +92,7 @@ struct RelatedTaskSheet: View {
                                     if on { chosen.insert(task.id) } else { chosen.remove(task.id) }
                                 })) {
                                     HStack {
-                                        Text(verbatim: task.title).lineLimit(2).help(task.path)
+                                        Text(verbatim: task.title).interfaceFont(.body).lineLimit(2).help(task.path)
                                         StudyTag(path: task.path, point: task.pointID.flatMap { study.points[$0] },
                                                  study: study, browser: browser)
                                         Spacer()
@@ -138,7 +138,7 @@ struct RelatedTaskSheet: View {
                     } catch { self.error = error.localizedDescription }
                 }.disabled(limit != nil).help(limit ?? "加入今天的待办")
             } else if let status = task.status {
-                Text(status).font(.callout).foregroundStyle(.secondary)
+                Text(status).interfaceFont(.callout).foregroundStyle(.secondary)
             }
             Button("解除关联") {
                 do {

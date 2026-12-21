@@ -89,7 +89,7 @@ struct LinkPicker: View {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField(mode.prompt, text: $query, selection: $selection)
-                    .textFieldStyle(.plain).font(.title3).focused($focused)
+                    .textFieldStyle(.plain).interfaceFont(.title3).focused($focused)
                     .onSubmit { if !loading, items.indices.contains(selected) { choose(items[selected]) } }
                 if loading { ProgressView().controlSize(.small) }
                 Button("关闭", systemImage: "xmark.circle.fill") { model.picker = nil }
@@ -111,7 +111,7 @@ struct LinkPicker: View {
                 Text(footer)
                 Spacer()
                 Text("↑ ↓ 选择     ↩ 打开     esc 关闭")
-            }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 8)
+            }.interfaceFont(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 8)
         }
         .task(id: [mode.rawValue, term, String(model.revision), model.path ?? ""]) { await search() }
         .onAppear {
@@ -143,10 +143,10 @@ struct LinkPicker: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 highlight(item.title).fontWeight(.medium).lineLimit(mode == .outline ? 2 : 1)
                                 if let snippet = item.snippet {
-                                    highlight(snippet.replacing("\n", with: " ")).lineLimit(2).font(.callout)
+                                    highlight(snippet.replacing("\n", with: " ")).lineLimit(2).interfaceFont(.callout)
                                 }
                                 if !item.detail.isEmpty {
-                                    Text(item.detail).font(.caption).foregroundStyle(.secondary)
+                                    Text(item.detail).interfaceFont(.caption).foregroundStyle(.secondary)
                                         .lineLimit(1).truncationMode(.middle)
                                 }
                             }
@@ -192,7 +192,7 @@ struct LinkPicker: View {
         var value = AttributedString(string)
         if !term.isEmpty, let match = value.range(of: term, options: .caseInsensitive) {
             value[match].foregroundColor = accent
-            value[match].font = .body.bold()
+            value[match].inlinePresentationIntent = .stronglyEmphasized
         }
         return Text(value)
     }

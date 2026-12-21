@@ -61,7 +61,7 @@ final class HtmlBlockRenderer: NSObject, WKNavigationDelegate {
         let vars = """
         --link-color: \(theme.accent.cssRGBA); --border-color: \(mix(c * 0.24)); --code-bg: \(theme.codeBackground.cssRGBA);
         --blockquote-border: \(theme.blockquoteBar.cssRGBA); --text-muted: \(theme.mutedColor.cssRGBA);
-        --pm-code-font: "SF Mono", Menlo, Monaco, Consolas, monospace;
+        --pm-code-font: \(theme.cssCodeFamily);
         """
         return Style(vars: vars, fontFamily: theme.cssFontFamily, fontSize: theme.baseSize,
                      lineHeight: theme.lineHeight, color: theme.textColor.cssRGBA)

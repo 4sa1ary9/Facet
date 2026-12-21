@@ -46,7 +46,7 @@ extension WorkspaceView {
             if let drag, contentFrame.contains(drag) {
                 let right = drag.x >= contentFrame.midX
                 Text(right ? "在右侧分屏" : "在左侧分屏")
-                    .font(.headline).padding(12).background(.regularMaterial, in: Capsule())
+                    .interfaceFont(.headline).padding(12).background(.regularMaterial, in: Capsule())
                     .frame(width: contentFrame.width / 2 - 16, height: contentFrame.height - 16)
                     .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                     .overlay { RoundedRectangle(cornerRadius: 12).stroke(.tint, lineWidth: 2) }
@@ -186,7 +186,7 @@ extension WorkspaceView {
                         PaperComparison(paper: paper, tab: tab, model: model)
                     }
                 }
-                .font(.callout).foregroundStyle(.secondary)
+                .interfaceFont(.callout).foregroundStyle(.secondary)
                 .padding(.horizontal, 20)
                 .workspaceHeader()
                 if let pdf = tab.pdf {
@@ -210,12 +210,7 @@ extension WorkspaceView {
     }
 
     private func applyStyle(_ editor: EditorController) {
-        let style = model.reading
-        let palette = themes.active.palette
-        editor.setReadingStyle(size: CGFloat(style.size), lineHeight: style.lineHeight,
-            paragraphSpacing: CGFloat(style.paragraphSpacing),
-            width: style.width == 0 ? .greatestFiniteMagnitude : CGFloat(style.width),
-            families: style.songti ? ["Songti SC"] : [], colors: palette.colors, syntax: palette.syntax)
+        model.reading.apply(to: editor, theme: themes.active)
     }
 }
 

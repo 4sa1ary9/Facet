@@ -73,7 +73,7 @@ struct WorkspaceLayout<Controls: View, Tabs: View, Sidebar: View, Detail: View>:
 
 extension View {
     func workspaceTab(background: some ShapeStyle) -> some View {
-        font(.body)
+        interfaceFont(.body)
             .padding(.horizontal, 9).frame(height: 28)
             .background(background, in: RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle()).pointerStyle(.link)

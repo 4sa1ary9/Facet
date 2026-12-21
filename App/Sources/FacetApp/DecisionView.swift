@@ -16,7 +16,7 @@ struct DecisionView: View {
     var body: some View {
         let state = model.inbox.reviews[record.path]
         VStack(alignment: .leading, spacing: 16) {
-            Text(Copy.review).font(.headline)
+            Text(Copy.review).interfaceFont(.headline)
             let fields = VStack(alignment: .leading, spacing: 12) {
                 field(Copy.options, record["options"])
                 field(Copy.conclusion, state?.conclusion ?? record.title)
@@ -62,7 +62,7 @@ struct DecisionView: View {
 
     private func labeled(_ label: String, @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(label).interfaceFont(.caption).foregroundStyle(.secondary)
             content()
         }
     }
@@ -70,7 +70,7 @@ struct DecisionView: View {
     @ViewBuilder private func field(_ label: String, _ value: String?) -> some View {
         if let value, !value.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                Text(label).font(.caption).foregroundStyle(.secondary)
+                Text(label).interfaceFont(.caption).foregroundStyle(.secondary)
                 Text(value)
             }
         }

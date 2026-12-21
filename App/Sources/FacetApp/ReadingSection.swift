@@ -14,13 +14,13 @@ struct MaterialSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(request.finish ? (request.pointID == nil ? "读完并确认知识点" : "确认学过的知识点") : "设为参考资料").font(.title3.bold())
-            Text(verbatim: browser.notes[request.id]?.title ?? request.id).font(.headline).lineLimit(2).help(request.id)
+            Text(request.finish ? (request.pointID == nil ? "读完并确认知识点" : "确认学过的知识点") : "设为参考资料").interfaceFont(.title3).bold()
+            Text(verbatim: browser.notes[request.id]?.title ?? request.id).interfaceFont(.headline).lineLimit(2).help(request.id)
             if request.finish && request.pointID == nil {
-                Text("只勾选这次确实学会的知识点。已加入今日待办的其他任务请分别完成。").font(.callout).foregroundStyle(.secondary)
+                Text("只勾选这次确实学会的知识点。已加入今日待办的其他任务请分别完成。").interfaceFont(.callout).foregroundStyle(.secondary)
             } else if !request.finish {
                 Text("学到所选知识点时，可从「参考资料」打开这篇笔记。不会加入候选或待办。")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .interfaceFont(.callout).foregroundStyle(.secondary)
             }
             TextField("在全部知识点中搜索标题、库或路径", text: $search).textFieldStyle(.roundedBorder)
             if let study = model.learning {
@@ -36,10 +36,10 @@ struct MaterialSheet: View {
                     })) {
                         VStack(alignment: .leading) {
                             HStack {
-                                Text(verbatim: point.title).lineLimit(1)
+                                Text(verbatim: point.title).interfaceFont(.body).lineLimit(1)
                                 StudyTag(path: point.path, point: point, study: study, browser: browser)
                             }
-                            Text(point.path).font(.caption).foregroundStyle(.secondary)
+                            Text(point.path).interfaceFont(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }.overlay {
@@ -55,7 +55,7 @@ struct MaterialSheet: View {
                     TextField("选填", text: $duration).frame(width: 56)
                         .accessibilityLabel("本次用时，分钟，选填")
                     Text("分钟")
-                    Text("用于估算以后同类任务的时间").font(.callout).foregroundStyle(.secondary)
+                    Text("用于估算以后同类任务的时间").interfaceFont(.callout).foregroundStyle(.secondary)
                 }
             }
             if let error { Text(error).foregroundStyle(.red) }
@@ -118,7 +118,7 @@ struct ReadingSection: View {
                         Text("读完文章、学完知识点或完成复习后，记录会显示在这里。").foregroundStyle(.secondary)
                     }
                     ForEach(dates.sorted(by: >), id: \.self) { date in
-                        Text(date).font(.headline)
+                        Text(date).interfaceFont(.headline)
                         ForEach((study.readingHistory[date] ?? []).sorted(), id: \.self) { file in
                             if let path = study.plan.targets[file] {
                                 HStack {
@@ -161,7 +161,7 @@ struct ReadingSection: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("今日待办").font(.title3.weight(.semibold))
+                        Text("今日待办").interfaceFont(.title3).fontWeight(.semibold)
                         let count = tasks.count + pending
                         if count > 0 {
                             Text(single.map { "\($0.rawValue) \(count) 项" } ?? "\(count) 项")
@@ -170,7 +170,7 @@ struct ReadingSection: View {
                     }
                     .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
                     if let study = model.learning, let summary = studySummary(study) {
-                        Text(summary).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                        Text(summary).interfaceFont(.callout).foregroundStyle(.secondary).monospacedDigit()
                     }
                 }
                 Spacer(minLength: 0)
@@ -211,8 +211,8 @@ struct ReadingSection: View {
         VStack(alignment: .leading, spacing: 6) {
             if let title {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(title).font(.headline)
-                    Text(detail).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                    Text(title).interfaceFont(.headline)
+                    Text(detail).interfaceFont(.callout).foregroundStyle(.secondary).monospacedDigit()
                 }
                 .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
             }
@@ -230,7 +230,7 @@ struct ReadingSection: View {
                         Button(row.text) { browser.open(path, line: target.line) }.buttonStyle(.borderless)
                     } else { Text(verbatim: row.text) }
                     if !row.notes.isEmpty {
-                        Text(verbatim: row.notes.joined(separator: "\n")).font(.callout).foregroundStyle(.secondary)
+                        Text(verbatim: row.notes.joined(separator: "\n")).interfaceFont(.callout).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -257,7 +257,7 @@ struct ReadingSection: View {
                             StudyTag(path: target, study: study, browser: browser)
                         }
                         Text(readingDetail(item, target: target))
-                            .foregroundStyle(.secondary).font(.callout).lineLimit(1).truncationMode(.middle)
+                            .foregroundStyle(.secondary).interfaceFont(.callout).lineLimit(1).truncationMode(.middle)
                     } else { Text(item.path).lineLimit(2).help(item.path) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if let target {
@@ -407,10 +407,10 @@ struct StudyRow: View {
                 if point?.due == nil {
                     Button("完成", systemImage: "circle") {
                         model.presentMaterial(task.path, browser: browser, finish: true, pointID: point?.id)
-                    }.labelStyle(.iconOnly).font(.title3).frame(width: 18).pointerStyle(.link)
+                    }.labelStyle(.iconOnly).interfaceFont(.title3).frame(width: 18).pointerStyle(.link)
                         .help(point == nil ? "读完并确认知识点" : "学完并确认知识点")
                 } else {
-                    Image(systemName: "arrow.clockwise").font(.title3).frame(width: 18).foregroundStyle(.secondary)
+                    Image(systemName: "arrow.clockwise").interfaceFont(.title3).frame(width: 18).foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -428,7 +428,7 @@ struct StudyRow: View {
                         if let study = model.learning {
                             RelatedTaskButton(source: study.link(task.path, point: point), model: model)
                         }
-                    }.font(.callout).foregroundStyle(.secondary)
+                    }.interfaceFont(.callout).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 let disclosure = answer == nil ? "展开学习重点" : "收起学习重点"
                 Button(action: togglePreview) {
@@ -443,12 +443,12 @@ struct StudyRow: View {
             }
             Group {
                 if task.article != nil, point?.due != nil {
-                    Text("评分后同时完成阅读安排").font(.caption).foregroundStyle(.secondary)
+                    Text("评分后同时完成阅读安排").interfaceFont(.caption).foregroundStyle(.secondary)
                 }
                 if let advice { Text(verbatim: advice.question) }
                 if let answer {
                     VStack(alignment: .leading, spacing: 12) {
-                        Label("学习重点", systemImage: "text.book.closed").font(.headline)
+                        Label("学习重点", systemImage: "text.book.closed").interfaceFont(.headline)
                         if let advice {
                             ForEach(advice.keyPoints.indices, id: \.self) { i in
                                 Text(verbatim: "• " + advice.keyPoints[i]).fontWeight(.medium)
@@ -530,17 +530,18 @@ struct StudyPreview: NSViewRepresentable {
     }
 
     func updateNSView(_ view: PreviewHost, context: Context) {
-        guard view.theme != themes.active else { return }
+        let style = browser.reading
+        guard view.theme != themes.active || view.style != style else { return }
         view.theme = themes.active
-        let palette = themes.active.palette
-        context.coordinator.setReadingStyle(size: 14, lineHeight: 1.5, paragraphSpacing: 2,
-            width: .greatestFiniteMagnitude, families: [], colors: palette.colors, syntax: palette.syntax)
+        view.style = style
+        style.apply(to: context.coordinator, theme: themes.active, excerpt: true)
         view.needsLayout = true
     }
 
     final class PreviewHost: NSView {
         var editor: EditorController!
         var theme: NoteTheme?
+        var style: ReadingStyle?
         private var height: CGFloat = 80
         override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: height) }
 

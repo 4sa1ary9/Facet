@@ -19,6 +19,9 @@ public final class EditorTheme {
     public var fontFamilies: [String] {
         didSet { if fontFamilies != oldValue { fontCache.removeAll() } }
     }
+    package var codeFamily = "" {
+        didSet { if codeFamily != oldValue { fontCache.removeAll() } }
+    }
     public var foreground: NSColor
     public var accent: NSColor
     public var headingColor: NSColor
@@ -98,18 +101,13 @@ public final class EditorTheme {
     public func font(size: CGFloat, weight: Int, mono: Bool) -> NSFont {
         let key = "\(size)|\(weight)|\(mono)"
         if let f = fontCache[key] { return f }
-        let f: NSFont
-        if mono {
-            f = NSFont.monospacedSystemFont(ofSize: size, weight: weight >= 600 ? .semibold : .regular)
-        } else {
-            f = Self.cssFont(families: fontFamilies, size: size, weight: weight)
-        }
+        let f = Self.cssFont(families: mono ? [codeFamily] : fontFamilies, size: size, weight: weight, mono: mono)
         fontCache[key] = f
         return f
     }
 
-    static func cssFont(families: [String], size: CGFloat, weight: Int) -> NSFont {
-        for fam in families {
+    package static func cssFont(families: [String], size: CGFloat, weight: Int = 400, mono: Bool = false) -> NSFont {
+        for fam in families where !fam.isEmpty {
             guard let members = NSFontManager.shared.availableMembers(ofFontFamily: fam), !members.isEmpty else { continue }
             // members: [postscriptName, faceName, weight(0-15), traits]
             let upright = members.filter { (($0[3] as? UInt) ?? 0) & UInt(NSFontTraitMask.italicFontMask.rawValue) == 0 }
@@ -126,7 +124,8 @@ public final class EditorTheme {
             }
             if let name = chosen, let f = NSFont(name: name, size: size) { return f }
         }
-        return NSFont.systemFont(ofSize: size, weight: weight >= 600 ? .semibold : .regular)
+        let fallback: NSFont.Weight = weight >= 600 ? .semibold : .regular
+        return mono ? .monospacedSystemFont(ofSize: size, weight: fallback) : .systemFont(ofSize: size, weight: fallback)
     }
 
     /// NSFontManager weight (0-15) -> CSS weight.

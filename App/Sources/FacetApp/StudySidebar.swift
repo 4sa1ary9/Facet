@@ -173,7 +173,7 @@ private struct NoteButton: View {
         Button { browser.resume(note.path) } label: {
             let pinned = browser.focusOnly && browser.favorites.contains(note.path)
             Label(browser.papers.first(where: { $0.path == note.path })?.title ?? note.title,
-                  systemImage: pinned ? "star.fill" : "doc.text").lineLimit(2)
+                  systemImage: pinned ? "star.fill" : "doc.text").interfaceFont(.body).lineLimit(2)
         }.buttonStyle(.plain).help(note.path)
         .contextMenu {
             FavoriteButton(browser: browser, id: note.path)
@@ -194,7 +194,8 @@ private struct CardButton: View {
         let pinned = browser.focusOnly && (browser.favorites.contains(point.id) ||
             (point.block == nil && browser.favorites.contains(point.path)))
         Button { showing.toggle() } label: {
-            Label(point.title, systemImage: pinned ? "star.fill" : point.due == nil ? "rectangle.stack" : "arrow.clockwise").lineLimit(2)
+            Label(point.title, systemImage: pinned ? "star.fill" : point.due == nil ? "rectangle.stack" : "arrow.clockwise")
+                .interfaceFont(.body).lineLimit(2)
         }
         .buttonStyle(.plain).help(point.path)
         .contextMenu {

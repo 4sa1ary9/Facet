@@ -10,12 +10,16 @@ struct FacetApp: App {
     var body: some Scene {
         Window("Facet", id: "main") {
             WorkspaceView(model: delegate.browser, today: delegate.model)
+                .modifier(InterfaceTypography())
                 .onAppear { delegate.reopen = { openWindow(id: "main") } }
         }
         .defaultSize(width: 1160, height: 760)
         .windowToolbarStyle(.unified)
         .commands { WorkspaceCommands() }
-        Settings { SettingsView(browser: delegate.browser, today: delegate.model) }
+        Settings {
+            SettingsView(browser: delegate.browser, today: delegate.model)
+                .modifier(InterfaceTypography())
+        }
     }
 }
 
@@ -133,14 +137,14 @@ struct GeneralPreferences: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Agent 与模型")
                     Text("处理投递使用 \(backend.name) · \(name.isEmpty ? "默认模型" : name)")
-                        .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                        .interfaceFont(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                 }
             }
             VStack(alignment: .leading, spacing: 4) {
                 Toggle(isOn: $automatic) {
                     Text(Copy.automatic).frame(maxWidth: .infinity, alignment: .leading)
                 }.onChange(of: automatic) { model.tick() }
-                Text(Copy.automaticNote).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(Copy.automaticNote).interfaceFont(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .toggleStyle(.switch)

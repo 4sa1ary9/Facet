@@ -20,7 +20,7 @@ struct AgentChoice: View {
         .popover(isPresented: $editing) {
             let (backend, presetModel) = AgentPreferences(agent: draft.agent).choice(preset)
             VStack(alignment: .leading, spacing: 12) {
-                Text("Agent 与模型").font(.headline)
+                Text("Agent 与模型").interfaceFont(.headline)
                 LabeledContent("Agent") {
                     Picker("Agent", selection: $draft.agent) {
                         Text("跟随预设").tag(RecordAgent?.none)
@@ -34,7 +34,7 @@ struct AgentChoice: View {
                     )).textFieldStyle(.roundedBorder)
                 }
                 Text("模型 ID 对所有使用 \(backend.name) 的预设生效。留空使用预设或 CLI 默认值。")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .interfaceFont(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if model.session != nil || !model.conversation.isEmpty || model.pending != nil {
                     Text("更改配置将开始新对话，并清除待确认的建议。").foregroundStyle(.secondary)
                 }
@@ -152,7 +152,7 @@ struct AgentPage: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 if let role = model.preset {
-                    Label(role.name, systemImage: role.icon).font(.title2.bold()).lineLimit(1).help(role.name)
+                    Label(role.name, systemImage: role.icon).interfaceFont(.title2).bold().lineLimit(1).help(role.name)
                 }
                 Spacer()
                 AgentChoice(model: model, preset: model.preset)
@@ -169,7 +169,7 @@ struct AgentPage: View {
                         if !role.skills.isEmpty { Text("技能  " + role.skills.joined(separator: "、")) }
                         Text("工具  " + role.tools.joined(separator: "、"))
                     }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-                }.font(.callout).foregroundStyle(.secondary)
+                }.interfaceFont(.callout).foregroundStyle(.secondary)
                 Divider()
                 ScrollViewReader { reader in
                     ScrollView {

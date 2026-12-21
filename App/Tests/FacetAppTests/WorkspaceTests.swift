@@ -7,6 +7,37 @@ import Testing
 
 @MainActor
 struct WorkspaceTests {
+    @Test func switchingFontsRestylesMarkdownWithoutEditingIt() throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: "songti")
+        var style = ReadingStyle.saved(from: defaults)
+        #expect(style.family == "Songti SC")
+
+        let editor = WorkspaceDocument().editor
+        let text = "Body\n\n`code`\n\n```\nblock\n```"
+        editor.load(text)
+        let storage = try #require(editor.textView.textStorage)
+        func family(_ word: String) -> String? {
+            let index = (text as NSString).range(of: word).location
+            return (storage.attribute(.font, at: index, effectiveRange: nil) as? NSFont)?.familyName
+        }
+        style.family = "Georgia"
+        style.codeFamily = "Menlo"
+        style.apply(to: editor, theme: .oneLight)
+        #expect(family("Body") == "Georgia")
+        #expect(family("code") == "Menlo")
+        #expect(family("block") == "Menlo")
+        style.codeFamily = "Monaco"
+        style.apply(to: editor, theme: .oneLight)
+        #expect(family("code") == "Monaco")
+        #expect(family("Body") == "Georgia")
+        #expect(editor.text == text)
+        ReadingStyle().save(to: defaults)
+        #expect(ReadingStyle.saved(from: defaults) == ReadingStyle())
+    }
+
     @Test func slotNamesAreOptionalAndDoNotHideQueueErrors() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

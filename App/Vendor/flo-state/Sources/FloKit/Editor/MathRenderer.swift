@@ -231,8 +231,18 @@ extension NSColor {
 }
 
 extension EditorTheme {
-    /// The editor font stack as CSS (`--font`).
+    private func cssFamily(_ family: String) -> String {
+        let escaped = family.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"").replacingOccurrences(of: "<", with: "\\3c ")
+        return "\"\(escaped)\""
+    }
+
     var cssFontFamily: String {
-        (fontFamilies.map { "\"\($0)\"" } + ["-apple-system", "BlinkMacSystemFont", "sans-serif"]).joined(separator: ", ")
+        (fontFamilies.map(cssFamily) + ["-apple-system", "BlinkMacSystemFont", "sans-serif"]).joined(separator: ", ")
+    }
+
+    var cssCodeFamily: String {
+        let fallback = #""SF Mono", Menlo, Monaco, Consolas, monospace"#
+        return codeFamily.isEmpty ? fallback : cssFamily(codeFamily) + ", " + fallback
     }
 }

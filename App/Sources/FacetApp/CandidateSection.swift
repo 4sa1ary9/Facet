@@ -19,7 +19,7 @@ struct CandidateSection: View {
             header
             if let notice = model.candidateNotice {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(notice).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text(notice).interfaceFont(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                     Spacer()
                     Button("关闭提示", systemImage: "xmark") { model.candidateNotice = nil }
                         .labelStyle(.iconOnly).buttonStyle(.plain)
@@ -29,7 +29,7 @@ struct CandidateSection: View {
                 addControls
             } else if !model.recommending && !model.choosingTopic && model.candidateNotice == nil {
                 Text("可以让 Agent 推荐，或从笔记中加入阅读候选。")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .interfaceFont(.callout).foregroundStyle(.secondary)
             }
             ForEach(expanded ? items : compact) { row($0) }
             if compact.count < items.count {
@@ -49,7 +49,7 @@ struct CandidateSection: View {
             model.send(role, browser: browser, instruction: topic, next: model.choosingTopic && model.tomorrow)
         }
         HStack {
-            Text("候选区").font(.headline)
+            Text("候选区").interfaceFont(.headline)
             Text(study.candidates.count, format: .number).foregroundStyle(.secondary).monospacedDigit()
             Spacer()
             if role != nil {
@@ -99,7 +99,7 @@ struct CandidateSection: View {
         let recommended = items.filter(\.recommended)
         HStack {
             Text("\(chosen.isEmpty ? "共" : "已选") \(selection.count) 项 · \(minutes) 分钟")
-                .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                .interfaceFont(.callout).foregroundStyle(.secondary).monospacedDigit()
             Spacer(minLength: 4)
             if !chosen.isEmpty {
                 Button("清空勾选") { model.checkedCandidates.removeAll() }.buttonStyle(.borderless)
@@ -111,7 +111,7 @@ struct CandidateSection: View {
             }
             .buttonStyle(.borderedProminent).disabled(limit != nil)
         }
-        if let limit { Text(limit).font(.callout).foregroundStyle(chosen.isEmpty ? Color.secondary : .orange) }
+        if let limit { Text(limit).interfaceFont(.callout).foregroundStyle(chosen.isEmpty ? Color.secondary : .orange) }
     }
 
     private func row(_ item: StudyTask) -> some View {
@@ -139,20 +139,20 @@ struct CandidateSection: View {
                     StudyTag(path: item.path, point: item.point, study: study, browser: browser)
                     Spacer(minLength: 0)
                     if item.recommended {
-                        Image(systemName: "star.fill").font(.caption).foregroundStyle(.tint)
+                        Image(systemName: "star.fill").interfaceFont(.caption).foregroundStyle(.tint)
                             .accessibilityLabel("推荐").help("当前预算内的推荐项")
                     }
                     Text("\(stage.rawValue) · \(item.minutes) 分钟")
-                        .monospacedDigit().font(.callout).foregroundStyle(.secondary).fixedSize()
+                        .monospacedDigit().interfaceFont(.callout).foregroundStyle(.secondary).fixedSize()
                     actions(item, library: library)
                 }
-                if let detail = progress(item, stage) { Text(detail).font(.callout).foregroundStyle(.secondary) }
+                if let detail = progress(item, stage) { Text(detail).interfaceFont(.callout).foregroundStyle(.secondary) }
                 RelatedTaskButton(source: study.link(item.path, point: item.point), model: model)
                 if let suggestion = item.suggestion {
-                    Text(verbatim: suggestion).lineSpacing(2).font(.callout).foregroundStyle(.secondary)
+                    Text(verbatim: suggestion).lineSpacing(2).interfaceFont(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 } else if let article = item.article, !item.unfinished && !study.plan.inProgress(item.path) {
-                    Text(verbatim: article.reason).font(.callout).foregroundStyle(.secondary)
+                    Text(verbatim: article.reason).interfaceFont(.callout).foregroundStyle(.secondary)
                 }
             }
         }

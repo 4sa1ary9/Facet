@@ -30,14 +30,14 @@ struct AgendaView: View {
 
     private var tasks: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("提醒事项", systemImage: "checklist").font(.headline)
+            Label("提醒事项", systemImage: "checklist").interfaceFont(.headline)
             if reminders.isEmpty {
                 Text(request == nil ? "没有到期的待办" : "正在读取…").foregroundStyle(.secondary)
             } else {
                 ForEach(reminders) { item in
                     HStack {
                         Button { finish(item) } label: {
-                            Image(systemName: "circle").font(.title3)
+                            Image(systemName: "circle").interfaceFont(.title3)
                         }.buttonStyle(.borderless).pointerStyle(.link).accessibilityLabel("完成" + item.title)
                         Text(item.title).lineLimit(2).help(item.title)
                         Spacer()
@@ -55,7 +55,7 @@ struct AgendaView: View {
 
     private func schedule(_ events: [EKEvent]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("日程", systemImage: "calendar").font(.headline)
+            Label("日程", systemImage: "calendar").interfaceFont(.headline)
             if events.isEmpty { Text("今天没有日程").foregroundStyle(.secondary) }
             else {
                 ForEach(events, id: \.self) { event in
@@ -78,7 +78,7 @@ struct AgendaView: View {
         let name = type == .event ? "日历" : "提醒事项"
         return HStack {
             Label(type == .event ? "日程" : "提醒事项", systemImage: type == .event ? "calendar" : "checklist")
-                .font(.headline)
+                .interfaceFont(.headline)
             Spacer()
             if status == .notDetermined || status == .writeOnly {
                 Button("允许访问") {

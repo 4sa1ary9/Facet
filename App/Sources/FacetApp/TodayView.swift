@@ -66,7 +66,7 @@ struct TodayView: View {
     private var header: some View {
         HStack(spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(now, format: .dateTime.month().day()).font(.title2.weight(.semibold))
+                Text(now, format: .dateTime.month().day()).interfaceFont(.title2).fontWeight(.semibold)
                 Text(now, format: .dateTime.weekday(.wide)).foregroundStyle(.secondary)
             }
             .environment(\.locale, Locale(identifier: "zh_CN"))
@@ -93,7 +93,7 @@ struct TodayView: View {
         AgendaView(now: now).dashboardCard()
         ForEach(sections, id: \.0) { title, items in
             VStack(alignment: .leading, spacing: 8) {
-                Text(title).font(.headline)
+                Text(title).interfaceFont(.headline)
                 ForEach(items) { row in
                     TodayRow(row: row)
                         .contentShape(Rectangle())
@@ -121,15 +121,15 @@ struct TodayView: View {
                 ForEach(recent, id: \.path) { item in
                     Button { browser.resume(item.path) } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "doc.text").font(.title3).foregroundStyle(.secondary)
+                            Image(systemName: "doc.text").interfaceFont(.title3).foregroundStyle(.secondary)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(item.title).fontWeight(.medium).lineLimit(1)
-                                Text(item.path).font(.caption).foregroundStyle(.secondary)
+                                Text(item.path).interfaceFont(.caption).foregroundStyle(.secondary)
                                     .lineLimit(1).truncationMode(.middle)
                             }
                             Spacer()
                             if let line = browser.readingLines[item.path] {
-                                Text("第 \(line + 1) 行").font(.caption).foregroundStyle(.secondary)
+                                Text("第 \(line + 1) 行").interfaceFont(.caption).foregroundStyle(.secondary)
                             }
                         }.padding(.vertical, 6).contentShape(Rectangle())
                     }.buttonStyle(RecentButton()).pointerStyle(.link).help(item.path)
@@ -215,10 +215,10 @@ private struct TodayRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(row.title).lineLimit(1).help(row.title)
                 if !row.subtitle.isEmpty {
-                    Text(row.subtitle).font(.callout).foregroundStyle(.secondary)
+                    Text(row.subtitle).interfaceFont(.callout).foregroundStyle(.secondary)
                         .lineLimit(row.failed ? 2 : 1).help(row.subtitle)
                 }
-                if row.failed { Text(Copy.retry).font(.caption).foregroundStyle(.secondary) }
+                if row.failed { Text(Copy.retry).interfaceFont(.caption).foregroundStyle(.secondary) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if row.busy { ProgressView().controlSize(.small).accessibilityLabel(Copy.working) }

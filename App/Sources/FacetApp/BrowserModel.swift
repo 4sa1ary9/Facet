@@ -136,8 +136,8 @@ final class BrowserModel {
     private var recentKey: String { "recent:" + root.path }
     private var readingKey: String { "reading:" + root.path }
     private var pdfKey: String { "pdfPages:" + root.path }
-    var reading = ReadingStyle.saved() {
-        didSet { if reading != oldValue { reading.save() } }
+    var reading: ReadingStyle {
+        didSet { if reading != oldValue { reading.save(to: defaults) } }
     }
 
     func resizeText(by step: Int) {
@@ -307,6 +307,7 @@ final class BrowserModel {
     init(root: URL, databaseURL: URL? = nil, defaults: UserDefaults = .standard) {
         self.databaseURL = databaseURL
         self.defaults = defaults
+        reading = .saved(from: defaults)
         self.root = root.standardizedFileURL.resolvingSymlinksInPath()
         let home = WorkspaceDocument()
         let first = WorkspaceTab(home)

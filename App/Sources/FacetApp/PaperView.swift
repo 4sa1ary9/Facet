@@ -85,8 +85,8 @@ private struct PaperOption: View {
                 if selected {
                     Image(systemName: "checkmark").fontWeight(.semibold)
                 } else if missing {
-                    if hovering { Text(hint).font(.callout) }
-                    else if writable { Image(systemName: "plus").font(.caption) }
+                    if hovering { Text(hint).interfaceFont(.callout) }
+                    else if writable { Image(systemName: "plus").interfaceFont(.caption) }
                 }
             }
             .foregroundStyle(missing ? Color.secondary : selected ? Color.accentColor : Color.primary)

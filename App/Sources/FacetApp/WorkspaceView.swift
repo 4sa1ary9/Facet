@@ -48,10 +48,13 @@ struct WorkspaceView: View {
             }.menuStyle(.borderlessButton).fixedSize()
             Spacer(minLength: 0)
             Toggle(isOn: Binding(get: { model.focusOnly }, set: { model.focusOnly = $0 })) {
-                Label("专注区", systemImage: "scope")
-                    .workspaceTab(background: model.focusOnly ? themes.active.palette.accent.opacity(0.18) : Color.primary.opacity(0.08))
+                ViewThatFits(in: .horizontal) {
+                    Label("专注区", systemImage: "scope")
+                    Label("专注区", systemImage: "scope").labelStyle(.iconOnly)
+                }
+                .workspaceTab(background: model.focusOnly ? themes.active.palette.accent.opacity(0.18) : Color.primary.opacity(0.08))
             }
-            .toggleStyle(.button).buttonStyle(.plain).fixedSize()
+            .toggleStyle(.button).buttonStyle(.plain)
             .help("只看专注区和今日待办")
         }
         .padding(.leading, 14)
@@ -61,7 +64,7 @@ struct WorkspaceView: View {
         VStack(spacing: 0) {
             if model.agentPage {
                 List(today.presets, selection: Binding(get: { today.presetID }, set: today.selectPreset)) { role in
-                    Label(role.name, systemImage: role.icon).pointerStyle(.link).tag(role.id)
+                    Label(role.name, systemImage: role.icon).interfaceFont(.body).pointerStyle(.link).tag(role.id)
                 }
                 .disabled(today.busy)
                 Button("重新加载预设") { today.loadPresets() }.pointerStyle(.link).disabled(today.busy).padding()
@@ -431,12 +434,12 @@ private struct NoteList: View {
     private func entry(_ name: String, expanded: Bool? = nil, @ViewBuilder icon: () -> some View) -> some View {
         HStack(spacing: Self.gap) {
             Image(systemName: expanded == true ? "chevron.down" : "chevron.right")
-                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                .interfaceFont(.caption).fontWeight(.semibold).foregroundStyle(.secondary)
                 .opacity(expanded == nil ? 0 : 1).frame(width: Self.iconWidth).accessibilityHidden(true)
             icon().lineLimit(1).minimumScaleFactor(0.75)
                 .frame(width: Self.iconWidth, height: Self.iconWidth, alignment: .leading)
                 .accessibilityHidden(true)
-            Text(name).fontWeight(expanded == nil ? .regular : .medium)
+            Text(name).interfaceFont(.body).fontWeight(expanded == nil ? .regular : .medium)
                 .lineLimit(1).truncationMode(.middle)
         }
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())

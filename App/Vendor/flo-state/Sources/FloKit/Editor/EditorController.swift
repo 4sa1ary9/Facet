@@ -284,10 +284,10 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
 
     @MainActor
     package func setReadingStyle(size: CGFloat, lineHeight: CGFloat, paragraphSpacing: CGFloat, width: CGFloat,
-                                 families: [String], colors: ThemeTokens, syntax: [String: NSColor]) {
+                                 families: [String], codeFamily: String, colors: ThemeTokens, syntax: [String: NSColor]) {
         let widthChanged = theme.maxTextWidth != width
         let reflow = widthChanged || theme.baseSize != size || theme.lineHeight != lineHeight
-            || theme.paragraphSpacing != paragraphSpacing || theme.fontFamilies != families
+            || theme.paragraphSpacing != paragraphSpacing || theme.fontFamilies != families || theme.codeFamily != codeFamily
         // 跟随系统切换深浅色时，不结束正在编辑的单元格。
         if reflow, (textView.window?.firstResponder as? CellEditor)?.hasMarkedText() != true {
             commitTableCell()
@@ -295,6 +295,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         let anchor = scrollAnchor()
         theme.maxTextWidth = width
         theme.fontFamilies = families
+        theme.codeFamily = codeFamily
         theme.baseSize = size
         theme.lineHeight = lineHeight
         theme.paragraphSpacing = paragraphSpacing

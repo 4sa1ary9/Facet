@@ -58,7 +58,7 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
         --bg-base: \(bg.withAlphaComponent(1).cssRGBA); --fg-base: \(fg.withAlphaComponent(1).cssRGBA); --contrast: \(c);
         --accent: \(theme.accent.cssRGBA); --border-color: \(mix(c * 0.24)); --surface-subtle: \(mix(c * 0.18));
         --surface-card: \(dark ? mix(c * 0.16) : "transparent"); --text-primary: \(fg.cssRGBA); --text-secondary: \(mix(0.8));
-        --mono-font: "SF Mono", Menlo, Monaco, Consolas, monospace; --code-bg: \(theme.codeBackground.cssRGBA);
+        --mono-font: \(theme.cssCodeFamily); --code-bg: \(theme.codeBackground.cssRGBA);
         --pm-code-background-color: \(theme.codeBackground.cssRGBA);
         """
         return PageStyle(vars: vars, fontFamily: theme.cssFontFamily, fontSize: theme.baseSize, dark: dark)

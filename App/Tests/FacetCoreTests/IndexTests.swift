@@ -11,6 +11,26 @@ private let skeleton = "cv-crack/wiki/segmentation/骨架化.md"
 
 @Suite(.serialized)
 struct IndexTests {
+    @Test func paperCreationRespectsLibraryBoundariesAndConcurrentEdits() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let paper = try #require(index.papers.first { $0.path == "cv-crack/notes/thin/note.md" })
+            let note = try index.fileURL(for: paper.path)
+            let target = note.deletingLastPathComponent().appendingPathComponent("understanding.md")
+            try Data("已有内容".utf8).write(to: target)
+            #expect(throws: (any Error).self) {
+                try index.workspace.createPaperFile(.understanding, for: paper, beside: note, data: Data())
+            }
+            #expect(try String(contentsOf: target, encoding: .utf8) == "已有内容")
+            let config = root.appendingPathComponent("computer-vision/facet.yaml")
+            try "facet: 1\nid: cv-crack\nlayers:\n  raw: {path: notes}\n".write(to: config, atomically: true, encoding: .utf8)
+            #expect(throws: FacetError.self) {
+                try Workspace(root).createPaperFile(.original, for: paper, beside: note, data: Data())
+            }
+            #expect(!FileManager.default.fileExists(atPath: note.deletingLastPathComponent().appendingPathComponent("paper.md").path))
+        }
+    }
+
     @Test func sidebarDestinations() throws {
         try withWorkspace { root, _ in
             let workspace = try Workspace(root)

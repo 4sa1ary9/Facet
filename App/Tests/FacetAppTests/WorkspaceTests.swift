@@ -262,6 +262,82 @@ extension WorkspaceTests {
 }
 
 extension WorkspaceTests {
+    @Test func paperPartsShareOneTabAndKeepSeparateDrafts() async throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
+        let root = base.appendingPathComponent("Knowledge")
+        let folder = root.appendingPathComponent("cv/notes/QuickSSM")
+        let note = folder.appendingPathComponent("note.md")
+        let original = folder.appendingPathComponent("paper.md")
+        let understanding = folder.appendingPathComponent("understanding.md")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        try Data("# QuickSSM".utf8).write(to: note)
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        let paper = try #require(browser.papers.first)
+        try #require(browser.open(paper.path))
+        let tab = browser.activeTab
+        let draft = browser.active
+        draft.editor.textView.insertText("草稿", replacementRange: NSRange(location: 0, length: 0))
+        try browser.createPart(.original, in: tab)
+        while browser.refreshing { await Task.yield() }
+        #expect(browser.activeTab === tab && browser.file == original && browser.title == paper.title)
+        #expect(tab.modified && !browser.modified && browser.editor.text.isEmpty)
+        browser.editor.textView.insertText("原文", replacementRange: NSRange(location: 0, length: 0))
+        browser.save()
+        #expect(try String(contentsOf: original, encoding: .utf8) == "原文")
+        #expect(try String(contentsOf: note, encoding: .utf8) == "# QuickSSM")
+        try browser.createPart(.understanding, in: tab)
+        while browser.refreshing { await Task.yield() }
+        #expect(browser.activeTab === tab && browser.file == understanding && browser.title == paper.title)
+        #expect(throws: FacetError.self) { try browser.createPart(.original, in: tab) }
+        #expect(try String(contentsOf: original, encoding: .utf8) == "原文")
+        #expect(throws: FacetError.self) { try browser.createPart(.pdf, in: tab, importing: note) }
+        #expect(!fm.fileExists(atPath: folder.appendingPathComponent("paper.pdf").path))
+        let file = base.appendingPathComponent("附件.pdf")
+        let pdf = PDFDocument()
+        pdf.insert(PDFPage(), at: 0)
+        pdf.insert(PDFPage(), at: 1)
+        try #require(pdf.write(to: file))
+        try browser.createPart(.pdf, in: tab, importing: file)
+        while browser.refreshing { await Task.yield() }
+        #expect(browser.activeTab === tab && browser.title == paper.title && browser.tabs.count == 2)
+        #expect(browser.active.pdf?.pageCount == 2 && browser.readingTarget == paper.path)
+        #expect(try Data(contentsOf: file) == Data(contentsOf: folder.appendingPathComponent("paper.pdf")))
+        browser.active.page = 2
+        browser.navigate(backwards: true)
+        #expect(browser.file == understanding && browser.activeTab === tab)
+        browser.navigate(backwards: false)
+        #expect(browser.active.page == 2 && browser.activeTab === tab)
+        browser.open(paper.path)
+        #expect(browser.active === draft && browser.editor.text == "草稿# QuickSSM")
+        browser.save()
+        let originalPath = try #require(browser.papers.first?.original)
+        browser.openBeside(originalPath)
+        #expect(browser.tabs.count == 3 && browser.left === draft && browser.right?.file == original)
+        let comparison = browser.activeTab
+        browser.selectPart(originalPath, in: tab)
+        #expect(browser.activeTab === tab && browser.left.file == original && browser.right === draft)
+        browser.selectPart(paper.path, in: tab)
+        #expect(browser.left === draft && browser.right?.file == original)
+        browser.activate(comparison.current)
+        browser.close(browser.active)
+        #expect(browser.activeTab === tab && browser.tabs.count == 2)
+
+        let renamed = folder.appendingPathComponent("单独保留.md")
+        try fm.moveItem(at: understanding, to: renamed)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        #expect(browser.activeTab === tab && browser.tabs.contains { $0.current.file == renamed })
+    }
+
     @Test func paperNavigationPreservesPageAndDraft() async throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -301,6 +377,7 @@ extension WorkspaceTests {
         let candidate = try #require(today.learning?.candidates.first { $0.path == paper.path })
         #expect(candidate.article != nil && today.learning?.reading.isEmpty == true)
         let note = browser.active
+        let paperTab = browser.activeTab
         note.editor.textView.insertText("草稿", replacementRange: NSRange(location: 0, length: 0))
         browser.follow(.wiki("@sources/raw/原文.pdf#page=3"), from: paper.path)
         let pdfTab = browser.active
@@ -335,11 +412,14 @@ extension WorkspaceTests {
         let other = try #require(browser.papers.first { $0.path != paper.path })
         let pdfPath = try #require(pdfTab.path)
         browser.open(other.path)
+        let otherTab = browser.activeTab
         browser.open(pdfPath)
-        #expect(browser.readingTarget == other.path)
+        #expect(browser.readingTarget == other.path && browser.activeTab === otherTab)
+        browser.active.page = 1
         browser.open(paper.path)
         browser.open(pdfPath)
-        #expect(browser.readingTarget == paper.path)
+        #expect(browser.readingTarget == paper.path && browser.activeTab === paperTab)
+        #expect(browser.active.page == 3 && otherTab.current.page == 1)
         pdfTab.page = 2
         browser.close(pdfTab)
         let reopened = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
@@ -348,7 +428,8 @@ extension WorkspaceTests {
         try #require(reopened.open(pdfPath))
         #expect(reopened.active.page == 2 && reopened.readingTarget == nil)
         reopened.open(other.path)
+        let reopenedPaper = reopened.activeTab
         reopened.open(pdfPath, page: 1)
-        #expect(reopened.active.page == 1 && reopened.readingTarget == other.path)
+        #expect(reopened.active.page == 1 && reopened.readingTarget == other.path && reopened.activeTab === reopenedPaper)
     }
 }

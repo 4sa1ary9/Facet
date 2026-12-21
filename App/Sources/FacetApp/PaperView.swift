@@ -2,76 +2,133 @@ import FacetCore
 import PDFKit
 import SwiftUI
 
-struct PaperBar: View {
+struct PaperSwitcher: View {
     let paper: Paper
     let tab: WorkspaceTab
-    private var path: String? { tab.path }
+    let model: BrowserModel
+    let dismiss: () -> Void
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            options.fixedSize(horizontal: false, vertical: true)
+            ScrollView { options }
+        }
+        .padding(5)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11))
+        .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(.separator.opacity(0.6)) }
+        .shadow(color: .black.opacity(0.13), radius: 9, y: 4)
+    }
+
+    private var options: some View {
+        let writable = model.canCreatePart(of: paper)
+        return VStack(spacing: 2) {
+            ForEach(Paper.Part.allCases, id: \.self) { part in
+                let files = paper.paths(for: part)
+                if files.isEmpty {
+                    PaperOption(part: part, name: part.rawValue, selected: false, missing: true, writable: writable) {
+                        dismiss()
+                        create(part)
+                    }
+                } else {
+                    ForEach(files, id: \.self) { path in
+                        let name = files.count > 1 ? "PDF · " + (path as NSString).lastPathComponent : part.rawValue
+                        PaperOption(part: part, name: name, selected: path == tab.current.path) {
+                            dismiss()
+                            model.selectPart(path, in: tab)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func create(_ part: Paper.Part) {
+        var pdf: URL?
+        if part == .pdf {
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.pdf]
+            panel.message = "选择一份 PDF，复制到论文目录并命名为 paper.pdf。"
+            panel.prompt = "导入"
+            guard panel.runModal() == .OK else { return }
+            pdf = panel.url
+        }
+        do { try model.createPart(part, in: tab, importing: pdf) }
+        catch { model.message = error.localizedDescription }
+    }
+}
+
+private struct PaperOption: View {
+    let part: Paper.Part
+    let name: String
+    let selected: Bool
+    var missing = false
+    var writable = true
+    let action: () -> Void
+    @State private var hovering = false
+
+    private var symbol: String {
+        switch part {
+        case .note: "doc.text"
+        case .original: "text.document"
+        case .understanding: "lightbulb"
+        case .pdf: "doc.richtext"
+        }
+    }
+
+    var body: some View {
+        let hint = writable ? "点击创建" : "目录只读"
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol).frame(width: 16)
+                Text(name).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 4)
+                if selected {
+                    Image(systemName: "checkmark").fontWeight(.semibold)
+                } else if missing {
+                    if hovering { Text(hint).font(.callout) }
+                    else if writable { Image(systemName: "plus").font(.caption) }
+                }
+            }
+            .foregroundStyle(missing ? Color.secondary : selected ? Color.accentColor : Color.primary)
+            .padding(.horizontal, 9).frame(height: 29)
+            .background(.tint.opacity(selected ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 6))
+            .background(.primary.opacity(hovering ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!writable)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityHint(missing ? hint : "")
+        .onHover { hovering = $0 }
+        .pointerStyle(writable ? .link : .default)
+    }
+}
+
+struct PaperComparison: View {
+    let paper: Paper
+    let tab: WorkspaceDocument
     let model: BrowserModel
 
     var body: some View {
-        HStack(spacing: 8) {
-            link("笔记", paper.path)
-            if let original = paper.original { link("原文", original) }
-            if let understanding = paper.understanding { link("个人理解", understanding) }
-            else if let library = model.libraries.first(where: { paper.path.hasPrefix($0.id + "/") }),
-                    let file = try? model.index?.fileURL(for: paper.path), library.allowsEditing(file, workspace: model.root) {
-                Button("写理解", systemImage: "plus") {
-                    do {
+        Menu("分屏对照", systemImage: "rectangle.split.2x1") {
+            ForEach(Paper.Part.allCases, id: \.self) { part in
+                ForEach(paper.paths(for: part).filter { $0 != tab.path }, id: \.self) { target in
+                    Button(part == .pdf ? (target as NSString).lastPathComponent : part.rawValue) {
                         model.focus(tab)
-                        guard let current = try Workspace(model.root).libraries.first(where: { $0.root == library.root && $0.id == library.id }) else {
-                            throw FacetError("知识库已变化，请刷新后重试。")
-                        }
-                        let target = try current.sidebarDestination(in: file.deletingLastPathComponent(),
-                            name: "understanding.md", directory: false, workspace: model.root)
-                        try Data().write(to: target, options: .withoutOverwriting)
-                        model.openNote(target)
-                        model.refresh()
-                    } catch { model.message = error.localizedDescription }
-                }.help("在笔记旁新建 understanding.md")
-            }
-            if paper.pdfs.count == 1, let pdf = paper.pdfs.first { link("PDF", pdf) }
-            else if !paper.pdfs.isEmpty {
-                Menu("PDF") {
-                    ForEach(paper.pdfs, id: \.self) { pdf in
-                        Button((pdf as NSString).lastPathComponent) { model.focus(tab); model.open(pdf) }
+                        model.openBeside(target)
                     }
-                }.fixedSize()
-            }
-            Spacer(minLength: 0)
-            Menu("分屏对照", systemImage: "rectangle.split.2x1") {
-                if path != paper.path { Button("笔记") { compare(paper.path) } }
-                if let original = paper.original, original != path { Button("原文") { compare(original) } }
-                if let understanding = paper.understanding, understanding != path {
-                    Button("个人理解") { compare(understanding) }
-                }
-                ForEach(paper.pdfs.filter { $0 != path }, id: \.self) { pdf in
-                    Button((pdf as NSString).lastPathComponent) { compare(pdf) }
                 }
             }
-            .labelStyle(.iconOnly).menuIndicator(.hidden).fixedSize().help("在右侧分屏对照")
-            .disabled(paper.original == nil && paper.understanding == nil && paper.pdfs.isEmpty)
         }
-        .padding(.horizontal, 14)
+        .labelStyle(.iconOnly).menuIndicator(.hidden).fixedSize().help("在右侧分屏对照")
         .buttonStyle(.borderless).controlSize(.small)
-    }
-
-    private func compare(_ target: String) {
-        model.focus(tab)
-        model.openBeside(target)
-    }
-
-    private func link(_ title: String, _ target: String) -> some View {
-        Button(title) { model.focus(tab); model.open(target) }
-            .fontWeight(path == target ? .semibold : .regular)
-            .padding(.horizontal, 6).padding(.vertical, 3)
-            .background(.tint.opacity(path == target ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 5))
-            .help(target)
     }
 }
 
 struct PaperPDF: NSViewRepresentable {
     let document: PDFDocument
-    let tab: WorkspaceTab
+    let tab: WorkspaceDocument
 
     func makeNSView(context: Context) -> PDFView {
         let view = PDFView()
@@ -94,9 +151,9 @@ struct PaperPDF: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(tab) }
 
     @MainActor final class Coordinator: NSObject {
-        let tab: WorkspaceTab
+        let tab: WorkspaceDocument
         var updating = false
-        init(_ tab: WorkspaceTab) { self.tab = tab }
+        init(_ tab: WorkspaceDocument) { self.tab = tab }
 
         @objc func changed(_ event: Notification) {
             guard !updating, let view = event.object as? PDFView, let page = view.currentPage,

@@ -122,6 +122,27 @@ extension Workspace {
         try data.write(to: url, options: .atomic)
     }
 
+    package func createPaperFile(_ part: Paper.Part, for paper: Paper, beside note: URL, data: Data) throws -> URL {
+        guard paper.paths(for: part).isEmpty, let library = libraries.first(where: { library in
+            note.path(relativeTo: library.root).map { library.id + "/" + $0 } == paper.path
+        }), library.allowsEditing(note, workspace: root),
+           try note.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw FacetError("论文已变化或目录只读，请刷新后重试。")
+        }
+        let name: String
+        switch part {
+        case .note: throw FacetError.denied
+        case .original: name = "paper.md"
+        case .understanding: name = "understanding.md"
+        case .pdf: name = "paper.pdf"
+        }
+        let target = note.deletingLastPathComponent().appendingPathComponent(name)
+        guard library.allowsEditing(target, workspace: root),
+              let relative = target.path(relativeTo: root), Workspace.isLinkable(relative) else { throw FacetError.denied }
+        try data.write(to: target, options: .withoutOverwriting)
+        return target
+    }
+
     var writableLibraries: [(library: Library, folder: String)] {
         libraries.compactMap { library in
             library.writableFolder(in: root).map { (library, $0) }

@@ -5,8 +5,26 @@ import enum FloCore.WikiLinks
 import enum FloCore.RenderPlanner
 import SwiftUI
 
+// 标签只负责展示哪份文档。每份文档各自保留编辑器、草稿和阅读位置。
 @Observable @MainActor
 final class WorkspaceTab: Identifiable {
+    let id = UUID()
+    fileprivate(set) var current: WorkspaceDocument
+    fileprivate(set) var documents: [WorkspaceDocument]
+    var modified: Bool { documents.contains(where: \.modified) }
+
+    init(_ document: WorkspaceDocument) {
+        current = document
+        documents = [document]
+    }
+
+    func contains(_ document: WorkspaceDocument) -> Bool {
+        documents.contains { $0 === document }
+    }
+}
+
+@Observable @MainActor
+final class WorkspaceDocument: Identifiable {
     let id = UUID()
     var library: FacetCore.Library?
     var file: URL?
@@ -75,11 +93,14 @@ final class WorkspaceTab: Identifiable {
 final class BrowserModel {
     private(set) var libraries: [FacetCore.Library] = []
     private(set) var tabs: [WorkspaceTab]
-    private(set) var active: WorkspaceTab
-    private(set) var companion: WorkspaceTab?
+    private(set) var activeTab: WorkspaceTab
+    private var companionTab: WorkspaceTab?
+    private var documents: [WorkspaceDocument] { tabs.flatMap(\.documents) }
+    var active: WorkspaceDocument { activeTab.current }
+    var companion: WorkspaceDocument? { companionTab?.current }
     private(set) var activeOnRight = false
-    var left: WorkspaceTab { activeOnRight ? companion ?? active : active }
-    var right: WorkspaceTab? { activeOnRight ? active : companion }
+    var left: WorkspaceDocument { activeOnRight ? companion ?? active : active }
+    var right: WorkspaceDocument? { activeOnRight ? active : companion }
     var library: FacetCore.Library? { active.library }
     var file: URL? { active.file }
     var path: String? { active.path }
@@ -126,10 +147,10 @@ final class BrowserModel {
     }
 
     func rememberReadingLine() {
-        for tab in tabs where tab.file != nil { rememberReadingLine(tab) }
+        for tab in documents where tab.file != nil { rememberReadingLine(tab) }
     }
 
-    private func rememberReadingLine(_ tab: WorkspaceTab) {
+    private func rememberReadingLine(_ tab: WorkspaceDocument) {
         guard let path = tab.path else { return }
         if tab.pdf != nil {
             pdfPages[path] = tab.page > 1 ? tab.page : nil
@@ -143,7 +164,7 @@ final class BrowserModel {
     }
 
     func resume(_ path: String) {
-        if let tab = tabs.first(where: { $0.path == path }) { activate(tab); return }
+        if let tab = documents.first(where: { $0.path == path }) { activate(tab); return }
         guard open(path), let line = readingLines[path] else { return }
         // 首次从首页打开时，等窗口结束布局再定位，避免初始滚动覆盖阅读位置。
         DispatchQueue.main.async {
@@ -168,20 +189,28 @@ final class BrowserModel {
     var agentPage = false
     var picker: PickerMode?
     @ObservationIgnored var lastSearch: (term: String, path: String, line: Int?)?
-    func title(of tab: WorkspaceTab) -> String {
+    func title(of tab: WorkspaceDocument) -> String {
         guard let path = tab.path else { return "控制台" }
-        if let paper = papers.first(where: { $0.path == path }) { return paper.title }
+        if let paper = paper(for: tab) { return paper.title }
+        // 新建的文件要等索引更新后才会出现在论文目录中。
+        if refreshing, let source = tab.paperPath, let paper = papers.first(where: { $0.path == source }) { return paper.title }
         if tab.pdf != nil { return tab.file?.lastPathComponent ?? path }
         return notes[path]?.title ?? tab.file?.deletingPathExtension().lastPathComponent ?? path
     }
     var title: String { title(of: active) }
 
-    func paper(for tab: WorkspaceTab) -> Paper? {
+    func paper(for tab: WorkspaceDocument) -> Paper? {
         guard let path = tab.path else { return nil }
         if tab.pdf == nil { return papers.first { $0.contains(path) } }
         let matches = papers.filter { $0.pdfs.contains(path) }
         if matches.count == 1 { return matches.first }
         return matches.first { $0.path == tab.paperPath }
+    }
+
+    func paperChoices(for document: WorkspaceDocument) -> [Paper] {
+        guard let path = document.path, let tab = tabs.first(where: { $0.current === document }),
+              tab.documents.count == 1 else { return [] }
+        return papers.filter { $0.pdfs.contains(path) }
     }
 
     var readingTarget: String? { isNote ? path : paper(for: active)?.path }
@@ -236,14 +265,14 @@ final class BrowserModel {
     private var otherHistory = History()
     var canGoBack: Bool { !history.back.isEmpty }
     var canGoForward: Bool { !history.forward.isEmpty }
-    private func visit(_ tab: WorkspaceTab) -> Visit? {
+    private func visit(_ tab: WorkspaceDocument) -> Visit? {
         guard let path = tab.path else { return nil }
         let editor = tab.editor
         return Visit(path: path, paperPath: tab.paperPath, anchor: editor.scrollAnchor(), page: tab.pdf == nil ? nil : tab.page,
                      caret: editor.textView.selectedRange().location, propertiesFolded: editor.propertiesFolded)
     }
 
-    private func configure(_ tab: WorkspaceTab) {
+    private func configure(_ tab: WorkspaceDocument) {
         let editor = tab.editor
         editor.topInset = 20
         editor.textView.checksSpelling = false
@@ -279,9 +308,10 @@ final class BrowserModel {
         self.databaseURL = databaseURL
         self.defaults = defaults
         self.root = root.standardizedFileURL.resolvingSymlinksInPath()
-        let home = WorkspaceTab()
-        tabs = [home]
-        active = home
+        let home = WorkspaceDocument()
+        let first = WorkspaceTab(home)
+        activeTab = first
+        tabs = [first]
         configure(home)
         do {
             libraries = try Workspace(root).libraries
@@ -347,10 +377,11 @@ final class BrowserModel {
                 notes = catalog
                 refreshStudyFiles()
                 let available = Set(items.map(\.path))
-                for tab in tabs {
+                for tab in documents {
                     do { try refresh(tab, images: needsImages) }
                     catch { message = error.localizedDescription }
                 }
+                if !refreshAgain { separateMovedDocuments() }
                 recent.removeAll { catalog[$0] == nil }
                 history.prune(available)
                 otherHistory.prune(available)
@@ -363,7 +394,7 @@ final class BrowserModel {
         }
     }
 
-    private func refresh(_ tab: WorkspaceTab, images: Bool) throws {
+    private func refresh(_ tab: WorkspaceDocument, images: Bool) throws {
         if let file = tab.file, !FileManager.default.fileExists(atPath: file.path) || !file.matchesResolvedPath {
             followExternalMove(tab)
         }
@@ -377,7 +408,7 @@ final class BrowserModel {
                 tab.conflict = true
                 message = "“\(title(of: tab))”已移动或删除，已保留编辑内容。"
             } else {
-                close(tab)
+                removeDocument(tab)
                 message = "原文件已移动或删除。"
             }
             return
@@ -407,13 +438,13 @@ final class BrowserModel {
     }
 
     // 只跟随系统仍能定位到、且在新索引范围内的同一文件。外部改名不写入学习日志。
-    private func followExternalMove(_ tab: WorkspaceTab) {
+    private func followExternalMove(_ tab: WorkspaceDocument) {
         guard let old = tab.path, let reference = tab.reference,
               let resolved = CFURLCreateFilePathURL(nil, reference, nil) else { return }
         // 统一文件引用和工作区路径的磁盘拼写，包括 /private/var 与 /var。
         let file = (resolved.takeRetainedValue() as URL).standardizedFileURL.resolvingSymlinksInPath()
         guard file.pathExtension.lowercased() == tab.file?.pathExtension.lowercased(),
-              !tabs.contains(where: { $0 !== tab && $0.file == file }),
+              !documents.contains(where: { $0 !== tab && $0.file == file }),
               let library = libraries.first(where: { file.path.hasPrefix($0.root.path + "/") }) else { return }
         let new = library.id + "/" + file.path.dropFirst(library.root.path.count + 1)
         guard let indexed = try? index?.fileURL(for: new), indexed.path == file.path else { return }
@@ -457,47 +488,48 @@ final class BrowserModel {
     }
 
     func showDashboard(_ library: FacetCore.Library?) {
-        let home = tabs.first { $0.file == nil } ?? WorkspaceTab()
-        if !tabs.contains(where: { $0 === home }) {
+        let home = tabs.first { $0.current.file == nil }?.current ?? WorkspaceDocument()
+        if tabs.allSatisfy({ $0.current !== home }) {
             configure(home)
-            tabs.insert(home, at: 0)
+            tabs.insert(WorkspaceTab(home), at: 0)
         }
         home.library = library
         activate(home)
     }
 
-    func focus(_ tab: WorkspaceTab) {
-        guard tab === companion else { return }
+    func focus(_ tab: WorkspaceDocument) {
+        guard let next = companionTab, tab === next.current else { return }
         if let window = editor.scrollView.window, let responder = window.firstResponder as? NSView,
            responder.isDescendant(of: editor.scrollView) { window.makeFirstResponder(nil) }
-        companion = active
-        active = tab
+        companionTab = activeTab
+        activeTab = next
         swap(&history, &otherHistory)
         activeOnRight.toggle()
         updateBacklinks()
     }
 
-    func activate(_ tab: WorkspaceTab, history: Bool = true) {
+    func activate(_ tab: WorkspaceDocument, history: Bool = true) {
         picker = nil
         agentPage = false
-        guard tab !== active else { return }
+        guard tab !== active, let owner = tabs.first(where: { $0.contains(tab) }) else { return }
         editor.commitTableCell()
         rememberReadingLine(active)
-        if tab === companion { focus(tab) }
-        else {
+        if owner === companionTab { focus(owner.current) }
+        if tab !== active {
             if history {
                 if let previous = visit(active) { self.history.back.append(previous) }
                 self.history.forward.removeAll()
             }
-            active = tab
+            activeTab = owner
+            owner.current = tab
             updateBacklinks()
         }
         if isNote, let path { recordRecent(path) }
     }
 
-    func split(_ tab: WorkspaceTab, onRight: Bool, beside other: WorkspaceTab? = nil) {
-        let partner: WorkspaceTab?
-        if tab === active { partner = companion ?? tabs.last(where: { $0 !== tab }) }
+    func split(_ tab: WorkspaceDocument, onRight: Bool, beside other: WorkspaceDocument? = nil) {
+        let partner: WorkspaceDocument?
+        if tab === active { partner = companion ?? tabs.last(where: { $0.current !== tab })?.current }
         else if tab === companion { partner = active }
         else { partner = other ?? (onRight ? left : right ?? active) }
         guard let partner else { return }
@@ -507,7 +539,7 @@ final class BrowserModel {
             else { otherHistory = history; history = History() }
         }
         activate(tab)
-        companion = partner
+        companionTab = tabs.first { $0.current === partner }
         activeOnRight = onRight
     }
 
@@ -521,22 +553,43 @@ final class BrowserModel {
     func unsplit() {
         companion?.editor.commitTableCell()
         if let companion { rememberReadingLine(companion) }
-        companion = nil
+        companionTab = nil
         otherHistory = History()
         activeOnRight = false
     }
 
-    func close(_ tab: WorkspaceTab) {
-        guard let i = tabs.firstIndex(where: { $0 === tab }), canLeave(tab) else { return }
-        rememberReadingLine(tab)
+    func close(_ tab: WorkspaceDocument) {
+        guard let i = tabs.firstIndex(where: { $0.current === tab }) else { return }
+        let group = tabs[i]
+        guard group.documents.allSatisfy({ canLeave($0) }) else { return }
+        group.documents.forEach { rememberReadingLine($0) }
         if tab === companion { unsplit() }
         if tab === active {
             if let companion { focus(companion); unsplit() }
-            else if tabs.count > 1 { activate(tabs[i == 0 ? 1 : i - 1], history: false) }
+            else if tabs.count > 1 { activate(tabs[i == 0 ? 1 : i - 1].current, history: false) }
             else if tab.file != nil { showDashboard(library) }
             else { return }
         }
-        tabs.removeAll { $0 === tab }
+        tabs.removeAll { $0 === group }
+    }
+
+    private func removeDocument(_ document: WorkspaceDocument) {
+        guard let owner = tabs.first(where: { $0.contains(document) }) else { return }
+        guard let other = owner.documents.first(where: { $0 !== document }) else { close(document); return }
+        owner.documents.removeAll { $0 === document }
+        if owner.current === document { owner.current = other }
+    }
+
+    // 改名、另存或删除论文后，原来的草稿仍要能从标签栏打开。
+    private func separateMovedDocuments() {
+        for tab in tabs where tab.documents.count > 1 {
+            let paper = paper(for: tab.current)
+            for document in tab.documents where document !== tab.current {
+                if let path = document.path, paper?.contains(path) == true { continue }
+                tab.documents.removeAll { $0 === document }
+                tabs.append(WorkspaceTab(document))
+            }
+        }
     }
 
     func openNote(_ url: URL) {
@@ -545,6 +598,58 @@ final class BrowserModel {
               url.matchesResolvedPath else { message = Copy.openFailed; return }
         do { _ = try show(url, in: destination, line: nil, restoring: nil) }
         catch { message = error.localizedDescription }
+    }
+
+    func canCreatePart(of paper: Paper) -> Bool {
+        guard let note = try? index?.fileURL(for: paper.path),
+              let library = libraries.first(where: { paper.path.hasPrefix($0.id + "/") }) else { return false }
+        return library.allowsEditing(note, workspace: root)
+    }
+
+    func selectPart(_ path: String, in tab: WorkspaceTab) {
+        guard let paper = paper(for: tab.current), paper.contains(path) else { return }
+        activate(tab.current)
+        if let current = tab.documents.first(where: { $0.path == path }) {
+            activate(current)
+            return
+        }
+        // 分屏已打开目标时就地交换两份文档，避免切到另一栏或复制编辑器。
+        if let document = documents.first(where: { $0.path == path && self.paper(for: $0)?.path == paper.path }),
+           let other = tabs.first(where: { $0 !== tab && $0.contains(document) }) {
+            other.documents.removeAll { $0 === document }
+            if other.current === document {
+                document.editor.commitTableCell()
+                tab.documents.removeAll { $0 === tab.current }
+                other.documents.append(tab.current)
+                other.current = tab.current
+            }
+            tab.documents.append(document)
+            activate(document)
+        } else { open(path) }
+    }
+
+    func createPart(_ part: Paper.Part, in tab: WorkspaceTab, importing pdf: URL? = nil) throws {
+        guard let paper = paper(for: tab.current), let note = try index?.fileURL(for: paper.path),
+              let library = libraries.first(where: { paper.path.hasPrefix($0.id + "/") }) else {
+            throw FacetError("论文目录已变化，请刷新后重试。")
+        }
+        var data = Data()
+        if part == .pdf {
+            guard let pdf else { return }
+            data = try Data(contentsOf: pdf, options: .mappedIfSafe)
+            guard let document = PDFDocument(data: data), !document.isLocked, document.pageCount > 0 else {
+                throw FacetError("请选择可以打开且未加密的 PDF。")
+            }
+        }
+        let url = try Workspace(root).createPaperFile(part, for: paper, beside: note, data: data)
+        refresh()
+        _ = try show(url, in: library, line: nil, restoring: nil, createdIn: tab)
+        if part != .pdf {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.file == url else { return }
+                self.editor.textView.window?.makeFirstResponder(self.editor.textView)
+            }
+        }
     }
 
     func openBeside(_ target: String) {
@@ -592,29 +697,47 @@ final class BrowserModel {
     }
 
     private func show(_ url: URL, in destination: FacetCore.Library, line: Int?, page: Int? = nil,
-                      restoring position: Visit?, beside: Bool = false) throws -> Bool {
-        let tab: WorkspaceTab
-        if let existing = tabs.first(where: { $0.file == url }) {
+                      restoring position: Visit?, beside: Bool = false, createdIn paperTab: WorkspaceTab? = nil) throws -> Bool {
+        let target = destination.id + "/" + url.path.dropFirst(destination.root.path.count + 1)
+        let isPDF = url.pathExtension.lowercased() == "pdf"
+        let sourcePath: String?
+        if let paperTab { sourcePath = paper(for: paperTab.current)?.path }
+        else if let position { sourcePath = position.paperPath }
+        else if isPDF, let source = paper(for: active), source.pdfs.contains(target) { sourcePath = source.path }
+        else { sourcePath = nil }
+        let tab: WorkspaceDocument
+        if let existing = documents.first(where: {
+            guard $0.file == url else { return false }
+            // 共用 PDF 的论文各自保留来源和当前页。
+            if isPDF, let sourcePath { return paper(for: $0)?.path == sourcePath }
+            return !isPDF || position == nil || $0.paperPath == nil
+        }) {
             tab = existing
+            if beside, let owner = tabs.first(where: { $0.contains(tab) }), owner.current !== tab {
+                owner.documents.removeAll { $0 === tab }
+                tabs.append(WorkspaceTab(tab))
+            }
         } else {
-            tab = WorkspaceTab()
+            tab = WorkspaceDocument()
             tab.relocate(to: url, in: destination)
             configure(tab)
-            if url.pathExtension.lowercased() == "pdf" {
+            tab.paperPath = sourcePath
+            if isPDF {
                 if let path = tab.path, let previous = pdfPages[path] { tab.page = max(1, previous) }
                 try tab.loadPDF(url)
             }
             else { try load(Data(contentsOf: url), into: tab, restoring: nil) }
-            tabs.append(tab)
+            if !beside, let owner = paperTab ?? paperTabForDocument(tab) {
+                owner.documents.append(tab)
+            } else {
+                tabs.append(WorkspaceTab(tab))
+            }
         }
         if tab === active, line != nil || page != nil, position == nil, let previous = visit(active) {
             history.back.append(previous)
             history.forward.removeAll()
         }
-        if tab.pdf != nil, let target = tab.path {
-            if let position { tab.paperPath = position.paperPath }
-            else if let paper = paper(for: active), paper.pdfs.contains(target) { tab.paperPath = paper.path }
-        }
+        if isPDF, let sourcePath { tab.paperPath = sourcePath }
         if beside {
             if tabs.count == 1 { showDashboard(library) }
             split(tab, onRight: true, beside: active)
@@ -638,6 +761,12 @@ final class BrowserModel {
         return true
     }
 
+    private func paperTabForDocument(_ document: WorkspaceDocument) -> WorkspaceTab? {
+        guard let paper = paper(for: document) else { return nil }
+        if self.paper(for: active)?.path == paper.path { return activeTab }
+        return tabs.first { self.paper(for: $0.current)?.path == paper.path }
+    }
+
     func navigate(backwards: Bool) {
         guard let target = backwards ? history.back.popLast() : history.forward.popLast() else { return }
         picker = nil
@@ -650,7 +779,7 @@ final class BrowserModel {
         if backwards { history.forward.append(previous) } else { history.back.append(previous) }
     }
 
-    private func restore(_ position: Visit, in tab: WorkspaceTab) {
+    private func restore(_ position: Visit, in tab: WorkspaceDocument) {
         let editor = tab.editor
         if position.propertiesFolded != editor.propertiesFolded, editor.state.doc.line(1).text == "---" {
             editor.toggleFold(line: 1)
@@ -663,7 +792,7 @@ final class BrowserModel {
         } else { editor.scrollView.contentView.scroll(to: .zero) }
     }
 
-    private func load(_ data: Data, into tab: WorkspaceTab, restoring position: Visit?) throws {
+    private func load(_ data: Data, into tab: WorkspaceDocument, restoring position: Visit?) throws {
         guard let url = tab.file, let library = tab.library,
               let text = String(data: data, encoding: .utf8) else { throw FacetError("无法按 UTF-8 读取笔记。") }
         let editor = tab.editor
@@ -703,7 +832,7 @@ final class BrowserModel {
 
     func save() { save(active) }
 
-    private func save(_ tab: WorkspaceTab) {
+    private func save(_ tab: WorkspaceDocument) {
         let editor = tab.editor
         editor.commitTableCell()
         guard let file = tab.file, let library = tab.library, tab.editable, tab.modified else { return }
@@ -724,7 +853,7 @@ final class BrowserModel {
         }
     }
 
-    func saveCopy(_ tab: WorkspaceTab) {
+    func saveCopy(_ tab: WorkspaceDocument) {
         guard let url = tab.file else { return }
         let panel = NSSavePanel()
         panel.directoryURL = url.deletingLastPathComponent()
@@ -737,7 +866,7 @@ final class BrowserModel {
         catch { message = error.localizedDescription }
     }
 
-    func saveCopy(_ tab: WorkspaceTab, to target: URL) throws {
+    func saveCopy(_ tab: WorkspaceDocument, to target: URL) throws {
         tab.editor.commitTableCell()
         guard !tab.editor.textView.hasMarkedText() else { throw FacetError("请先完成输入再另存。") }
         let workspace = try Workspace(root)
@@ -756,15 +885,16 @@ final class BrowserModel {
     }
 
     func canLeave() -> Bool {
-        tabs.allSatisfy { canLeave($0) }
+        documents.allSatisfy { canLeave($0) }
     }
 
-    private func canLeave(_ tab: WorkspaceTab) -> Bool {
+    private func canLeave(_ tab: WorkspaceDocument) -> Bool {
         tab.editor.commitTableCell()
         guard !tab.editor.textView.hasMarkedText() else { message = "请先完成输入再关闭。"; return false }
         guard tab.modified else { return true }
         let alert = NSAlert()
         alert.messageText = "要保存对“\(title(of: tab))”的修改吗？"
+        if paper(for: tab) != nil { alert.informativeText = tab.path ?? "" }
         alert.addButton(withTitle: tab.conflict ? "另存副本…" : Copy.save)
         alert.addButton(withTitle: Copy.cancel).keyEquivalent = "\u{1b}"
         alert.addButton(withTitle: "放弃修改").hasDestructiveAction = true
@@ -855,7 +985,7 @@ extension BrowserModel {
                 throw FacetError("知识库已变化，请刷新后重试。")
             }
             let manager = FileManager.default
-            let tab = tabs.first { $0.file == url }
+            let tab = documents.first { $0.file == url }
             if !creating {
                 guard library.allowsEditing(url, workspace: root), url.pathExtension.lowercased() == "md",
                       try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
@@ -870,7 +1000,7 @@ extension BrowserModel {
             }
             if action == .trash {
                 try manager.trashItem(at: url, resultingItemURL: nil)
-                if let tab { close(tab) }
+                if let tab { removeDocument(tab) }
             } else {
                 let target = try library.sidebarDestination(in: folder,
                     name: input.stringValue,
@@ -906,7 +1036,7 @@ extension BrowserModel {
         let old = source.id + "/" + relative(url, to: source.root)
         let new = destination.id + "/" + relative(target, to: destination.root)
         var drafts = Set<String>()
-        for tab in tabs {
+        for tab in documents {
             guard let file = tab.file, let path = tab.path, file.path.hasPrefix(root.path + "/") else { continue }
             tab.editor.commitTableCell()
             guard tab.modified || tab.editor.textView.hasMarkedText() else { continue }
@@ -917,7 +1047,7 @@ extension BrowserModel {
         }
         defer { refresh() }
         _ = try current.move([(relative(url, to: root), relative(target, to: root))], apply: true, protecting: drafts)
-        for tab in tabs {
+        for tab in documents {
             guard let file = tab.file, file.path == url.path || file.path.hasPrefix(url.path + "/") else { continue }
             let next = file.path == url.path ? target : target.appendingPathComponent(relative(file, to: url))
             tab.relocate(to: next, in: destination)
@@ -937,7 +1067,7 @@ extension BrowserModel {
         func updated(_ path: String) -> String {
             path == old || path.hasPrefix(old + "/") ? new + path.dropFirst(old.count) : path
         }
-        for tab in tabs { tab.paperPath = tab.paperPath.map(updated) }
+        for tab in documents { tab.paperPath = tab.paperPath.map(updated) }
         history.rename(updated)
         otherHistory.rename(updated)
         var seen = Set<String>()

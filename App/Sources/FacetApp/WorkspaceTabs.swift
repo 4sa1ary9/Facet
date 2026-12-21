@@ -12,7 +12,7 @@ extension WorkspaceView {
                     }
                 }
                 .scrollIndicators(.hidden)
-                .onChange(of: model.active.id, initial: true) { reader.scrollTo(model.active.id) }
+                .onChange(of: model.active.id, initial: true) { reader.scrollTo(model.activeTab.id) }
             }
             Button("新建笔记", systemImage: "plus", action: model.newNote)
                 .labelStyle(.iconOnly).disabled(model.newNoteFolder == nil).help("在当前目录新建笔记 (⌘T)")
@@ -56,13 +56,22 @@ extension WorkspaceView {
         }
     }
 
-    private func label(_ tab: WorkspaceTab) -> some View {
+    private func label(_ group: WorkspaceTab) -> some View {
+        let tab = group.current
+        let paper = model.paper(for: tab)
         let active = tab === model.active
-        let title = model.title(of: tab)
+        let title = paper?.title ?? model.title(of: tab)
+        let symbol = if tab.file == nil { "rectangle.grid.2x2" }
+                     else if paper != nil || tab.editable { "doc.text" }
+                     else if tab.pdf != nil { "doc.richtext" }
+                     else { "lock" }
         let closable = tab.file != nil || model.tabs.count > 1
-        return Button { model.activate(tab) } label: {
+        return Button {
+            model.activate(tab)
+            if paper != nil { paperMenu = group.id } else { dismissPaperMenu() }
+        } label: {
             HStack(spacing: 6) {
-                Image(systemName: tab.file == nil ? "rectangle.grid.2x2" : tab.pdf != nil ? "doc.richtext" : tab.editable ? "doc.text" : "lock")
+                Image(systemName: symbol)
                 Text(title).lineLimit(1).truncationMode(.middle).frame(maxWidth: 170)
             }
             .padding(.trailing, closable ? 22 : 0)
@@ -70,20 +79,28 @@ extension WorkspaceView {
             .workspaceTab(background: .tint.opacity(active ? 0.14 : tab === model.companion ? 0.06 : 0))
         }
         .accessibilityAddTraits(active ? .isSelected : [])
-        .help(tab.path ?? title)
+        .help(paper == nil ? tab.path ?? title : "")
+        .accessibilityHint(paper == nil ? tab.path ?? title : "悬停或点击切换论文文档")
         .overlay(alignment: .trailing) {
             if closable {
                 Button { model.close(tab) } label: {
-                    Image(systemName: tab.modified ? "circle.fill" : "xmark")
+                    Image(systemName: group.modified ? "circle.fill" : "xmark")
                         .font(.caption2).frame(width: 28).frame(maxHeight: .infinity).contentShape(Rectangle())
-                }.accessibilityLabel("关闭" + title).help(tab.modified ? "有未保存的修改，点按关闭" : "关闭标签页")
+                }.accessibilityLabel("关闭" + title).help(group.modified ? "有未保存的修改，点按关闭" : "关闭标签页")
             }
         }
         .buttonStyle(.plain)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("tabs")) } action: { tabFrames[tab.id] = $0 }
-        .onDisappear { tabFrames.removeValue(forKey: tab.id) }
+        .onHover { inside in
+            if inside, paper != nil, drag == nil { hoveredTab = group.id }
+            else if hoveredTab == group.id { hoveredTab = nil }
+        }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("tabs")) } action: { tabFrames[group.id] = $0 }
+        .onDisappear {
+            tabFrames.removeValue(forKey: group.id)
+            if hoveredTab == group.id || paperMenu == group.id { dismissPaperMenu() }
+        }
         .overlay {
-            if let drag, tabFrames[tab.id]?.contains(drag) == true {
+            if let drag, tabFrames[group.id]?.contains(drag) == true {
                 RoundedRectangle(cornerRadius: 7).stroke(.tint).allowsHitTesting(false)
             }
         }
@@ -96,7 +113,7 @@ extension WorkspaceView {
                 if contentFrame.contains(point) {
                     model.split(tab, onRight: point.x >= contentFrame.midX)
                 } else if let target = model.tabs.first(where: { tabFrames[$0.id]?.contains(point) == true }) {
-                    model.move(tab, to: target)
+                    model.move(group, to: target)
                 }
             })
         .contextMenu {
@@ -109,48 +126,68 @@ extension WorkspaceView {
         }
     }
 
-    private func pane(_ tab: WorkspaceTab) -> some View {
+    func dismissPaperMenu() {
+        hoveredTab = nil
+        paperMenu = nil
+    }
+
+    @ViewBuilder var paperSwitcher: some View {
+        if let id = paperMenu, let frame = tabFrames[id], let group = model.tabs.first(where: { $0.id == id }),
+           let paper = model.paper(for: group.current), !model.agentPage, model.picker == nil, drag == nil {
+            GeometryReader { window in
+                let width: CGFloat = paper.pdfs.count > 1 ? 252 : 184
+                PaperSwitcher(paper: paper, tab: group, model: model, dismiss: dismissPaperMenu)
+                    .frame(width: width)
+                    .padding(.top, 5)
+                    .contentShape(Rectangle())
+                    .onHover { inside in
+                        if inside { hoveredTab = id }
+                        else if hoveredTab == id { hoveredTab = nil }
+                    }
+                    .frame(maxHeight: min(296, window.size.height - frame.maxY - 8), alignment: .top)
+                    .offset(x: min(max(6, frame.midX - width / 2), window.size.width - width - 6), y: frame.maxY)
+            }
+        }
+    }
+
+    private func pane(_ tab: WorkspaceDocument) -> some View {
         VStack(spacing: 0) {
             if tab.file == nil {
                 TodayView(model: today, browser: model)
             } else {
-                VStack(spacing: 3) {
-                    if let paper = model.paper(for: tab) {
-                        PaperBar(paper: paper, tab: tab, model: model)
-                    }
-                    HStack {
-                        Text(tab.path ?? "").lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        if tab.conflict {
-                            Label("保存冲突", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                            Button("另存副本…") { model.saveCopy(tab) }.controlSize(.small)
-                        } else if tab.modified { Text("未保存") }
-                        if let pdf = tab.pdf {
-                            if let path = tab.path {
-                                let sources = model.papers.filter { $0.pdfs.contains(path) }
-                                if sources.count > 1 {
-                                    Menu(model.paper(for: tab) == nil ? "选择论文" : "关联论文") {
-                                        ForEach(sources, id: \.path) { paper in
-                                            let duplicate = sources.contains { $0.path != paper.path && $0.title == paper.title }
-                                            let title = duplicate ? "\(paper.title) · \(paper.path)" : paper.title
-                                            Button {
-                                                model.focus(tab)
-                                                tab.paperPath = paper.path
-                                            } label: {
-                                                if tab.paperPath == paper.path { Label(title, systemImage: "checkmark") }
-                                                else { Text(title) }
-                                            }
-                                        }
-                                    }.fixedSize().controlSize(.small)
+                HStack {
+                    Text(tab.path ?? "").lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    if tab.conflict {
+                        Label("保存冲突", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                        Button("另存副本…") { model.saveCopy(tab) }.controlSize(.small)
+                    } else if tab.modified { Text("未保存") }
+                    if let pdf = tab.pdf {
+                        let sources = model.paperChoices(for: tab)
+                        if sources.count > 1 {
+                            Menu(model.paper(for: tab) == nil ? "选择论文" : "关联论文") {
+                                ForEach(sources, id: \.path) { paper in
+                                    let duplicate = sources.contains { $0.path != paper.path && $0.title == paper.title }
+                                    let title = duplicate ? "\(paper.title) · \(paper.path)" : paper.title
+                                    Button {
+                                        model.focus(tab)
+                                        tab.paperPath = paper.path
+                                    } label: {
+                                        if tab.paperPath == paper.path { Label(title, systemImage: "checkmark") }
+                                        else { Text(title) }
+                                    }
                                 }
-                            }
-                            Stepper("第 \(tab.page) / \(pdf.pageCount) 页", value: Binding(get: { tab.page }, set: { tab.page = $0 }),
-                                    in: 1...pdf.pageCount).fixedSize().controlSize(.small)
-                        } else if !tab.editable { Text("只读") }
+                            }.fixedSize().controlSize(.small)
+                        }
+                        Stepper("第 \(tab.page) / \(pdf.pageCount) 页", value: Binding(get: { tab.page }, set: { tab.page = $0 }),
+                                in: 1...pdf.pageCount).fixedSize().controlSize(.small)
+                    } else if !tab.editable { Text("只读") }
+                    if let paper = model.paper(for: tab), paper.original != nil || paper.understanding != nil || !paper.pdfs.isEmpty {
+                        PaperComparison(paper: paper, tab: tab, model: model)
                     }
-                    .font(.callout).foregroundStyle(.secondary)
-                    .padding(.horizontal, 20)
                 }
+                .font(.callout).foregroundStyle(.secondary)
+                .padding(.horizontal, 20)
                 .workspaceHeader()
                 if let pdf = tab.pdf {
                     PaperPDF(document: pdf, tab: tab)
@@ -185,7 +222,7 @@ extension WorkspaceView {
 // NSTextView 和表格会自己处理鼠标事件，在控件接收点击前选中对应的分栏。
 private struct PaneFocus: NSViewRepresentable {
     let model: BrowserModel
-    let tab: WorkspaceTab
+    let tab: WorkspaceDocument
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()

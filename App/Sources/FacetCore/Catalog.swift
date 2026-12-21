@@ -190,6 +190,19 @@ package struct Paper: Sendable {
     package let original, understanding: String?
     package let pdfs: [String]
 
+    package enum Part: String, CaseIterable, Sendable {
+        case note = "笔记", original = "原文", understanding = "个人理解", pdf = "PDF"
+    }
+
+    package func paths(for part: Part) -> [String] {
+        switch part {
+        case .note: [path]
+        case .original: original.map { [$0] } ?? []
+        case .understanding: understanding.map { [$0] } ?? []
+        case .pdf: pdfs
+        }
+    }
+
     // 只用原题和别名中已有的简称，链接始终保留完整目标。
     static func abbreviation(_ title: String, aliases: [String]) -> String {
         if let prefix = title.firstMatch(of: /^([A-Za-z][A-Za-z0-9.+_-]{1,23})\s*[:：]/) {

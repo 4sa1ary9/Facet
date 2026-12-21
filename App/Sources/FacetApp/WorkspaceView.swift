@@ -9,6 +9,8 @@ struct WorkspaceView: View {
     @GestureState var drag: CGPoint?
     @State var tabFrames = [UUID: CGRect]()
     @State var contentFrame = CGRect.zero
+    @State var hoveredTab: UUID?
+    @State var paperMenu: UUID?
     @Environment(\.openSettings) private var openSettings
 
     private var libraryMenu: some View {
@@ -73,11 +75,7 @@ struct WorkspaceView: View {
         .listStyle(.sidebar)
     }
 
-    var body: some View {
-        let palette = themes.active.palette
-        let background = palette.background
-        let accent = palette.accent
-        let reading = model.file != nil && !model.agentPage
+    private var workspace: some View {
         WorkspaceLayout(sidebarVisible: model.sidebarVisible, showsTabs: !model.agentPage,
                         minimumDetailWidth: model.companion == nil || model.agentPage ? 460 : 762) {
             behindPicker(sidebarControls)
@@ -94,7 +92,7 @@ struct WorkspaceView: View {
                 }
             }).overlay {
                 if let mode = model.picker {
-                    LinkPicker(model: model, mode: mode, accent: accent)
+                    LinkPicker(model: model, mode: mode, accent: themes.active.palette.accent)
                         .frame(maxWidth: 580, maxHeight: 488)
                         .background {
                             RoundedRectangle(cornerRadius: 16)
@@ -106,14 +104,30 @@ struct WorkspaceView: View {
                 }
             }
         }
-        .background(background)
+        .background(themes.active.palette.background)
+        .overlay(alignment: .topLeading) { paperSwitcher }
         .coordinateSpace(name: "tabs")
+        .task(id: hoveredTab) {
+            // 留出从标签移入浮层的时间，拖动或快速经过标签时不弹出。
+            try? await Task.sleep(for: .milliseconds(hoveredTab == nil ? 180 : 120))
+            guard !Task.isCancelled, drag == nil else { return }
+            paperMenu = hoveredTab
+        }
+        .onChange(of: drag != nil || model.agentPage || model.picker != nil) { _, blocked in
+            if blocked { dismissPaperMenu() }
+        }
+        .onExitCommand(perform: paperMenu == nil ? nil : { dismissPaperMenu() })
+    }
+
+    var body: some View {
+        let reading = model.file != nil && !model.agentPage
+        workspace
         .navigationTitle(model.agentPage ? "Agent" : model.title)
         .navigationSubtitle(reading ? subtitle : "")
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
         .toolbar(id: "Facet.workspace") { actions }
-        .tint(accent)
+        .tint(themes.active.palette.accent)
         .focusedSceneValue(model)
         .windowDismissBehavior(model.tabs.contains(where: \.modified) ? .disabled : .automatic)
         .onChange(of: model.picker) { _, mode in

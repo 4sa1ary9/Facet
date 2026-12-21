@@ -115,9 +115,13 @@ extension Workspace {
 
     package func saveNote(_ data: Data, at url: URL, in opened: Library, replacing original: Data) throws {
         guard let library = libraries.first(where: { $0.root == opened.root && $0.id == opened.id }),
-              url.pathExtension.lowercased() == "md", library.allowsEditing(url, workspace: root),
-              try Data(contentsOf: url) == original else {
-            throw FacetError("文件或路径已更改，未覆盖原文件。请先复制编辑内容。")
+              url.pathExtension.lowercased() == "md", library.allowsEditing(url, workspace: root) else {
+            throw FacetError("路径或编辑权限已变化，未覆盖原文件。请另存副本。")
+        }
+        let current = try Data(contentsOf: url)
+        if current == data { return }
+        guard current == original else {
+            throw FacetError("文件已在磁盘更改，未覆盖原文件。请另存副本。")
         }
         try data.write(to: url, options: .atomic)
     }

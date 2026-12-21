@@ -227,6 +227,7 @@ extension WorkspaceTests {
         #expect(browser.tabs.count == 2 && browser.tabs.first === home && home.current.file == nil)
         browser.openBeside(files[1])
         let left = browser.left
+        #expect(browser.canGoBack)
         browser.openNote(files[2])
         let right = browser.active
         browser.focus(left)
@@ -239,6 +240,15 @@ extension WorkspaceTests {
         #expect(browser.left === left && browser.right?.file == files[1])
         browser.focus(try #require(browser.right))
         browser.navigate(backwards: false)
+        #expect(browser.left === left && browser.right === right)
+
+        browser.focus(left)
+        browser.showDashboard(browser.library)
+        browser.resume("a/wiki/乙.md")
+        #expect(browser.left === home.current && browser.right?.file == files[1])
+        browser.activate(right)
+        browser.activate(home.current)
+        browser.activate(left)
         #expect(browser.left === left && browser.right === right)
 
         left.editor.textView.insertText("---\nid: fixed\n---\n[[丁]]", replacementRange: NSRange(location: 0, length: 0))
@@ -323,6 +333,12 @@ extension WorkspaceTests {
         while browser.refreshing { await Task.yield() }
         #expect(try String(contentsOf: copy, encoding: .utf8) == draft)
         #expect(!left.modified && !left.conflict)
+        left.editor.textView.insertText("同步", replacementRange: NSRange(location: 0, length: 0))
+        try #require(left.modified)
+        try left.encodedText.write(to: copy, options: .atomic)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        #expect(!left.modified && !left.conflict && left.editor.text.hasPrefix("同步"))
         browser.close(left)
         #expect(browser.active === right && browser.companion == nil)
     }
@@ -482,11 +498,17 @@ extension WorkspaceTests {
         let otherTab = browser.activeTab
         browser.open(pdfPath)
         #expect(browser.readingTarget == other.path && browser.activeTab === otherTab)
+        #expect(browser.active.page == 1)
         browser.active.page = 1
         browser.open(paper.path)
         browser.open(pdfPath)
         #expect(browser.readingTarget == paper.path && browser.activeTab === paperTab)
         #expect(browser.active.page == 3 && otherTab.current.page == 1)
+        browser.showDashboard(browser.library)
+        browser.open(pdfPath)
+        #expect(browser.readingTarget == nil && browser.active !== pdfTab && browser.active !== otherTab.current)
+        browser.close(browser.active)
+        browser.activate(pdfTab)
         pdfTab.page = 2
         browser.close(pdfTab)
         let reopened = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
@@ -496,7 +518,12 @@ extension WorkspaceTests {
         #expect(reopened.active.page == 2 && reopened.readingTarget == nil)
         reopened.open(other.path)
         let reopenedPaper = reopened.activeTab
+        reopened.open(pdfPath)
+        #expect(reopened.active.page == 1 && reopened.readingTarget == other.path)
         reopened.open(pdfPath, page: 1)
         #expect(reopened.active.page == 1 && reopened.readingTarget == other.path && reopened.activeTab === reopenedPaper)
+        reopened.open(paper.path)
+        reopened.open(pdfPath)
+        #expect(reopened.active.page == 2 && reopened.readingTarget == paper.path)
     }
 }

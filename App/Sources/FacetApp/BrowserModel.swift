@@ -69,6 +69,13 @@ final class WorkspaceDocument: Identifiable {
         return Data(text.utf8)
     }
 
+    func acceptSavedText(_ data: Data) {
+        original = data
+        savedUnits = editor.state.doc.units
+        documentModified = false
+        conflict = false
+    }
+
     var documentModified = false
     var cellModified = false
     var conflict = false
@@ -147,13 +154,17 @@ final class BrowserModel {
     }
 
     func rememberReadingLine() {
-        for tab in documents where tab.file != nil { rememberReadingLine(tab) }
+        for tab in documents where tab !== active && tab.file != nil { rememberReadingLine(tab) }
+        rememberReadingLine(active)
     }
 
     private func rememberReadingLine(_ tab: WorkspaceDocument) {
         guard let path = tab.path else { return }
         if tab.pdf != nil {
             pdfPages[path] = tab.page > 1 ? tab.page : nil
+            if let paper = tab.paperPath {
+                pdfPages[path + "|" + paper] = tab.page
+            }
             defaults.set(pdfPages, forKey: pdfKey)
             return
         }
@@ -164,7 +175,10 @@ final class BrowserModel {
     }
 
     func resume(_ path: String) {
-        if let tab = documents.first(where: { $0.path == path }) { activate(tab); return }
+        if let tab = documents.first(where: { $0.path == path && $0.pdf == nil }) {
+            showDocument(tab)
+            return
+        }
         guard open(path), let line = readingLines[path] else { return }
         // 首次从首页打开时，等窗口结束布局再定位，避免初始滚动覆盖阅读位置。
         DispatchQueue.main.async {
@@ -435,7 +449,10 @@ final class BrowserModel {
         }
         let data = try Data(contentsOf: file)
         if data != tab.original {
-            if tab.modified || editing {
+            if !editing, tab.modified, data == tab.encodedText {
+                // 另一编辑器已写入同一份内容，保留本窗口的撤销栈与选区。
+                tab.acceptSavedText(data)
+            } else if tab.modified || editing {
                 tab.conflict = true
                 message = "“\(title(of: tab))”已在磁盘更改，已保留编辑内容，可另存副本。"
             } else {
@@ -510,13 +527,21 @@ final class BrowserModel {
 
     func focus(_ tab: WorkspaceDocument) {
         guard let next = companionTab, tab === next.current else { return }
+        editor.commitTableCell()
         if let window = editor.scrollView.window, let responder = window.firstResponder as? NSView,
            responder.isDescendant(of: editor.scrollView) { window.makeFirstResponder(nil) }
         companionTab = activeTab
         activeTab = next
         swap(&history, &otherHistory)
         activeOnRight.toggle()
+        if isNote, let path { recordRecent(path) }
         updateBacklinks()
+    }
+
+    // 从分屏控制台打开文档时始终使用另一栏，包括已经打开的标签。
+    private func showDocument(_ tab: WorkspaceDocument, restoring: Bool = false) {
+        if !restoring, file == nil, tab !== companion, let companion { focus(companion) }
+        activate(tab, history: !restoring)
     }
 
     func activate(_ tab: WorkspaceDocument, history: Bool = true) {
@@ -708,6 +733,7 @@ final class BrowserModel {
                       restoring position: Visit?, beside: Bool = false, createdIn paperTab: WorkspaceTab? = nil) throws -> Bool {
         let target = destination.id + "/" + url.path.dropFirst(destination.root.path.count + 1)
         let isPDF = url.pathExtension.lowercased() == "pdf"
+        let sharedPDF = isPDF && papers.lazy.filter { $0.pdfs.contains(target) }.prefix(2).count > 1
         let sourcePath: String?
         if let paperTab { sourcePath = paper(for: paperTab.current)?.path }
         else if let position { sourcePath = position.paperPath }
@@ -718,7 +744,8 @@ final class BrowserModel {
             guard $0.file == url else { return false }
             // 共用 PDF 的论文各自保留来源和当前页。
             if isPDF, let sourcePath { return paper(for: $0)?.path == sourcePath }
-            return !isPDF || position == nil || $0.paperPath == nil
+            // 从目录直接打开共用 PDF 时不能继承任意一篇论文的「完成」操作。
+            return !sharedPDF || $0.paperPath == nil
         }) {
             tab = existing
             if beside, let owner = tabs.first(where: { $0.contains(tab) }), owner.current !== tab {
@@ -731,7 +758,11 @@ final class BrowserModel {
             configure(tab)
             tab.paperPath = sourcePath
             if isPDF {
-                if let path = tab.path, let previous = pdfPages[path] { tab.page = max(1, previous) }
+                if let sourcePath, sharedPDF {
+                    tab.page = max(1, pdfPages[target + "|" + sourcePath] ?? 1)
+                } else {
+                    tab.page = max(1, pdfPages[target] ?? 1)
+                }
                 try tab.loadPDF(url)
             }
             else {
@@ -759,8 +790,7 @@ final class BrowserModel {
         if beside {
             split(tab, onRight: true, beside: active)
         } else {
-            if position == nil, file == nil, tab !== companion, let companion { focus(companion) }
-            activate(tab, history: position == nil)
+            showDocument(tab, restoring: position != nil)
         }
         message = nil
         if let pdf = tab.pdf {
@@ -825,11 +855,8 @@ final class BrowserModel {
         tab.usesCRLF = text.contains("\r\n")
         let normalized = tab.usesCRLF ? text.replacingOccurrences(of: "\r\n", with: "\n") : text
         editor.load(normalized, documentPath: url.path, foldProperties: folded)
-        tab.original = data
-        tab.savedUnits = editor.state.doc.units
-        tab.documentModified = false
+        tab.acceptSavedText(data)
         // FloKit 会归一化换行，只允许原文可逐字节往返的文件进入编辑。
-        tab.conflict = false
         tab.roundTrips = data == tab.encodedText
         tab.editable = library.allowsEditing(url, workspace: root) && tab.roundTrips
         editor.textView.isEditable = tab.editable && tab.mode != .preview
@@ -859,10 +886,7 @@ final class BrowserModel {
             // 文件事件可能还没送达，保存时按磁盘上的最新清单核对权限。
             try Workspace(root).saveNote(data, at: file, in: library, replacing: tab.original)
             tab.trackFile()
-            tab.original = data
-            tab.savedUnits = editor.state.doc.units
-            tab.conflict = false
-            tab.documentModified = false
+            tab.acceptSavedText(data)
             editor.refreshViewport()
         } catch {
             tab.conflict = true
@@ -1090,9 +1114,11 @@ extension BrowserModel {
         var seen = Set<String>()
         recent = recent.map(updated).filter { seen.insert($0).inserted }
         func relocatePositions(_ positions: inout [String: Int]) {
-            for (path, position) in positions where updated(path) != path {
+            for (path, position) in positions {
+                let next = path.components(separatedBy: "|").map(updated).joined(separator: "|")
+                guard next != path else { continue }
                 positions[path] = nil
-                positions[updated(path)] = position
+                positions[next] = position
             }
         }
         relocatePositions(&readingLines)

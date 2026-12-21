@@ -528,6 +528,8 @@ struct IndexTests {
             let edited = Data("# 修改后\n".utf8)
             try Workspace(root).saveNote(edited, at: file, in: opened, replacing: original)
             #expect(try Data(contentsOf: file) == edited)
+            // 另一个窗口先保存了相同的修改。
+            try Workspace(root).saveNote(edited, at: file, in: opened, replacing: original)
             #expect(throws: FacetError.self) {
                 try Workspace(root).saveNote(Data(), at: file, in: opened, replacing: original)
             }

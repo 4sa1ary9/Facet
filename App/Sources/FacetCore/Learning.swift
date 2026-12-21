@@ -4,7 +4,7 @@ struct PointEvent: LogEvent {
     enum Kind: String, Codable {
         case learn = "point.learn", review = "point.review", plan = "point.plan"
         case today = "point.today", backlog = "point.backlog"
-        case candidate = "point.candidate"
+        case candidate = "point.candidate", dismiss = "point.dismiss", ignore = "point.ignore"
         case pin = "point.pin", unpin = "point.unpin", move = "point.move"
     }
     let type: Kind
@@ -16,6 +16,8 @@ struct PointEvent: LogEvent {
     var redirects, physical: [String: String]?
     var advice: StudyPoint.Advice?
     var reason: String?
+    var rank: Int?
+    var wish: String?
 }
 
 package struct StudyPoint: Identifiable, Sendable {
@@ -25,10 +27,16 @@ package struct StudyPoint: Identifiable, Sendable {
     }
     var task: PointEvent?
     var suggestion: PointEvent?
+    var ignored = false
     package var advice: Advice?
     package let id, title, path, topic: String
     package let line: Int?
-    let block, back: String?
+    package let block: String?
+    let back: String?
+    package var answerLine: Int?
+    package var knowledge = false
+    package var career = false
+    package var related = Set<String>()
     package var due: String?
     package var forgot = false
     package var pins = Set<String>()
@@ -41,7 +49,9 @@ package struct Learning: Sendable {
     package let day: String
     package let budget: Int
     package private(set) var points = [String: StudyPoint]()
+    package private(set) var conflicts = [String: Set<String>]()
     package private(set) var history = [String: Set<String>]()
+    package private(set) var readingHistory = [String: Set<String>]()
     package private(set) var topics = [String: Int]()
     var large = Set<String>()
     var usedLarge = Set<String>()
@@ -55,6 +65,8 @@ package struct Learning: Sendable {
     }
     package let plan: ReadingPlan
     package let paths: Set<String>
+
+    package private(set) var careerNotes = [String]()
 
     package var reviews: [StudyPoint] { selected.filter { $0.due != nil } }
     package var fresh: [StudyPoint] { selected.filter { $0.due == nil } }
@@ -80,11 +92,29 @@ package struct Learning: Sendable {
             let wiki = doc.library.layer("wiki") + "/"
             let parts = doc.relative.dropFirst(wiki.count).split(separator: "/")
             let topic = doc.library.id + (doc.relative.hasPrefix(wiki) && parts.count > 1 ? "/" + parts[0] : "")
-            for card in doc.cards {
+            let modes = doc.library.modes
+            let career = modes["career"]?.matches(doc.relative) == true
+            let knowledge = modes["knowledge"]?.matches(doc.relative) == true
+            let cards = doc.cards
+            if career && cards.isEmpty { careerNotes.append(path) }
+            for card in cards {
                 let id = doc.cardID(card)
-                guard points[id] == nil else { throw FacetError("知识点 ID 重复，请检查 \(id)。") }
-                points[id] = StudyPoint(id: id, title: card.title, path: path, topic: topic,
-                                        line: card.block?.line, block: card.block?.id, back: card.back)
+                if let first = points.removeValue(forKey: id) {
+                    conflicts[id] = [first.path, path]
+                }
+                if conflicts[id] != nil {
+                    conflicts[id]?.insert(path)
+                    continue
+                }
+                var point = StudyPoint(id: id, title: card.title, path: path, topic: topic,
+                    line: card.block?.line, block: card.block?.id, back: card.back, answerLine: card.answer?.line,
+                    knowledge: knowledge, career: career)
+                if career, let block = card.block, let edges = index.connections[path] {
+                    let lines = (card.answer?.line ?? block.line)..<(card.answer?.end ?? block.end)
+                    point.related.formUnion(edges.outgoing.filter { lines.contains($0.sourceLine) }.map(\.path))
+                    point.related.formUnion(edges.incoming.filter { $0.anchor == "^" + block.id }.map(\.path))
+                }
+                points[id] = point
             }
         }
         usedLarge = restore(log.points, through: at).intersection(large)
@@ -104,8 +134,13 @@ package struct Learning: Sendable {
             case .today, .backlog:
                 points[id]?.task = event
                 points[id]?.suggestion = nil
+                points[id]?.ignored = false
             case .candidate:
                 points[id]?.suggestion = event
+            case .dismiss, .ignore:
+                points[id]?.suggestion = nil
+                let ignored = event.type == .ignore && date == day
+                points[id]?.ignored = ignored
             case .plan:
                 if date == day { points[id]?.advice = event.advice }
             case .pin, .unpin:
@@ -137,8 +172,18 @@ package struct Learning: Sendable {
             points[id]?.due = max(tomorrow, replay(ratings).map { localDay($0.due) } ?? tomorrow)
             points[id]?.forgot = ratings.last?.1 == .again
         }
-        for item in plan.completed where localDay(item.at) == day {
-            if let path = plan.targets[item.path] { used.insert(path); spent += item.minutes ?? 0 }
+        for item in plan.completed {
+            let date = localDay(item.at)
+            let path = plan.targets[item.path]
+            let page = path.flatMap { target in
+                history[date]?.first { points[$0]?.block == nil && points[$0]?.path == target }
+            }
+            if page == nil { readingHistory[date, default: []].insert(item.path) }
+            // 两台设备分别记录整页阅读与复习时，只计较高的一次估时。
+            if date == day, item.direct != true, let path {
+                used.insert(path)
+                spent += max(0, (item.minutes ?? 0) - (page.flatMap { charged[$0] } ?? 0))
+            }
         }
         return used
     }
@@ -163,8 +208,24 @@ package struct Learning: Sendable {
 
 extension Index {
     package func coreText(_ point: StudyPoint) throws -> String {
+        try excerpt(point, followAnswer: false).text
+    }
+
+    package func excerpt(_ point: StudyPoint, followAnswer: Bool = true) throws -> (path: String, line: Int?, text: String) {
         let doc = try document(point.path)
+        if followAnswer, let id = point.block, id.hasPrefix("q-"), let block = doc.note.blocks.first(where: { $0.id == id }) {
+            for link in doc.note.links where (block.line..<block.end).contains(link.line) {
+                let target = graph.resolve(link, from: point.path)
+                guard target.status == .ok, let path = target.path, let line = target.line,
+                      let note = documents[path]?.note else { continue }
+                let anchor = target.anchor?.hasPrefix("^") == true ? target.anchor : nil
+                guard anchor != nil || note.headings.contains(where: { $0.line == line }) else { continue }
+                let page = try read(path, line: anchor == nil ? line : nil, block: anchor)
+                return (path, line, String(page.markdown.prefix(600)))
+            }
+        }
         let heading = point.back.flatMap { name in doc.note.headings.first { $0.path.last == name } }
-        return String(try read(point.path, line: heading?.line, block: point.block).markdown.prefix(600))
+        let text = try read(point.path, line: heading?.line, block: point.block).markdown
+        return (point.path, point.answerLine ?? heading?.line ?? point.line, String(text.prefix(600)))
     }
 }

@@ -63,7 +63,7 @@ extension Index {
             let candidates: [Candidate]
         }
         let points = learning.advicePoints
-        guard !points.isEmpty else { throw FacetError("请先在候选区让 Agent 推荐，或勾选知识点生成今日待办。") }
+        guard !points.isEmpty else { throw FacetError("暂无可出题的知识点。请先从笔记或候选区添加知识点。") }
         let candidates = try points.map { point in
             var materials = [point.path: try coreText(point)]
             for path in point.pins.sorted() where learning.paths.contains(path) && path != point.path {

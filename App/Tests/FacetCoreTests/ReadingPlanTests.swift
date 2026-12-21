@@ -7,6 +7,149 @@ private let frequency = "computer-vision/wiki/frequency/频域.md"
 private let start = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 12))!
 
 struct ReadingPlanTests {
+    @Test func paperAbbreviationsKeepTheOriginalLinkAndTitle() throws {
+        try withWorkspace { root, db in
+            let title = "GLCP: Global-to-Local Connectivity Preservation for Tubular Structure Segmentation"
+            let file = "computer-vision/notes/thin/note.md"
+            try Data("# \(title)".utf8).write(to: root.appendingPathComponent(file))
+            let index = try Index(workspace: root, databaseURL: db)
+            let paper = try #require(index.papers.first { $0.path == "cv-crack/notes/thin/note.md" })
+            #expect(paper.title == title && paper.shortTitle == "GLCP")
+            #expect(try ReadingPlan(index).targets[file] == paper.path)
+            #expect(Paper.abbreviation("Frequency-aware network (FACS-net) and topology loss (CT-loss)", aliases: []) == "FACS-net")
+            #expect(Paper.abbreviation("Attention Residuals (AttnRes)", aliases: []) == "AttnRes")
+            #expect(Paper.abbreviation("A long descriptive paper name without an acronym", aliases: ["简称"]) == "简称")
+            #expect(Paper.abbreviation("CrackSSM", aliases: []) == "CrackSSM")
+        }
+    }
+
+    @Test func configuredResearchAreaUsesLibraryIDAndPhysicalPicks() throws {
+        try withWorkspace { root, db in
+            let manifest = "facet: 1\nid: text\nstudy_area: research\n"
+            try Data(manifest.utf8).write(to: root.appendingPathComponent("llm/facet.yaml"))
+            let index = try Index(workspace: root, databaseURL: db)
+            let plan = try ReadingPlan(index)
+            let picks = plan.selection([.init(path: model, reason: "研究方向")], day: localDay(start))
+            #expect(picks.accepted.map(\.area) == [.research])
+            #expect(plan.area(of: "text/wiki/模型 A.md") == .research)
+        }
+    }
+
+    @Test func directPaperReadingUpdatesHistoryWithoutCreatingATask() throws {
+        try withWorkspace { root, db in
+            let folder = "computer-vision/notes/thin/"
+            let main = folder + "note.md"
+            for name in ["paper.md", "understanding.md"] {
+                try Data(name.utf8).write(to: root.appendingPathComponent(folder + name))
+            }
+            let index = try Index(workspace: root, databaseURL: db)
+            var plan = try ReadingPlan(index)
+            let picks = ["paper.md", "understanding.md", "note.md"].map {
+                ReadingPlan.Pick(path: folder + $0, reason: "同一篇论文")
+            }
+            #expect(plan.selection(picks, day: localDay(start)).accepted.map(\.path) == [main])
+            let original = try #require(plan.targets[folder + "paper.md"])
+            let personal = try #require(plan.targets[folder + "understanding.md"])
+            #expect(original != personal)
+            try plan.readNext(personal, at: start)
+            let study = try Learning(index, at: start, preview: false)
+            let finish = try study.material(original, in: index, finish: true)
+            try study.confirm(finish, chosen: [], at: start + 1)
+            let updated = try Learning(index, at: start + 2, preview: false)
+            try updated.confirm(updated.material(personal, in: index, finish: true), chosen: [], at: start + 2)
+            let events = try WorkspaceLog(index.workspace, for: .reading).reading
+            #expect(events.filter { $0.action == .done }.map(\.path) == [main])
+            #expect(updated.plan.latest[main]?.action == .next)
+            #expect(updated.readingHistory == [updated.day: [main]])
+            #expect(updated.spent == 0 && updated.planned == 0)
+            #expect(try index.today(at: start + 2).items.isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(".facet/plans").path))
+            _ = try updated.plan.suggest(using: ProcessingRun(), agent: .claude, recent: [personal], wish: nil,
+                                         day: updated.day, preview: updated, executable: root.appendingPathComponent("fake-agent"))
+            let input = try String(contentsOf: root.appendingPathComponent("selection-input"), encoding: .utf8)
+            #expect(input.contains("课题论文已标记读完：[\"\(main)\"]"))
+        }
+    }
+
+    @Test func assignedPaperKeepsOneCompletionAfterRevisiting() throws {
+        try withWorkspace { root, db in
+            let main = "computer-vision/notes/thin/note.md"
+            let original = "computer-vision/notes/thin/paper.md"
+            try Data("原文".utf8).write(to: root.appendingPathComponent(original))
+            let index = try Index(workspace: root, databaseURL: db)
+            var plan = try ReadingPlan(index)
+            let path = try #require(plan.targets[original])
+            try plan.offer(path, at: start)
+            #expect(throws: FacetError.self) { try plan.offer("cv-crack/notes/thin/note.md", at: start) }
+            let box = try Learning(index, at: start, preview: false)
+            let article = try #require(box.candidates.first { $0.article?.path == main })
+            try box.generate([article.id], at: start + 1)
+            let study = try Learning(index, at: start + 1, preview: false)
+            try study.confirm(study.material(path, in: index, finish: true), chosen: [], at: start + 2)
+            plan = try ReadingPlan(index)
+            #expect(plan.selection([.init(path: original, reason: "重复")], day: study.day).accepted.isEmpty)
+            try plan.readNext(path, at: start + 3)
+            try index.workspace.appendLog([PlannedReading(at: start + 4, path: original, day: study.day, reason: "另一端读完",
+                                                         action: .done, minutes: 5)])
+            let replayed = try Learning(index, at: start + 5, preview: false)
+            #expect(replayed.spent == article.minutes && replayed.planned == 0)
+            #expect(replayed.plan.completed.count == 1 && replayed.plan.latest[main]?.action == .next)
+            #expect(replayed.readingHistory == [study.day: [main]])
+            #expect(try index.today(at: start + 5).items.map(\.done) == [true])
+            let file = try index.workspace.file(".facet/plans/\(Workspace.logDevice)/\(study.day).md")
+            #expect(try String(contentsOf: file, encoding: .utf8).contains("- [x] [[\(main)]]"))
+        }
+    }
+
+    @Test func newRecommendationsOnlyReplaceAutomaticItems() throws {
+        try withWorkspace { root, db in
+            let manual = "llm/notes/资料.md"
+            let carried = "llm/notes/未完成.md"
+            let automatic = "computer-vision/notes/thin/note.md"
+            let wished = "llm/notes/愿望.md"
+            for path in [carried, wished] { try Data(path.utf8).write(to: root.appendingPathComponent(path)) }
+            let index = try Index(workspace: root, databaseURL: db)
+            var plan = try ReadingPlan(index)
+            try plan.offer(manual, at: start)
+            try plan.save([.init(at: start - 86400, path: carried, day: localDay(start - 86400), reason: "昨日读物",
+                                 action: .today, minutes: 8)])
+            let day = localDay(start)
+            _ = try plan.add([.init(path: wished, reason: "愿望选读")], day: day, wish: "想读", at: start)
+            let preview = try Learning.recommendationPreview(index, at: start, minutes: 120)
+            plan = preview.plan
+            let first = try [carried, manual, model].map { file -> ReadingPlan.Pick in
+                let candidate = try #require(preview.candidates.first { $0.path == file })
+                return .init(path: file, reason: "重读", candidateID: candidate.id)
+            } + [ReadingPlan.Pick(path: automatic, reason: "论文")]
+            let result = try plan.add(first, day: day, wish: nil, at: start + 1, preview: preview)
+            #expect(result.count == 4)
+            let mixed = try Learning(index, at: start + 1, minutes: 120, preview: false)
+            let order = mixed.candidates.filter(\.recommended).map(\.path)
+            #expect(order == [carried, manual, model, "cv-crack/notes/thin/note.md", wished])
+            let after = try Learning.recommendationPreview(index, at: start + 2, minutes: 120)
+            #expect(after.plan.latest[carried]?.day == localDay(start - 86400))
+            #expect(after.planned == 0 && after.points["llm:wiki/模型 A.md"]?.suggestion?.rank == 2)
+            #expect(try index.today(at: start + 2).items.isEmpty)
+            _ = try plan.add([.init(path: "无效.md", reason: "失效")], day: day, wish: nil, at: start + 2, preview: after)
+            #expect(plan.items.contains { $0.path == automatic })
+            _ = try plan.add([.init(path: frequency, reason: "新推荐")], day: day, wish: nil, at: start + 3, preview: after)
+            let current = try Learning(index, at: start + 4, preview: false)
+            #expect(current.points["llm:wiki/模型 A.md"]?.suggestion == nil)
+            #expect(Set(current.plan.items.map(\.path)) == [manual, carried, frequency, wished])
+            #expect(current.plan.latest[manual]?.reason == "手动选读")
+            #expect(current.plan.latest[carried]?.reason == "昨日读物")
+            #expect(current.plan.latest[wished]?.wish == "想读")
+            try plan.ignore(#require(current.plan.latest[frequency]), at: start + 4)
+            #expect(plan.selection([.init(path: frequency, reason: "再推荐")], day: day).accepted.isEmpty)
+            let again = try Learning.recommendationPreview(index, at: start + 5, minutes: 120)
+            let id = try #require(again.points.values.first { $0.path == again.plan.targets[frequency] }).id
+            let byID = ReadingPlan.Pick(path: frequency, reason: "换成知识点", candidateID: id)
+            #expect(again.plan.selection([byID], day: day, preview: again).accepted.isEmpty)
+            let tomorrow = try Learning.recommendationPreview(index, at: start + 86400, minutes: 120)
+            #expect(tomorrow.plan.selection([byID], day: tomorrow.day, preview: tomorrow).accepted.count == 1)
+        }
+    }
+
     @Test func independentLimitsAndNextReading() throws {
         try withWorkspace { root, db in
             var picks = [ReadingPlan.Pick]()
@@ -36,6 +179,54 @@ struct ReadingPlanTests {
             #expect(box.plan.latest[next]?.action == .next)
             #expect(!box.candidates.contains { $0.article?.path == next })
             #expect(try index.today(at: start).items.isEmpty)
+        }
+    }
+
+    @Test func checkedArticlesAndPointsSurviveRefreshingUntilGeneration() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let preview = try Learning.recommendationPreview(index, at: start, minutes: 120)
+            var plan = preview.plan
+            let card = try #require(preview.candidates.first { $0.path == model })
+            let paper = "computer-vision/notes/thin/note.md"
+            let first = [ReadingPlan.Pick(path: model, reason: "新知识", candidateID: card.id),
+                         .init(path: paper, reason: "课题论文"), .init(path: "llm/notes/资料.md", reason: "可替换")]
+            _ = try plan.add(first, day: preview.day, wish: nil, at: start, preview: preview)
+            let current = try Learning.recommendationPreview(index, at: start + 1, minutes: 120)
+            let article = try #require(current.candidates.first { $0.article?.path == paper })
+            let checked: Set<String> = [card.id, article.id]
+            plan = current.plan
+            _ = try plan.add([.init(path: frequency, reason: "下一批")], day: current.day, wish: nil,
+                             at: start + 1, preview: current, keeping: checked)
+            let box = try Learning(index, at: start + 2, preview: false)
+            #expect(box.candidates.map(\.suggestion) == ["下一批", "新知识", "课题论文"])
+            #expect(try index.today(at: start + 2).items.isEmpty)
+            try box.generate(checked, at: start + 2)
+            let scheduled = try Learning(index, at: start + 3, preview: false)
+            #expect(scheduled.selected.map(\.id) == [card.id] && scheduled.reading.map(\.path) == [paper])
+            #expect(scheduled.candidates.map(\.suggestion) == ["下一批"])
+        }
+    }
+
+    @Test func shortSessionsUseTheAvailableBudgetWithoutDroppingPicks() throws {
+        try withWorkspace { root, db in
+            let picks = try (1...5).map { i -> ReadingPlan.Pick in
+                let file = "llm/notes/论文\(i).md"
+                try Data("# 论文 \(i)".utf8).write(to: root.appendingPathComponent(file))
+                return .init(path: file, reason: "按优先级阅读")
+            }
+            let index = try Index(workspace: root, databaseURL: db)
+            let preview = try Learning.recommendationPreview(index, at: start, minutes: 37)
+            var plan = preview.plan
+            _ = try plan.add(picks, day: preview.day, wish: nil, at: start, preview: preview)
+            let five = try Learning(index, at: start, minutes: 37, preview: false)
+            #expect(five.candidates.filter(\.recommended).map(\.minutes) == [8, 8, 8, 8, 5])
+            try five.ignore(#require(five.candidates.first).id, at: start + 1)
+            let four = try Learning(index, at: start + 1, minutes: 37, preview: false)
+            #expect(four.candidates.filter(\.recommended).map(\.minutes) == [8, 8, 8, 8])
+            #expect(four.plan.selection(picks, day: four.day, preview: four).skipped == [picks[0].path])
+            try four.generate(Set(four.candidates.map(\.id)), at: start + 2)
+            #expect(try Learning(index, at: start + 2, preview: false).planned == 32)
         }
     }
 
@@ -81,6 +272,11 @@ struct ReadingPlanTests {
             #expect(today.selected.map(\.id) == [id] && today.reading.isEmpty)
             #expect(today.candidates.contains { $0.article?.path == paper })
             #expect(try index.today(at: later).items.count == 1)
+            let duplicate = [ReadingPlan.Pick(path: model, reason: "再次推荐")]
+            #expect(today.plan.selection(duplicate, day: today.day, preview: today).accepted.isEmpty)
+            try today.learn([id], at: later + 1)
+            let finished = try Learning.recommendationPreview(index, at: later + 2, minutes: 120)
+            #expect(finished.plan.selection(duplicate, day: finished.day, preview: finished).accepted.isEmpty)
         }
     }
 

@@ -38,6 +38,7 @@ struct Manifest: Decodable, Sendable {
     var cards: [Card]?
     var scopes: [String: Rule]?
     var modes: [String: Rule]?
+    var study_area: String?
 }
 
 package struct Library: Sendable {
@@ -48,6 +49,11 @@ package struct Library: Sendable {
     func layer(_ name: String) -> String { manifest.layers?[name]?.path ?? name }
 
     var careerPrefix: String { id == "career" || root.lastPathComponent == "career" ? "" : "career/" }
+
+    var studyArea: StudyArea {
+        if let area = manifest.study_area { return area == "research" ? .research : .personal }
+        return id == "computer-vision" || root.lastPathComponent == "computer-vision" ? .research : .personal
+    }
 
     var modes: [String: Rule] {
         var rules = [
@@ -116,6 +122,9 @@ package struct Workspace: Sendable {
             if fm.fileExists(atPath: file.path) {
                 manifest = try YAMLDecoder().decode(Manifest.self, from: String(contentsOf: file, encoding: .utf8))
                 guard manifest.facet == 1 else { throw FacetError("“\(file.path)”的版本不受支持，仅支持 facet: 1。") }
+                if let area = manifest.study_area, !["research", "personal"].contains(area) {
+                    throw FacetError("“\(file.path)”中的 study_area 请使用 research 或 personal。")
+                }
             }
             let id = source.id ?? manifest.id ?? dir.lastPathComponent
             guard !id.isEmpty, !id.hasPrefix("."), !id.contains("/"), !id.contains(":"),

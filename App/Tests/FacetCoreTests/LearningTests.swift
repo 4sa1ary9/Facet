@@ -252,6 +252,7 @@ struct LearningTests {
             #expect(updated.items.isEmpty)
             let after = try Learning(index, at: date, minutes: 8)
             #expect(after.spent == 8)
+            #expect(after.history[after.day] == [model] && after.readingHistory.isEmpty)
             #expect(after.selected.isEmpty)
         }
     }
@@ -445,6 +446,144 @@ struct LearningTests {
             #expect(throws: FacetError.self) { try ReminderAdvice(reminders: titles + ["其他"]).validate() }
             #expect(throws: FacetError.self) { try ReminderAdvice(reminders: ["重复", "重复"]).validate() }
             #expect(throws: FacetError.self) { try ReminderAdvice(reminders: ["分行\n标题"]).validate() }
+        }
+    }
+}
+
+extension LearningTests {
+    @Test func duplicateCardIdentityPausesOnlyTheAmbiguousTask() throws {
+        try withWorkspace { root, db in
+            let first = "llm/wiki/原始.md"
+            let other = "llm/wiki/副本.md"
+            let id = "llm:stable"
+            try Data("---\nid: stable\n---\n# 原始".utf8).write(to: root.appendingPathComponent(first))
+            let index = try Index(workspace: root, databaseURL: db)
+            try Learning(index, at: start, preview: false).addToToday(id, at: start)
+            try FileManager.default.copyItem(at: root.appendingPathComponent(first), to: root.appendingPathComponent(other))
+            let copied = try Index(workspace: root, databaseURL: db)
+            let paused = try Learning(copied, at: start, preview: false)
+            #expect(paused.conflicts[id] == [first, other])
+            #expect(paused.points[id] == nil && paused.points[model] != nil)
+            #expect(paused.selected.isEmpty)
+            #expect(try copied.today(at: start).items.isEmpty)
+            try Data("# 副本".utf8).write(to: root.appendingPathComponent(other))
+            let repaired = try Index(workspace: root, databaseURL: db)
+            let restored = try Learning(repaired, at: start, preview: false)
+            #expect(restored.conflicts.isEmpty && restored.selected.map(\.path) == [first])
+            #expect(try repaired.today(at: start).items.map(\.text) == ["[[\(first)]]"])
+        }
+    }
+
+    @Test func offlineReviewRequiresAGradeEvenAfterRereading() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            try Learning(index, at: start).learn([model], at: start)
+            let date = start + 86400
+            let box = try Learning(index, at: date, preview: false)
+            #expect(box.candidates.filter(\.recommended).map(\.id) == [model])
+            try box.generate([model], at: date)
+            let today = try Learning(index, at: date, preview: false)
+            let read = try today.material("llm/wiki/模型 A.md", in: index, finish: true)
+            #expect(!read.initial.contains(model))
+            try today.confirm(read, chosen: [model], at: date + 1)
+            try index.workspace.appendLog([PointEvent(type: .learn, at: date + 2, id: model, minutes: 8)])
+            let stillDue = try Learning(index, at: date + 2, preview: false)
+            #expect(stillDue.spent == 0 && stillDue.planned == today.planned)
+            #expect(stillDue.history[stillDue.day] == nil && stillDue.reviews.map(\.id) == [model])
+            #expect(try index.today(at: date + 2).items.map(\.done) == [false])
+            try stillDue.rate(model, grade: .good, at: date + 3)
+            let graded = try Learning(index, at: date + 3, preview: false)
+            #expect(graded.spent == today.planned && graded.planned == 0)
+            #expect(graded.history[graded.day] == [model] && graded.readingHistory.isEmpty)
+            #expect(try index.today(at: date + 3).items.map(\.done) == [true])
+            let paper = PlannedReading(at: date + 4, path: read.id, day: graded.day, reason: "另一台设备读完",
+                                       action: .done, minutes: 8)
+            try index.workspace.appendLog([paper])
+            let merged = try Learning(index, at: date + 4, preview: false)
+            #expect(merged.spent == 8 && merged.readingHistory.isEmpty)
+            #expect(try index.today(at: date + 4).items.map(\.done) == [true])
+        }
+    }
+
+    @Test func readingAndFocusFollowPhysicalFolderMoves() throws {
+        try withWorkspace { root, db in
+            let original = "computer-vision/wiki/segmentation/骨架化.md"
+            let index = try Index(workspace: root, databaseURL: db)
+            let day = localDay(.now)
+            try index.workspace.saveFocus(["cv-crack:skeleton", "cv-crack/wiki/segmentation/骨架化.md"])
+            try index.workspace.appendLog([PlannedReading(at: .now, path: original, day: day, reason: "复习", action: .today, minutes: 8)])
+            _ = try index.move([(original, "llm/wiki/新笔记.md")], apply: true)
+            try Data("# 新资料".utf8).write(to: root.appendingPathComponent(original))
+            let next = try Index(workspace: root, databaseURL: db)
+            let updated = try Learning(next)
+            #expect(updated.selected.map(\.id) == ["llm:skeleton"])
+            #expect(updated.planned == 8)
+            #expect(try next.workspace.focus() == ["llm:skeleton", "llm/wiki/新笔记.md"])
+            #expect(try next.today().items.map(\.text) == ["[[llm/wiki/新笔记.md]]"])
+            #expect(try ReadingPlan(next).latest[original] == nil)
+        }
+    }
+}
+
+extension LearningTests {
+    @Test func careerCardsAndWeekOfReviews() throws {
+        try withWorkspace { root, db in
+            let jd = "artificial-intelligence/career/公司 JD.md"
+            try Data("# 开发岗位\n[[qbank#^q-cache]]".utf8).write(to: root.appendingPathComponent(jd))
+            let index = try Index(workspace: root, databaseURL: db)
+            let first = try Learning(index, at: start)
+            let q = try #require(first.points["artificial-intelligence:career/qbank.md#^q-cache"])
+            let p = try #require(first.points["artificial-intelligence:career/pbank.md#^p-speed"])
+            #expect(q.knowledge && q.career && p.career)
+            #expect(q.related.contains(jd))
+            #expect(first.points["artificial-intelligence:career/qbank.md#^q-prefill"]?.related.contains(jd) == false)
+            #expect(first.careerNotes.contains(jd))
+            let answer = try index.excerpt(q)
+            #expect(answer.text.contains("注意力机制") && answer.path.hasSuffix("/注意力.md"))
+            #expect(try index.excerpt(p).text.contains("缓存"))
+            #expect(try index.read(p.path, line: p.answerLine).markdown.contains("多轮对话"))
+            let request = try first.material(q.path, in: index, finish: true, pointID: q.id)
+            try first.addToToday(q.id, at: start)
+            try Learning(index, at: start).confirm(request, chosen: [q.id], at: start)
+            for day in 1...7 {
+                let date = Calendar.current.date(byAdding: .day, value: day, to: start)!
+                let preview = try Learning(index, at: date, minutes: 5)
+                #expect(throws: FacetError.self) { try preview.confirm(request, chosen: [q.id], at: date) }
+                #expect(preview.candidates.filter { $0.id == q.id }.count == 1)
+                try preview.generate([q.id], at: date)
+                let selected = try Learning(index, at: date, minutes: 5)
+                try selected.rate(q.id, grade: .again, at: date)
+                let after = try Learning(index, at: date, minutes: 5)
+                #expect(after.history.count == day + 1)
+                #expect(after.spent == selected.planned && after.planned == 0)
+                #expect(try index.today(at: date).items.map(\.done) == [true])
+            }
+        }
+    }
+}
+
+extension LearningTests {
+    @Test func crossLibraryMoveCannotMergeTwoCardHistories() throws {
+        try withWorkspace { root, db in
+            let local = "llm/wiki/本地.md"
+            let other = "agent/wiki/其他.md"
+            let ordinary = "llm/notes/未制卡.md"
+            for path in [local, other, ordinary] {
+                try Data("---\nid: shared\n---\n# 样本".utf8).write(to: root.appendingPathComponent(path))
+            }
+            let index = try Index(workspace: root, databaseURL: db)
+            let before = try Learning(index)
+            try before.learn(["llm:shared"])
+            let moves = [(local, "agent/wiki/改名.md")]
+            #expect(throws: FacetError.self) { try index.move(moves) }
+            #expect(throws: FacetError.self) { try index.move(moves, apply: true) }
+            #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent(local).path))
+            let after = try Learning(index)
+            #expect(after.points["llm:shared"]?.due != nil && after.points["agent:shared"]?.due == nil)
+            _ = try index.move([(ordinary, "new/wiki/新增.md")], apply: true)
+            let updated = try Learning(Index(workspace: root, databaseURL: db))
+            #expect(updated.points["llm:shared"]?.due != nil)
+            #expect(try #require(updated.points["new:shared"]).due == nil)
         }
     }
 }

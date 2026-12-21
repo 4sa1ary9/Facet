@@ -2,19 +2,8 @@ import FacetCore
 import SwiftUI
 
 private enum SettingsSection: String, CaseIterable {
-    case all = "全部设置", general = "通用", appearance = "外观", notes = "笔记与知识库"
+    case general = "通用", appearance = "外观", notes = "笔记与知识库"
     case learning = "学习与 Agent", services = "投递与集成"
-
-    var symbol: String {
-        switch self {
-        case .all: "square.grid.2x2"
-        case .general: "gearshape"
-        case .appearance: "paintpalette"
-        case .notes: "books.vertical"
-        case .learning: "graduationcap"
-        case .services: "puzzlepiece.extension"
-        }
-    }
 }
 
 private enum SettingsPage: String, CaseIterable {
@@ -49,117 +38,140 @@ private enum SettingsPage: String, CaseIterable {
 struct SettingsView: View {
     @Bindable var browser: BrowserModel
     let today: TodayModel
-    @State private var section = SettingsSection.all
-    @State private var page: SettingsPage?
+    @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.colorScheme) private var scheme
+    @State private var selection = SettingsPage.startup
+    @State private var scope: SettingsSection?
     @State private var query = ""
-    @FocusState private var searching: Bool
-
-    private var terms: [Substring] { query.split(whereSeparator: \.isWhitespace) }
-    private var title: String { terms.isEmpty ? section.rawValue : "搜索结果" }
+    @FocusState private var listFocused: Bool
 
     private var results: [SettingsPage] {
-        let words = terms
+        let words = query.split(whereSeparator: \.isWhitespace)
         return SettingsPage.allCases.filter { page in
             let info = page.info
-            if words.isEmpty { return section == .all || section == info.section }
+            if let scope, info.section != scope { return false }
             let text = [info.section.rawValue, page.rawValue, info.subtitle, info.keywords].joined(separator: " ")
             return words.allSatisfy { text.localizedStandardContains(String($0)) }
         }
     }
 
     var body: some View {
+        let pages = results
+        let active = pages.contains(selection) ? selection : pages.first
         HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                HStack(spacing: 6) {
+            sidebar(pages, active: active)
+                .frame(width: 232)
+                .background(Color(white: scheme == .dark ? 0.13 : 0.97))
+            Divider()
+            if let active {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 28) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(active.rawValue).interfaceFont(.title2).fontWeight(.semibold)
+                                .accessibilityAddTraits(.isHeader)
+                            Text(active.info.subtitle).foregroundStyle(.secondary)
+                        }
+                        detail(active)
+                    }
+                    .frame(maxWidth: 720, alignment: .leading)
+                    .padding(.horizontal, 40).padding(.vertical, 34)
+                    .frame(maxWidth: .infinity)
+                    .labeledContentStyle(PreferenceRow()).toggleStyle(.switch)
+                }
+                .id(active)
+            } else {
+                ContentUnavailableView {
+                    Label("未找到相关设置", systemImage: "magnifyingglass")
+                } actions: {
+                    Button("显示全部设置") { query = ""; scope = nil }
+                }
+            }
+        }
+        .background(Color(white: scheme == .dark ? 0.095 : 1))
+        .interfaceFont(.body)
+        .frame(minWidth: 840, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity)
+    }
+
+    private func sidebar(_ pages: [SettingsPage], active: SettingsPage?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                dismissWindow()
+                openWindow(id: "main")
+            } label: {
+                Label("返回 Facet", systemImage: "arrow.left")
+                    .padding(.horizontal, 10).frame(height: 32).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).keyboardShortcut("[", modifiers: .command)
+            .padding(.top, 8).padding(.bottom, 14)
+
+            HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("搜索设置", text: $query).textFieldStyle(.plain).focused($searching)
-                        .onSubmit { if !terms.isEmpty { open(results.first) } }
+                    TextField("搜索设置", text: $query).textFieldStyle(.plain)
+                        .onSubmit { if active != nil { listFocused = true } }
                     if !query.isEmpty {
                         Button("清除搜索", systemImage: "xmark.circle.fill") { query = "" }
                             .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
                     }
                 }
-                .padding(8).background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8)).padding(12)
-                List(SettingsSection.allCases, id: \.self, selection: Binding(
-                    get: { terms.isEmpty ? section : nil },
-                    set: { value in
-                        guard let value else { return }
-                        query = ""
-                        section = value
-                        page = nil
-                    }
-                )) { item in
-                    Label(item.rawValue, systemImage: item.symbol).interfaceFont(.body)
-                        .lineLimit(1).padding(.vertical, 5).tag(item)
-                }
-                .listStyle(.sidebar)
-            }
-            .frame(width: 196).background(.regularMaterial)
-            Divider()
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) {
-                    if page != nil {
-                        Button("返回" + title, systemImage: "chevron.left") { page = nil }
-                            .labelStyle(.iconOnly).buttonStyle(.borderless)
-                            .keyboardShortcut("[", modifiers: .command).help("返回" + title + " (⌘[)")
-                    }
-                    Text(page?.rawValue ?? title).interfaceFont(.title2).fontWeight(.semibold)
-                        .accessibilityAddTraits(.isHeader)
-                    if let page {
-                        Spacer()
-                        Text(page.info.section.rawValue).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.horizontal, 30).padding(.top, 24).padding(.bottom, 18)
-                // 进入详情时保留原列表，返回时仍在打开条目的位置。
-                ZStack {
-                    overview.id(section).id(query)
-                        .opacity(page == nil ? 1 : 0)
-                        .disabled(page != nil).accessibilityHidden(page != nil)
-                    if let page {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 22) { detail(page) }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 30).padding(.bottom, 26)
-                                .labeledContentStyle(PreferenceRow()).toggleStyle(.switch)
+                .padding(.horizontal, 12).frame(height: 32)
+                .overlay { Capsule().strokeBorder(.primary.opacity(0.18)) }
+                Menu {
+                    Picker("筛选板块", selection: $scope) {
+                        Text("全部板块").tag(SettingsSection?.none)
+                        ForEach(SettingsSection.allCases, id: \.self) { group in
+                            Text(group.rawValue).tag(Optional(group))
                         }
-                    }
+                    }.pickerStyle(.inline).labelsHidden()
+                } label: {
+                    Image(systemName: scope == nil ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                        .foregroundStyle(scope == nil ? Color.secondary : Color.accentColor)
+                        .frame(width: 24, height: 30)
                 }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("筛选板块").help(scope?.rawValue ?? "筛选板块")
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .interfaceFont(.body)
-        .frame(width: 816, height: 596)
-        .onChange(of: query) { page = nil }
-    }
+            .padding(.bottom, 10)
 
-    private func open(_ item: SettingsPage?) {
-        guard let item else { return }
-        searching = false
-        page = item
-    }
-
-    @ViewBuilder private var overview: some View {
-        let matches = results
-        if matches.isEmpty {
-            ContentUnavailableView("未找到相关设置", systemImage: "magnifyingglass")
-        } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    ForEach(SettingsSection.allCases.dropFirst(), id: \.self) { group in
-                        let items = matches.filter { $0.info.section == group }
-                        if !items.isEmpty {
-                            SettingsGroup(group == section && terms.isEmpty ? nil : group.rawValue, padding: 0) {
-                                ForEach(items, id: \.self) { item in
-                                    if item != items.first { Divider().padding(.leading, 48) }
-                                    SettingsLink(item: item) { open(item) }
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 21) {
+                        ForEach(SettingsSection.allCases, id: \.self) { group in
+                            let items = pages.filter { $0.info.section == group }
+                            if !items.isEmpty {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(group.rawValue).foregroundStyle(.secondary)
+                                        .padding(.leading, 9).padding(.bottom, 6)
+                                        .accessibilityAddTraits(.isHeader)
+                                    ForEach(items, id: \.self) { item in
+                                        SettingsLink(item: item, selected: item == active) {
+                                            selection = item
+                                            listFocused = true
+                                        }.id(item)
+                                    }
                                 }
                             }
                         }
                     }
+                    .padding(.bottom, 14).padding(.trailing, 6)
                 }
-                .padding(.horizontal, 30).padding(.bottom, 26)
+                .focusable().focusEffectDisabled().focused($listFocused)
+                .onChange(of: pages) {
+                    if let active {
+                        selection = active
+                        reader.scrollTo(active)
+                    }
+                }
+                .onChange(of: selection) { reader.scrollTo(selection) }
             }
+        }
+        .padding(.horizontal, 8)
+        .onKeyPress(keys: [.upArrow, .downArrow]) { key in
+            guard let active, let index = pages.firstIndex(of: active) else { return .ignored }
+            let next = index + (key.key == .upArrow ? -1 : 1)
+            if pages.indices.contains(next) { selection = pages[next] }
+            return .handled
         }
     }
 
@@ -205,50 +217,47 @@ struct SettingsView: View {
 
 private struct SettingsLink: View {
     let item: SettingsPage
+    let selected: Bool
     let action: () -> Void
     @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: item.info.symbol).frame(width: 20).foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.rawValue).fontWeight(.medium)
-                    Text(item.info.subtitle).interfaceFont(.callout).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "chevron.right").interfaceFont(.caption).fontWeight(.semibold)
-                    .foregroundStyle(.tertiary).accessibilityHidden(true)
+            HStack(spacing: 9) {
+                Image(systemName: item.info.symbol)
+                    .environment(\.locale, Locale(identifier: "en"))
+                    .frame(width: 16).accessibilityHidden(true)
+                Text(item.rawValue).lineLimit(1)
             }
-            .padding(.horizontal, 16).padding(.vertical, 12)
+            .padding(.horizontal, 9)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
             .contentShape(Rectangle())
-            .background(.primary.opacity(hovered ? 0.045 : 0))
+            .background(.primary.opacity(selected ? 0.085 : hovered ? 0.045 : 0), in: RoundedRectangle(cornerRadius: 9))
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
 struct SettingsGroup<Content: View>: View {
     let title: String?
-    let padding: CGFloat
     let content: Content
 
-    init(_ title: String?, padding: CGFloat = 16, @ViewBuilder content: () -> Content) {
+    init(_ title: String?, @ViewBuilder content: () -> Content) {
         self.title = title
-        self.padding = padding
         self.content = content()
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            if let title { Text(title).interfaceFont(.headline).accessibilityAddTraits(.isHeader) }
-            VStack(alignment: .leading, spacing: padding) { content }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(padding)
-                .background(.background).clipShape(RoundedRectangle(cornerRadius: 10))
-                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.separator.opacity(0.4)) }
+        VStack(alignment: .leading, spacing: 16) {
+            if let title {
+                Text(title).interfaceFont(.headline).accessibilityAddTraits(.isHeader)
+                Divider()
+            }
+            content
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

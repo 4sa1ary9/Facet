@@ -20,6 +20,8 @@ struct FacetApp: App {
             SettingsView(browser: delegate.browser, today: delegate.model)
                 .modifier(InterfaceTypography())
         }
+        .defaultSize(width: 960, height: 680)
+        .windowResizability(.contentMinSize)
     }
 }
 

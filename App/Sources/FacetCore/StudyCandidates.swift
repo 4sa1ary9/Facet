@@ -77,7 +77,7 @@ extension Learning {
         let large: Set<String>
 
         mutating func reserve(_ minutes: Int, for paths: [String]) -> String? {
-            guard minutes <= remaining else { return "超出学习预算，请减少勾选或调高分钟数。" }
+            guard minutes <= remaining else { return "超出学习预算，今天还剩 \(max(0, remaining)) 分钟。" }
             let next = occupied.union(paths.filter(large.contains))
             guard next.count <= max(5, occupied.count) else { return "每天最多安排 5 份大文档。" }
             remaining -= minutes
@@ -222,15 +222,17 @@ extension Learning {
         candidates = candidates.filter(\.recommended) + candidates.filter { !$0.recommended }
     }
 
+    package func limit(for chosen: [StudyCandidate]) -> String? {
+        var capacity = available
+        return capacity.reserve(chosen.reduce(0) { $0 + $1.minutes }, for: chosen.map(\.path))
+    }
+
     package func generate(_ ids: Set<String>, at: Date = .now) throws {
         let chosen = candidates.filter { ids.contains($0.id) }
         guard day == localDay(at), !chosen.isEmpty, ids.count == chosen.count else {
             throw FacetError("候选已变化，请重新选择。")
         }
-        var capacity = available
-        if let message = capacity.reserve(chosen.reduce(0) { $0 + $1.minutes }, for: chosen.map(\.path)) {
-            throw FacetError(message)
-        }
+        if let message = limit(for: chosen) { throw FacetError(message) }
         var articles = [PlannedReading]()
         var events = [PointEvent]()
         for item in chosen {

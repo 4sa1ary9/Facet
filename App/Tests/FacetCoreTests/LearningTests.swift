@@ -209,9 +209,12 @@ struct LearningTests {
             try first.learn(long, at: start)
             let next = start + 86400
             let preview = try study(next, 6)
+            let recommended = preview.candidates.filter(\.recommended)
+            #expect(preview.limit(for: preview.candidates) != nil)
+            #expect(preview.limit(for: recommended) == nil)
             let four = Set(preview.candidates.prefix(4).map(\.id))
             #expect(throws: FacetError.self) { try preview.generate(four, at: next) }
-            try preview.generate(Set(preview.candidates.filter(\.recommended).map(\.id)), at: next)
+            try preview.generate(Set(recommended.map(\.id)), at: next)
             let small = try study(next, 6)
             #expect(small.planned == 6)
             #expect(small.deferred == 5)

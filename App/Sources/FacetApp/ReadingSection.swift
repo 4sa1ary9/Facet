@@ -55,7 +55,6 @@ struct ReadingSection: View {
     let browser: BrowserModel
     let now: Date
     private var day: String { localDay(now) }
-    private var wish: String { model.wish.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         Section {
@@ -69,15 +68,6 @@ struct ReadingSection: View {
                     Stepper("预算 \(model.minutes) 分钟", value: $model.minutes, in: 5...240, step: 5)
                         .fixedSize().onChange(of: model.minutes) { model.refreshStudy(browser) }
                 }
-                HStack {
-                    TextField("阅读愿望，比如复习 RAG 的分块策略", text: $model.wish)
-                        .textFieldStyle(.roundedBorder).onSubmit(select)
-                    Picker("安排到", selection: $model.tomorrow) {
-                        Text("今天").tag(false)
-                        Text("明天").tag(true)
-                    }.labelsHidden().pickerStyle(.segmented).frame(width: 102)
-                    Button("按愿望选文", action: select).buttonStyle(.bordered).disabled(wish.isEmpty)
-                }.disabled(model.busy || model.plan == nil)
             }.padding(.vertical, 12).selectionDisabled()
             if let study = model.learning {
                 let reviews = study.reviews
@@ -86,7 +76,7 @@ struct ReadingSection: View {
                 if !study.reading.isEmpty { Text("继续读").font(.headline).padding(.top, 8).selectionDisabled(); rows(study.reading, scheduled: true) }
                 if !fresh.isEmpty { Text("新知识").font(.headline).padding(.top, 8).selectionDisabled(); points(fresh) }
                 if study.planned == 0 {
-                    Text(study.spent > 0 ? "今天的学习已完成。" : "还没有今日待办。生成后会显示在这里。")
+                    Text(study.spent > 0 ? "今天的学习已完成。" : "还没有今日待办。可从候选区加入。")
                         .foregroundStyle(.secondary)
                 }
                 CandidateSection(study: study, model: model, browser: browser, change: change)
@@ -173,11 +163,6 @@ struct ReadingSection: View {
 
     private func change(_ item: PlannedReading, _ action: PlannedReading.Action) {
         model.change(item, to: action, browser: browser)
-    }
-
-    private func select() {
-        guard !wish.isEmpty, let role = model.presets.first(where: { $0.id == "reading" }) else { return }
-        model.send(role, browser: browser, instruction: wish, next: model.tomorrow)
     }
 }
 

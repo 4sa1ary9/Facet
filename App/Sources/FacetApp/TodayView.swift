@@ -36,7 +36,7 @@ struct TodayView: View {
                 let wide = proxy.size.width >= 850
                 HStack(alignment: .top, spacing: 0) {
                     List(selection: $selection) {
-                        if model.busy || model.pending != nil || model.selectionMessage != nil || !model.conversation.isEmpty {
+                        if !model.recommending && (model.busy || model.pending != nil || model.selectionMessage != nil || !model.conversation.isEmpty) {
                             AgentResult(model: model, browser: browser, compact: true)
                                 .padding(.vertical, 8).selectionDisabled()
                         }

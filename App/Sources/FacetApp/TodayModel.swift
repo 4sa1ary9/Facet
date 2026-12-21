@@ -43,6 +43,7 @@ final class TodayModel {
     private(set) var names = [String: String]()
     private(set) var run: ProcessingRun?
     var busy: Bool { run != nil }
+    private(set) var recommending = false
     var selectionMessage: String?
     private(set) var learning: Learning?
     var minutes: Int {
@@ -64,6 +65,7 @@ final class TodayModel {
             if oldValue.choice(recordsPreset).agent != agentPreferences.choice(recordsPreset).agent { refresh() }
         }
     }
+    var choosingTopic = false
     var wish = ""
     var tomorrow = false
     var plan: ReadingPlan? { learning?.plan }
@@ -336,9 +338,10 @@ extension TodayModel {
         let key = sessionKey
         let previous = role.output == .text ? session : nil
         run = current
+        recommending = role.output == .picks
         selectionMessage = "\(agent.name) · \(role.name)…"
         Task {
-            defer { run = nil }
+            defer { run = nil; recommending = false }
             do {
                 if role.output == .picks {
                     guard let index else { throw FacetError("正在准备索引，请稍后重试。") }
@@ -407,7 +410,7 @@ extension TodayModel {
             case let .study(advice, day):
                 guard day == localDay(.now) else { throw FacetError("日期已过，请重新规划。") }
                 try updateStudy(browser.index) { try $0.confirm(advice) }
-                selectionMessage = "已保存自测题和重点，待办由你勾选生成。"
+                selectionMessage = "已保存自测题和重点。可从候选区勾选加入今日待办。"
             case let .reminders(titles, day):
                 guard day == localDay(.now) else { throw FacetError("日期已过，请重新规划。") }
                 try Agenda.addReminders(titles)

@@ -29,9 +29,11 @@ struct StudyTag: View {
 
     var body: some View {
         let (name, color) = tag
-        Text(verbatim: name).font(.caption.weight(.medium)).foregroundStyle(color)
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+        Text(verbatim: name)
+            .font(.callout.weight(.regular))
+            .foregroundStyle(color.mix(with: .primary, by: 0.35))
+            .padding(.horizontal, 6).padding(.vertical, 1)
+            .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
             .lineLimit(1).layoutPriority(1)
     }
 }

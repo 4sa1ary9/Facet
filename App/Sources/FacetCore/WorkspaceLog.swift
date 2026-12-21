@@ -39,47 +39,130 @@ extension Workspace {
 struct WorkspaceLog {
     enum Selection { case decisions, reading, today, study }
     private struct Header: Decodable { let type: String }
+    private enum Change {
+        case reading(PlannedReading)
+        case point(PointEvent)
+    }
+    private typealias Entry = (at: Date, order: Int, change: Change)
 
     private(set) var reviews = [ReviewEvent]()
     private(set) var reading = [PlannedReading]()
     private(set) var points = [PointEvent]()
+    private(set) var tasks = [String: Bool]()
 
-    init(_ workspace: Workspace, for selection: Selection) throws {
+    init(_ workspace: Workspace, for selection: Selection, through date: Date = .distantFuture) throws {
         let directory = Workspace.logDirectory
         let log = try workspace.file(directory)
         let fm = FileManager.default
         guard fm.fileExists(atPath: log.path) else { return }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .millisecondsSince1970
+        var entries = [Entry]()
+        var progress = [(order: Int, data: Data)]()
+        let start = selection == .today ? Calendar.current.startOfDay(for: date) : .distantPast
+        var hasTasks = false
+
+        func read(_ data: Data) throws {
+            for line in data.split(separator: 10) {
+                let type = try decoder.decode(Header.self, from: line).type
+                let order = entries.count + progress.count
+                if selection == .decisions {
+                    if ReviewEvent.Kind(rawValue: type) != nil {
+                        reviews.append(try decoder.decode(ReviewEvent.self, from: line))
+                    }
+                } else if PlannedReading.Kind(rawValue: type) != nil {
+                    let item = try decoder.decode(PlannedReading.self, from: line)
+                    entries.append((item.at, order, .reading(item)))
+                } else if let kind = PointEvent.Kind(rawValue: type) {
+                    switch (selection, kind) {
+                    case (.study, _), (_, .move), (.today, .today): break
+                    case (.today, .backlog), (.today, .learn), (.today, .review):
+                        // 仅当今天有知识点待办时，才需要解码这些进度记录。
+                        if !hasTasks {
+                            progress.append((order, line))
+                            continue
+                        }
+                    default: continue
+                    }
+                    let event = try decoder.decode(PointEvent.self, from: line)
+                    if selection == .today && kind == .today {
+                        guard (start...date).contains(event.at) else { continue }
+                        hasTasks = true
+                    }
+                    entries.append((event.at, order, .point(event)))
+                }
+            }
+        }
         for month in try fm.contentsOfDirectory(atPath: log.path).sorted() where month.wholeMatch(of: /\d{4}-\d{2}/) != nil {
             let folder = try workspace.file("\(directory)/\(month)")
             for name in try fm.contentsOfDirectory(atPath: folder.path).sorted() where name.hasSuffix(".jsonl") {
                 let url = try workspace.file("\(directory)/\(month)/\(name)")
-                try read(Data(contentsOf: url), for: selection, using: decoder)
+                try read(Data(contentsOf: url))
             }
         }
-        // 时间相同时稳定保留月份、设备文件名和行序。
-        reviews.sort { $0.at < $1.at }
-        reading.sort { $0.at < $1.at }
-        points.sort { $0.at < $1.at }
+        if selection == .decisions {
+            reviews.sort { $0.at < $1.at }
+            return
+        }
+        if hasTasks {
+            for (order, line) in progress {
+                let event = try decoder.decode(PointEvent.self, from: line)
+                entries.append((event.at, order, .point(event)))
+            }
+        }
+        // 同一毫秒内按月份、设备文件名和行序重放，移动只影响它之前的记录。
+        entries.sort { ($0.at, $0.order) < ($1.at, $1.order) }
+        resolve(entries, through: date)
+        if hasTasks { collectTasks(since: start) }
     }
 
-    private mutating func read(_ data: Data, for selection: Selection, using decoder: JSONDecoder) throws {
-        for line in data.split(separator: 10) {
-            let type = try decoder.decode(Header.self, from: line).type
-            func collect<Event: LogEvent>(_ events: inout [Event]) throws {
-                guard Event.Kind(rawValue: type) != nil else { return }
-                events.append(try decoder.decode(Event.self, from: line))
+    private mutating func resolve(_ entries: [Entry], through date: Date) {
+        var redirects = [String: String]()
+        var physical = [String: String]()
+        func merge(_ moved: [String: String]?, into paths: inout [String: String]) {
+            guard let moved else { return }
+            let targets = moved.mapValues { paths[$0] ?? $0 }
+            paths.merge(targets) { _, earlier in earlier }
+        }
+        for entry in entries.reversed() where entry.at <= date {
+            switch entry.change {
+            case .reading(var item):
+                if let path = physical[item.path] { item.path = path }
+                item.siblings = item.siblings?.map { physical[$0] ?? $0 }
+                reading.append(item)
+            case .point(let event) where event.type == .move:
+                merge(event.redirects, into: &redirects)
+                merge(event.physical, into: &physical)
+            case .point(var event):
+                if let id = redirects[event.id] { event.id = id }
+                if let path = event.material, let new = redirects[path] { event.material = new }
+                points.append(event)
             }
-            switch selection {
-            case .decisions: try collect(&reviews)
-            case .reading: try collect(&reading)
-            case .today:
-                try collect(&reading)
-                if type == PointEvent.Kind.today.rawValue { try collect(&points) }
-            case .study:
-                try collect(&reading)
-                try collect(&points)
+        }
+        reading.reverse()
+        points.reverse()
+
+        // 新学只记第一次，重读不能抵消后续复习。先确定移动后的知识点身份。
+        var learned = Set<String>()
+        points.removeAll { event in
+            switch event.type {
+            case .learn: return !learned.insert(event.id).inserted
+            case .review:
+                learned.insert(event.id)
+                return false
+            default: return false
+            }
+        }
+    }
+
+    private mutating func collectTasks(since start: Date) {
+        for event in points where event.at >= start {
+            switch event.type {
+            case .today: tasks[event.id] = false
+            case .backlog: tasks[event.id] = nil
+            case .learn, .review:
+                if tasks[event.id] != nil { tasks[event.id] = true }
+            default: break
             }
         }
     }

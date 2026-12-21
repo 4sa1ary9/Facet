@@ -110,32 +110,36 @@ extension Index {
     public func today(at date: Date = Date()) throws -> Plan {
         var result = Plan(date: localDay(date))
         // 只用本次索引范围内的文档构造链接，不向受限调用方返回愿望或跨库推荐理由。
-        let log = try WorkspaceLog(workspace, for: .today)
-        let reading = ReadingPlan(self, events: log.reading.filter { $0.at <= date })
+        let log = try WorkspaceLog(workspace, for: .today, through: date)
+        let reading = ReadingPlan(self, events: log.reading)
+        var readingRows = [String: Int]()
         for item in reading.entries(on: result.date) {
             guard let path = reading.targets[item.path] else { continue }
-            result.items.append(.init(done: item.action == .done, text: "[[\(path)]]", notes: []))
+            let text = "[[\(path)]]"
+            readingRows[text] = result.items.count
+            result.items.append(.init(done: item.action == .done, text: text, notes: []))
         }
-        if log.points.contains(where: { localDay($0.at) == result.date }) {
-            let events = try WorkspaceLog(workspace, for: .study).points
-            var tasks = [String: Bool]()
-            var learned = Set<String>()
-            for event in PointEvent.resolvingMoves(in: events, through: date) {
-                let id = event.id
-                switch event.type {
-                case .today where localDay(event.at) == result.date: tasks[id] = false
-                case .backlog: tasks[id] = nil
-                case .learn, .review:
-                    if learned.insert(id).inserted || event.rating != nil {
-                        if tasks[id] != nil { tasks[id] = true }
-                    }
-                default: break
+        let tasks = log.tasks
+        if !tasks.isEmpty {
+            var links = [String: [String]]()
+            for path in reading.targets.values {
+                guard let doc = documents[path] else { continue }
+                for card in doc.cards {
+                    let id = doc.cardID(card)
+                    guard tasks[id] != nil else { continue }
+                    let anchor = card.block.map { "#^" + $0.id } ?? ""
+                    links[id, default: []].append("[[\(path)\(anchor)]]")
                 }
             }
-            for card in try list(filter: "cards") {
-                guard let id = card.id, let done = tasks[id], let path = card.path else { continue }
-                let anchor = card.block.map { "#^" + $0 } ?? ""
-                result.items.append(.init(done: done, text: "[[\(path)\(anchor)]]", notes: []))
+            // 重复 ID 暂停展示。整页阅读和复习均已完成时才勾选同一行。
+            for (id, done) in tasks.sorted(by: { $0.key < $1.key }) {
+                guard let targets = links[id], targets.count == 1 else { continue }
+                let text = targets[0]
+                if let row = readingRows[text] {
+                    result.items[row] = .init(done: done && result.items[row].done, text: text, notes: [])
+                } else {
+                    result.items.append(.init(done: done, text: text, notes: []))
+                }
             }
         }
         let file = try workspace.file(".facet/plans/" + result.date + ".md")

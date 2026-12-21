@@ -43,11 +43,8 @@ struct MaterialSheet: View {
     }
 
     private func save() {
-        model.refreshStudy(browser)
-        guard let study = model.learning else { error = model.selectionMessage; return }
         do {
-            try study.confirm(request, chosen: chosen)
-            model.refreshStudy(browser)
+            try model.updateStudy(browser.index) { try $0.confirm(request, chosen: chosen) }
             dismiss()
         } catch { self.error = error.localizedDescription }
     }
@@ -127,7 +124,10 @@ struct ReadingSection: View {
                         Button("同目录有新笔记时回访") { change(item, .similar) }
                         Button("移除阅读安排") { change(item, .dismiss) }
                     } else {
-                        Button("退回候选区") { model.returnToCandidates(point, browser: browser) }
+                        Button("退回候选区") {
+                            do { try model.updateStudy(browser.index) { try $0.returnToCandidates(point.id) } }
+                            catch { browser.message = error.localizedDescription }
+                        }
                     }
                 }
                 .selectionDisabled()
@@ -172,17 +172,7 @@ struct ReadingSection: View {
     }
 
     private func change(_ item: PlannedReading, _ action: PlannedReading.Action) {
-        guard let index = browser.index else { return }
-        do {
-            var plan = try Learning(index, minutes: model.minutes).plan
-            try plan.change(item, to: action)
-            model.refreshStudy(browser)
-            if action == .revisit, let next = plan.items.first(where: { $0.path == item.path }) {
-                model.selectionMessage = "已安排在 \(next.day) 回访。"
-            } else if action == .similar {
-                model.selectionMessage = "同目录出现新笔记时，将一起列入候选区。"
-            }
-        } catch { model.refreshStudy(browser); model.selectionMessage = error.localizedDescription }
+        model.change(item, to: action, browser: browser)
     }
 
     private func select() {
@@ -243,9 +233,7 @@ private struct StudyRow: View {
                         ForEach(Learning.Grade.allCases, id: \.self) { grade in
                             Button(grade.label) {
                                 do {
-                                    model.refreshStudy(browser)
-                                    try model.learning?.rate(point.id, grade: grade)
-                                    model.refreshStudy(browser)
+                                    try model.updateStudy(browser.index) { try $0.rate(point.id, grade: grade) }
                                 } catch { browser.message = error.localizedDescription }
                             }
                         }
@@ -260,8 +248,7 @@ private struct StudyRow: View {
                             Spacer()
                             Button("解除关联") {
                                 do {
-                                    try model.learning?.updatePins(path, from: [point.id], to: [])
-                                    model.refreshStudy(browser)
+                                    try model.updateStudy(browser.index) { try $0.updatePins(path, from: [point.id], to: []) }
                                 } catch { browser.message = error.localizedDescription }
                             }
                         }

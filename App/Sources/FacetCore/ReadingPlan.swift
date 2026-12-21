@@ -8,7 +8,7 @@ package struct PlannedReading: LogEvent, Sendable {
     enum Kind: String, Codable { case plan = "reading.plan" }
     var type = Kind.plan
     let at: Date
-    package let path: String
+    package internal(set) var path: String
     package var day: String
     package var reason: String
     package var action: Action
@@ -244,7 +244,7 @@ package struct ReadingPlan: Sendable {
                 available = day == preview?.day && candidate?.path == targets[path]
             } else {
                 available = latest[path]?.excludesRecommendation(on: day) != true
-                    && preview?.selected.contains { $0.path == targets[path] } != true
+                    && preview?.selected.contains { $0.block == nil && $0.path == targets[path] } != true
             }
             let key = candidate?.point?.block == nil ? path : pick.id
             guard counts[pick.area, default: 0] < Self.pickLimit, !reason.isEmpty, !reason.contains(where: \.isNewline),

@@ -13,25 +13,9 @@ struct PointEvent: LogEvent {
     var rating: Learning.Grade?
     var material: String?
     var minutes: Int?
-    var redirects: [String: String]?
+    var redirects, physical: [String: String]?
     var advice: StudyPoint.Advice?
     var reason: String?
-
-    // 倒序合并后续移动，旧路径重新使用时，其新记录不受之前的移动影响。
-    static func resolvingMoves(in log: [Self], through at: Date) -> [Self] {
-        var events = log.filter { $0.at <= at }
-        var redirects = [String: String]()
-        for i in events.indices.reversed() {
-            if events[i].type == .move, let moved = events[i].redirects {
-                let targets = moved.mapValues { redirects[$0] ?? $0 }
-                redirects.merge(targets) { _, earlier in earlier }
-            } else if !redirects.isEmpty {
-                if let id = redirects[events[i].id] { events[i].id = id }
-                if let path = events[i].material, let new = redirects[path] { events[i].material = new }
-            }
-        }
-        return events
-    }
 }
 
 package struct StudyPoint: Identifiable, Sendable {
@@ -83,8 +67,8 @@ package struct Learning: Sendable {
     package static let defaultMinutes = 45
 
     package init(_ index: Index, at: Date = .now, minutes: Int = defaultMinutes, preview: Bool = true) throws {
-        let log = try WorkspaceLog(index.workspace, for: .study)
-        var plan = ReadingPlan(index, events: log.reading.filter { $0.at <= at })
+        let log = try WorkspaceLog(index.workspace, for: .study, through: at)
+        var plan = ReadingPlan(index, events: log.reading)
         plan.matchNewNotes(at: at)
         day = localDay(at)
         budget = max(0, minutes)
@@ -113,7 +97,7 @@ package struct Learning: Sendable {
         var last = [String: Date]()
         var charged = [String: Int]()
         let since = localDay(Calendar.current.date(byAdding: .day, value: -6, to: at)!)
-        for event in PointEvent.resolvingMoves(in: log, through: at) {
+        for event in log {
             let id = event.id
             let date = localDay(event.at)
             switch event.type {
@@ -137,11 +121,9 @@ package struct Learning: Sendable {
                     charged[id] = cost
                     if let point = points[id] { used.insert(point.path) }
                 }
-                if last[id] == nil || event.rating != nil {
-                    points[id]?.task = nil
-                    points[id]?.suggestion = nil
-                    last[id] = event.at
-                }
+                points[id]?.task = nil
+                points[id]?.suggestion = nil
+                last[id] = event.at
                 if let rating = event.rating {
                     if let previous = reviews[id]?.last, localDay(previous.0) == date { reviews[id]?.removeLast() }
                     reviews[id, default: []].append((event.at, rating))

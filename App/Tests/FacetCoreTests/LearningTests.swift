@@ -38,7 +38,8 @@ struct LearningTests {
             #expect(try index.today(at: next).items.isEmpty)
             try skipped.generate([selected.id], at: next)
             let again = try Learning(index, at: next)
-            try again.returnToCandidates(#require(again.selected.first), at: next + 1)
+            try again.returnToCandidates(selected.id, at: next + 1)
+            #expect(throws: FacetError.self) { try Learning(index, at: next + 1).returnToCandidates(selected.id, at: next + 1) }
             #expect(try index.today(at: next + 1).items.isEmpty)
             try Learning(index, at: next + 1).generate([selected.id], at: next + 2)
             try Learning(index, at: next + 2).learn([selected.id], at: next + 3)
@@ -143,6 +144,58 @@ struct LearningTests {
         }
     }
 
+    @Test func readingMovesRespectLogOrderWhenTimestampsTie() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let original = "llm/notes/资料.md"
+            let day = localDay(start)
+            let time = Int(start.timeIntervalSince1970 * 1000)
+            let file = try index.workspace.file(".facet/log/2026-12/mac.jsonl")
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let first = try index.workspace.file(".facet/log/2026-12/desktop.jsonl")
+            let earlier = """
+            {"type":"reading.plan","at":\(time),"path":"llm/notes/草稿.md","day":"\(day)","reason":"旧笔记","action":"done","minutes":8}
+            {"type":"point.move","at":\(time),"id":"","physical":{"llm/notes/草稿.md":"\(original)"}}
+            """
+            try earlier.write(to: first, atomically: true, encoding: .utf8)
+            let events = """
+            {"type":"point.move","at":\(time),"id":"","physical":{"\(original)":"\(note)"}}
+            {"type":"reading.plan","at":\(time),"path":"\(original)","day":"\(day)","reason":"新笔记","action":"today","minutes":5}
+            """
+            try events.write(to: file, atomically: true, encoding: .utf8)
+            let plan = try ReadingPlan(index)
+            #expect(plan.latest[note]?.reason == "旧笔记")
+            #expect(plan.latest[original]?.reason == "新笔记")
+            let study = try Learning(index, at: start)
+            #expect(study.spent == 8 && study.planned == 5)
+            let items = try index.today(at: start).items
+            #expect(items.map(\.text) == ["[[\(note)]]", "[[\(original)]]"])
+            #expect(items.map(\.done) == [true, false])
+        }
+    }
+
+    @Test func todayIgnoresUnrelatedPointDetails() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, scope: "llm", databaseURL: db)
+            let file = try index.workspace.file(".facet/log/2026-12/mac.jsonl")
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let time = Int(start.timeIntervalSince1970 * 1000)
+            let events = """
+            {"type":"point.backlog","id":"\(model)","at":\(time)}
+            {"type":"point.today","id":"\(model)","at":\(time)}
+            {"type":"point.today","id":"agent:wiki/工具.md","at":\(time)}
+            {"type":"point.plan","at":\(time),"id":"\(model)","advice":false}
+            {"type":"point.learn","id":"\(model)","at":\(time + 1000)}
+            """
+            try events.write(to: file, atomically: true, encoding: .utf8)
+            #expect(try index.today(at: start).items.map(\.done) == [false])
+            let items = try index.today(at: start + 1).items
+            #expect(items.map(\.text) == ["[[llm/wiki/模型 A.md]]"])
+            #expect(items.map(\.done) == [true])
+            #expect(throws: DecodingError.self) { try Learning(index, at: start) }
+        }
+    }
+
     @Test func budgetAndCarry() throws {
         try withWorkspace { root, db in
             for i in 0..<8 {
@@ -156,6 +209,8 @@ struct LearningTests {
             try first.learn(long, at: start)
             let next = start + 86400
             let preview = try study(next, 6)
+            let four = Set(preview.candidates.prefix(4).map(\.id))
+            #expect(throws: FacetError.self) { try preview.generate(four, at: next) }
             try preview.generate(Set(preview.candidates.filter(\.recommended).map(\.id)), at: next)
             let small = try study(next, 6)
             #expect(small.planned == 6)
@@ -230,6 +285,42 @@ struct LearningTests {
         }
     }
 
+    @Test func paperQuestionsKeepTheirOwnPathsAndProgress() throws {
+        try withWorkspace { root, db in
+            let main = "llm/notes/thin/note.md"
+            let companion = "llm/notes/thin/understanding.md"
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("llm/notes/thin"), withIntermediateDirectories: true)
+            try Data("主笔记的问题 ^q-main\n".utf8).write(to: root.appendingPathComponent(main))
+            try Data("附页的问题 ^q-extra\n".utf8).write(to: root.appendingPathComponent(companion))
+            let index = try Index(workspace: root, scope: "llm", databaseURL: db)
+            let preview = try Learning(index, at: start, minutes: 120)
+            var plan = preview.plan
+            let question = try #require(preview.candidates.first { $0.path == main })
+            let extra = try #require(preview.candidates.first { $0.path == companion })
+            let picks = [ReadingPlan.Pick(path: companion, reason: "附页自测", candidateID: extra.id)]
+            let accepted = plan.selection(picks, day: preview.day, preview: preview).accepted
+            #expect(accepted.map(\.path) == [companion])
+            #expect(try plan.add(accepted, day: preview.day, wish: nil, at: start, preview: preview).count == 1)
+            try Learning(index, at: start + 1, minutes: 120).generate([question.id], at: start + 1)
+            let pending = try Learning(index, at: start + 2)
+            var updated = pending.plan
+            let paper = [ReadingPlan.Pick(path: main, reason: "阅读全文")]
+            #expect(try updated.add(paper, day: pending.day, wish: "精读", at: start + 2, preview: pending).count == 1)
+            let box = try Learning(index, at: start + 3)
+            let article = try #require(box.candidates.first { $0.article?.path == main })
+            try box.generate([article.id], at: start + 3)
+            let study = try Learning(index, at: start + 4)
+            let request = try study.material(main, in: index, finish: true, pointID: question.id)
+            try study.confirm(request, chosen: [question.id], at: start + 4)
+            let result = try Learning(index, at: start + 5)
+            #expect(result.reading.map(\.path) == [main])
+            #expect(result.spent == question.minutes && result.planned == article.minutes)
+            let items = try index.today(at: start + 5).items
+            #expect(items.map(\.text) == ["[[\(main)]]", "[[\(main)#^q-main]]"])
+            #expect(items.map(\.done) == [false, true])
+        }
+    }
+
     @Test func questionsShareTheirLargeDocumentSlot() throws {
         try withWorkspace { root, db in
             let article = String(repeating: "题", count: 4000) + "\n\n第一问 ^q-one\n\n第二问 ^q-two\n"
@@ -242,6 +333,8 @@ struct LearningTests {
             try #require(questions.count == 12)
             try first.learn(questions, at: start)
             let preview = try Learning(index, at: start + 86400, minutes: 120)
+            #expect(throws: FacetError.self) { try preview.generate(questions, at: start + 86400) }
+            #expect(try index.today(at: start + 86400).items.isEmpty)
             try preview.generate(Set(preview.candidates.filter(\.recommended).map(\.id)), at: start + 86400)
             let next = try Learning(index, at: start + 86400, minutes: 120)
             #expect(next.selected.count == 10)

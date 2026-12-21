@@ -87,13 +87,12 @@ struct CandidateSection: View {
     }
 
     private func generate(_ ids: Set<String>) {
-        model.refreshStudy(browser)
-        guard let current = model.learning else { return }
         do {
-            guard current.day == study.day else { throw FacetError("日期已变更，请重新确认候选。") }
-            try current.generate(ids)
+            try model.updateStudy(browser.index) { current in
+                guard current.day == study.day else { throw FacetError("日期已变更，请重新确认候选。") }
+                try current.generate(ids)
+            }
             chosen.removeAll()
-            model.refreshStudy(browser)
         } catch { model.selectionMessage = error.localizedDescription }
     }
 }

@@ -31,7 +31,7 @@ extension Learning {
         if covered.count < StudyArea.allCases.count {
             let pending = Set(plan.items.compactMap { plan.targets[$0.path] })
             let available = preview.points.values.filter {
-                $0.due == nil && $0.task == nil && !pending.contains($0.path) && !covered.contains(plan.area(of: $0.path))
+                $0.due == nil && $0.task == nil && ($0.block != nil || !pending.contains($0.path)) && !covered.contains(plan.area(of: $0.path))
             }
             for area in StudyArea.allCases where !covered.contains(area) {
                 let options = available.filter { plan.area(of: $0.path) == area }.sorted { $0.id < $1.id }
@@ -70,6 +70,25 @@ extension Learning {
     }
 
     private func readingMinutes(_ path: String) -> Int { large.contains(path) ? 12 : 8 }
+
+    private struct StudyBudget {
+        var remaining: Int
+        var occupied: Set<String>
+        let large: Set<String>
+
+        mutating func reserve(_ minutes: Int, for paths: [String]) -> String? {
+            guard minutes <= remaining else { return "超出学习预算，请减少勾选或调高分钟数。" }
+            let next = occupied.union(paths.filter(large.contains))
+            guard next.count <= max(5, occupied.count) else { return "每天最多安排 5 份大文档。" }
+            remaining -= minutes
+            occupied = next
+            return nil
+        }
+    }
+
+    private var available: StudyBudget {
+        StudyBudget(remaining: budget - spent - planned, occupied: usedLarge, large: large)
+    }
 
     mutating func schedule(at: Date, preview: Bool) {
         let pages = Dictionary(uniqueKeysWithValues: points.values.filter {
@@ -119,16 +138,9 @@ extension Learning {
         selected.sort { $0.id < $1.id }
         let paths = selected.map(\.path) + reading.compactMap { plan.targets[$0.path] }
         usedLarge.formUnion(large.intersection(paths))
-        var occupied = usedLarge
-        var remaining = budget - spent - planned
+        var capacity = available
         func reserve(_ path: String, _ minutes: Int) -> Bool {
-            guard minutes <= remaining else { return false }
-            if large.contains(path) {
-                guard occupied.count < 5 || occupied.contains(path) else { return false }
-                occupied.insert(path)
-            }
-            remaining -= minutes
-            return true
+            capacity.reserve(minutes, for: [path]) == nil
         }
 
         let due = points.values.filter { !reserved.contains($0.id) && ($0.due.map { $0 <= day } ?? false) }.sorted {
@@ -142,7 +154,7 @@ extension Learning {
         if !preview {
             waiting = waiting.filter { $0.suggestion != nil } + waiting.filter { $0.suggestion == nil }
         }
-        let compressed = waiting.reduce(0) { $0 + $1.minutes } > remaining
+        let compressed = waiting.reduce(0) { $0 + $1.minutes } > capacity.remaining
         for var item in waiting {
             if compressed { item.minutes = min(item.minutes, item.article == nil && item.point?.due != nil ? 2 : 5) }
             item.recommended = (preview || item.suggestion != nil) && reserve(item.path, item.minutes)
@@ -166,7 +178,7 @@ extension Learning {
         let overdue = due.filter { $0.due! < day && $0.due! <= latest }
         if preview && deferred == 0 && overdue.count < 5 {
             let blocked = Set(plan.items.compactMap { plan.targets[$0.path] })
-            let fresh = points.values.filter { $0.due == nil && !reserved.contains($0.id) && !blocked.contains($0.path) }
+            let fresh = points.values.filter { $0.due == nil && !reserved.contains($0.id) && ($0.block != nil || !blocked.contains($0.path)) }
             var groups = Dictionary(grouping: fresh.sorted { $0.id > $1.id }, by: \.topic)
             // 按最近实际学习的七天轮换，空过的日子不改变新知识的顺序。
             var counts = [String: Int]()
@@ -181,7 +193,7 @@ extension Learning {
             }
             let total = libraries.values.reduce(0, +)
             let heavy = Set(libraries.keys.filter { total >= 4 && libraries[$0, default: 0] * 2 > total })
-            while remaining >= 5 {
+            while capacity.remaining >= 5 {
                 func rank(_ p: StudyPoint) -> (Int, Int, Int, String) {
                     (heavy.contains(p.library) ? 1 : 0, libraries[p.library, default: 0], counts[p.topic, default: 0], p.id)
                 }
@@ -215,11 +227,9 @@ extension Learning {
         guard day == localDay(at), !chosen.isEmpty, ids.count == chosen.count else {
             throw FacetError("候选已变化，请重新选择。")
         }
-        guard spent + planned + chosen.reduce(0, { $0 + $1.minutes }) <= budget else {
-            throw FacetError("超出学习预算，请减少勾选或调高分钟数。")
-        }
-        guard usedLarge.union(large.intersection(chosen.map(\.path))).count <= max(5, usedLarge.count) else {
-            throw FacetError("每天最多安排 5 份大文档。")
+        var capacity = available
+        if let message = capacity.reserve(chosen.reduce(0) { $0 + $1.minutes }, for: chosen.map(\.path)) {
+            throw FacetError(message)
         }
         var articles = [PlannedReading]()
         var events = [PointEvent]()
@@ -235,8 +245,8 @@ extension Learning {
         try plan.save(articles, points: events)
     }
 
-    package func returnToCandidates(_ point: StudyPoint, at: Date = .now) throws {
-        guard day == localDay(at), selected.contains(where: { $0.id == point.id && $0.assignment == nil }) else {
+    package func returnToCandidates(_ id: String, at: Date = .now) throws {
+        guard day == localDay(at), let point = selected.first(where: { $0.id == id && $0.assignment == nil }) else {
             throw FacetError("今日待办已变化，请刷新。")
         }
         try plan.workspace.appendLog([PointEvent(type: .backlog, at: at, id: point.id, minutes: point.minutes)])

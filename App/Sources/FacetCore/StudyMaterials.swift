@@ -20,7 +20,8 @@ extension Learning {
                 point.pins.contains(path) || (finish && point.line == nil && (point.path == path || linked.contains(point.path)))
             }.map(\.id))
         }
-        let item = assignments.first { plan.targets[$0.path] == path }
+        let block = pointID.flatMap { points[$0]?.block }
+        let item = block == nil ? assignments.first { plan.targets[$0.path] == path } : nil
         return MaterialRequest(id: path, finish: finish, initial: initial, assignment: item)
     }
 

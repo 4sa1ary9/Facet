@@ -55,6 +55,48 @@ struct WorkspaceTests {
         #expect(removed == false)
     }
 
+    @Test func studyWritesRequireFreshStateAndReflectSavedEventsAfterSnapshotFailure() throws {
+        let fm = FileManager.default
+        let name = UUID().uuidString
+        let base = fm.temporaryDirectory.appendingPathComponent(name)
+        let root = base.appendingPathComponent("Knowledge")
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        let path = "llm/notes/阅读.md"
+        let article = root.appendingPathComponent(path)
+        try fm.createDirectory(at: article.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("# 阅读".utf8).write(to: article)
+        let index = try FacetCore.Index(workspace: root, databaseURL: base.appendingPathComponent("index.sqlite"))
+        let model = TodayModel(root: root, defaults: defaults)
+        #expect(throws: FacetError.self) {
+            try model.updateStudy(nil) { _ in Issue.record("索引未就绪时不应写入") }
+        }
+        try model.updateStudy(index) { study in
+            var plan = study.plan
+            try plan.readNext(path)
+        }
+        let item = try #require(model.plan?.items.first)
+        let broken = root.appendingPathComponent(".facet/log/2026-01/broken.jsonl")
+        try fm.createDirectory(at: broken.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"type":"reading.plan"}"#.utf8).write(to: broken)
+        #expect(throws: DecodingError.self) {
+            try model.updateStudy(index) { _ in Issue.record("不能用上次缓存的计划写入") }
+        }
+        try fm.removeItem(at: broken)
+        try Data().write(to: root.appendingPathComponent(".facet/plans"))
+        #expect(throws: FacetError.self) {
+            try model.updateStudy(index) { study in
+                var plan = study.plan
+                try plan.change(item, to: .today)
+            }
+        }
+        #expect(model.learning?.reading.map(\.path) == [path])
+        #expect(try ReadingPlan(index).items.map(\.action) == [.today])
+    }
+
     @Test func effectiveModelOwnsTheConversation() throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))

@@ -27,14 +27,21 @@ package struct MoveReport: Encodable {
 }
 
 extension Index {
-    package func move(_ moves: [(String, String)], apply: Bool = false) throws -> MoveReport {
+    package func draftReferences(_ text: String, from path: String, target: String) -> Bool {
+        Markdown(text, filename: path).note.links.contains { link in
+            guard let file = graph.resolve(link, from: path).path else { return false }
+            return file == target || file.hasPrefix(target + "/")
+        }
+    }
+
+    package func move(_ moves: [(String, String)], apply: Bool = false, protecting: Set<String> = []) throws -> MoveReport {
         var lock: FileHandle?
         if apply, FileManager.default.fileExists(atPath: try workspace.file(".facet").path) {
             lock = try workspace.processingLock()
             guard lock != nil else { throw FacetError.processingBusy }
         }
         defer { try? lock?.close() }
-        var plan = try MovePlan(index: self, moves: moves)
+        var plan = try MovePlan(index: self, moves: moves, protecting: protecting)
         if apply { try plan.apply() }
         return plan.report
     }
@@ -44,10 +51,14 @@ private struct MovePlan {
     private let index: Index
     private let moves: [(String, String)]
     private var ids = [String: String]()
-    private var writes = [String: Data]()
+    private var redirects = [String: String]()
+    private var physical = [String: String]()
+    private var writes = [String: (original: Data, edited: Data)]()
+    private var focus: (before: Set<String>, after: Set<String>)?
+    private var logDate: Date?
     private(set) var report: MoveReport
 
-    init(index: Index, moves: [(String, String)]) throws {
+    init(index: Index, moves: [(String, String)], protecting: Set<String>) throws {
         guard !moves.isEmpty, index.rules == (try index.workspace.select(nil)) else {
             throw FacetError("移动需要非空计划和完整工作区。")
         }
@@ -55,9 +66,16 @@ private struct MovePlan {
         self.moves = moves
         report = MoveReport(existing: index.check())
         try validate()
+        try projectLearning()
         let after = try rewriteNotes()
         try verify(after)
         try rewriteProgress(after)
+        if let dirty = protecting.first(where: { file in
+            writes[file] != nil || moves.contains { contains($0.0, file) || contains($0.1, file) }
+        }) {
+            throw FacetError("请先保存“\(dirty)”的修改，再移动或更新链接。")
+        }
+        try checkMetadata()
     }
 
     private func contains(_ parent: String, _ path: String) -> Bool {
@@ -81,12 +99,17 @@ private struct MovePlan {
         let fm = FileManager.default
         for library in index.libraries {
             let folder = index.graph.folders[library.id]!
+            if folder.hasPrefix("/") { ids[folder] = library.id; continue }
             guard !folder.contains("/") else { throw FacetError("移动仅支持工作区内的一级目录库。") }
             ids[folder] = library.id
         }
         var endpoints = [String]()
         for (src, dst) in moves {
             let from = try validatePath(src), to = try validatePath(dst)
+            guard Workspace.isLinkable(dst) else { throw FacetError("目标路径不能包含 #、|、[、] 或换行：\(dst)") }
+            guard !contains("records", src.lowercased()), !contains("records", dst.lowercased()) else {
+                throw FacetError("记录库由 Clewline 管理，无法移动：\(src) → \(dst)")
+            }
             for path in [src.lowercased(), dst.lowercased()] {
                 guard !endpoints.contains(where: { contains($0, path) || contains(path, $0) }) else {
                     throw FacetError("移动路径重叠：\(path)")
@@ -99,6 +122,9 @@ private struct MovePlan {
             var parent = to.deletingLastPathComponent()
             while !fm.fileExists(atPath: parent.path, isDirectory: &dir) { parent.deleteLastPathComponent() }
             guard dir.boolValue else { throw FacetError("目标的上级不是目录：\(parent.path)") }
+            guard fm.isDeletableFile(atPath: from.path), fm.isWritableFile(atPath: parent.path) else {
+                throw FacetError("没有移动权限：\(src) → \(dst)")
+            }
             let folder = String(src.split(separator: "/")[0])
             let dest = String(dst.split(separator: "/")[0])
             guard let id = ids[folder], let library = index.libraries.first(where: { $0.id == id }),
@@ -147,8 +173,46 @@ private struct MovePlan {
 
     private func project(_ key: String) -> String {
         let file = moved(index.graph.physical(key))
+        if file.hasPrefix("/") { return key }
         let pieces = file.split(separator: "/", maxSplits: 1)
         return ids[String(pieces[0])]! + "/" + pieces[1]
+    }
+
+    private mutating func projectLearning() throws {
+        let libraries = Dictionary(uniqueKeysWithValues: index.libraries.map { ($0.id, $0) })
+        var original = [String: String]()
+        var owners = [String: String]()
+        for (key, doc) in index.documents {
+            let new = project(key)
+            let source = index.graph.physical(key)
+            let destination = moved(source)
+            if source != destination {
+                physical[source] = destination
+                redirects[key] = new
+            }
+            var cards = doc.cards
+            for card in cards {
+                let id = doc.cardID(card)
+                if let other = original.updateValue(key, forKey: id), new != key || project(other) != other {
+                    throw FacetError("知识点 ID 已重复，无法判断历史归属：\(id)（\(other)、\(key)）。")
+                }
+                if new != key { redirects[id] = doc.cardID(card, at: new) }
+            }
+            if new != key {
+                // 只有原卡片有历史。目标规则新增的卡片只参与冲突检查。
+                let parts = new.split(separator: "/", maxSplits: 1)
+                let id = String(parts[0])
+                let target = libraries[id] ?? Library(id: id, root: index.workspace.root.appendingPathComponent(id), manifest: Manifest())
+                cards += doc.note.cards(in: target, relative: String(parts[1]))
+            }
+            for card in cards {
+                let projected = doc.cardID(card, at: new)
+                if let other = owners[projected], other != key, new != key || project(other) != other {
+                    throw FacetError("移动会合并不同知识点的记录：\(projected)（\(other)、\(key)）。")
+                }
+                owners[projected] = key
+            }
+        }
     }
 
     private mutating func rewriteNotes() throws -> LinkGraph {
@@ -174,11 +238,13 @@ private struct MovePlan {
 
         for (key, doc) in index.documents {
             let new = project(key)
-            let record = projected.physical(new).hasPrefix("records/")
+            let record = graph.physical(key).lowercased().hasPrefix("records/")
             let changes = doc.note.links.compactMap { link -> (Link, String)? in
                 guard let old = graph.resolve(link, from: key).path, !link.target.isEmpty else { return nil }
                 let target = project(old)
                 guard old != target || key != new || graph.physical(old) != projected.physical(target) else { return nil }
+                // 带稳定库 ID 的记录链接在目录改名后仍可能有效，不触碰原文。
+                if record, projected.resolve(link, from: new).path == target { return nil }
                 let parts = target.split(separator: "/", maxSplits: 1)
                 let same = new.hasPrefix(parts[0] + "/")
                 if same && !record && projected.uniqueName(link.target, for: target) { return nil }
@@ -186,11 +252,26 @@ private struct MovePlan {
                 return link.replacementPath(path).map { (link, $0) }
             }
             guard !changes.isEmpty else { continue }
+            guard !graph.physical(key).hasPrefix("/") else { throw FacetError("只读来源包含需要更新的链接：\(key)") }
             let file = try index.workspace.file(graph.physical(key))
-            let edited = try doc.rewriting(changes, in: file)
+            let original = try String(contentsOf: file, encoding: .utf8)
+            let edited = try doc.rewriting(changes, in: original)
+            if record {
+                let result = Record.isAttachment(doc.relative) ? nil : Markdown.resultLink(in: original)
+                let protected = changes.compactMap { link, _ in
+                    link.line == result?.line && link.target == result?.target ? nil : String(link.line + 1)
+                }
+                guard protected.isEmpty else {
+                    throw FacetError("记录原文只读，移动会影响 \(key) 第 \(protected.joined(separator: "、")) 行的链接。")
+                }
+                guard changes.count == 1, Markdown.resultLink(in: edited)?.target == changes[0].1 else {
+                    throw FacetError("无法单独更新记录的 result 链接：\(key)")
+                }
+            }
+            try checkReplacement(file)
             let name = ((new as NSString).lastPathComponent as NSString).deletingPathExtension
             notes[new] = Markdown(edited, filename: name).note
-            writes[projected.physical(new)] = Data(edited.utf8)
+            writes[projected.physical(new)] = (Data(original.utf8), Data(edited.utf8))
             report.count(doc.library.id, edits: changes.count)
         }
 
@@ -248,37 +329,88 @@ private struct MovePlan {
             edits += 1
         }
         if edits > 0 {
-            writes[progress] = Data((edited as String).utf8)
+            try checkReplacement(url)
+            writes[progress] = (data, Data((edited as String).utf8))
             report.count(".facet", edits: edits)
         }
+    }
+
+    private func checkReplacement(_ url: URL) throws {
+        let fm = FileManager.default
+        guard fm.isWritableFile(atPath: url.path), fm.isWritableFile(atPath: url.deletingLastPathComponent().path) else {
+            throw FacetError("无法更新只读文件：\(url.path)")
+        }
+    }
+
+    private mutating func checkMetadata() throws {
+        guard !redirects.isEmpty else { return }
+        let workspace = index.workspace
+        let fm = FileManager.default
+        let before = try workspace.focus()
+        let after = Set(before.map { redirects[$0] ?? $0 })
+        if before != after {
+            try checkReplacement(workspace.file(".facet/focus.json"))
+            focus = (before, after)
+        }
+        let log = try workspace.file(Workspace.logDirectory)
+        var directory: ObjCBool = false
+        guard fm.fileExists(atPath: log.path, isDirectory: &directory) else { return }
+        guard directory.boolValue else { throw FacetError("学习日志路径不是目录：\(log.path)") }
+        let date = Date()
+        let month = try workspace.file("\(Workspace.logDirectory)/\(localDay(date).prefix(7))")
+        let folder = fm.fileExists(atPath: month.path, isDirectory: &directory) ? month : log
+        guard folder == log || directory.boolValue, fm.isWritableFile(atPath: folder.path) else {
+            throw FacetError("学习日志目录不可写：\(folder.path)")
+        }
+        logDate = date
     }
 
     mutating func apply() throws {
         let workspace = index.workspace
         let fm = FileManager.default
-        var redirects = [String: String]()
-        if fm.fileExists(atPath: try workspace.file(Workspace.logDirectory).path) {
-            for (key, doc) in index.documents {
-                let new = project(key)
-                guard key != new else { continue }
-                redirects[key] = new
-                for card in doc.cards {
-                    redirects[doc.cardID(card)] = doc.cardID(card, at: new)
-                }
+        // 只在实际执行时申请本机日志 ID，预演不写偏好。
+        if let logDate {
+            let file = try workspace.logFile(at: logDate)
+            if fm.fileExists(atPath: file.path) {
+                guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true,
+                      fm.isWritableFile(atPath: file.path) else { throw FacetError("学习日志不可写：\(file.path)") }
             }
         }
-        for (src, dst) in moves {
-            let to = try workspace.file(dst)
-            try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try fm.moveItem(at: workspace.file(src), to: to)
+        let edits = writes.sorted { $0.key < $1.key }
+        var completed = 0
+        do {
+            for (src, dst) in moves {
+                let to = try workspace.file(dst)
+                try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.moveItem(at: workspace.file(src), to: to)
+                completed += 1
+            }
+            for (path, data) in edits {
+                let file = try workspace.file(path)
+                guard try Data(contentsOf: file) == data.original else {
+                    throw FacetError("移动期间文件已更改，未覆盖：\(path)")
+                }
+                try data.edited.write(to: file, options: .atomic)
+                completed += 1
+            }
+            if let logDate {
+                try workspace.appendLog([PointEvent(type: .move, at: logDate, id: "", redirects: redirects, physical: physical)])
+                completed += 1
+            }
+            if let focus {
+                guard try workspace.focus() == focus.before else { throw FacetError("移动期间专注区已更改，未覆盖。") }
+                try workspace.saveFocus(focus.after)
+            }
+            report.applied = true
+        } catch {
+            guard completed > 0 else { throw error }
+            var steps = moves.map { "\($0.0) → \($0.1)" } + edits.map { "改写 \($0.key)" }
+            if logDate != nil { steps.append("追加学习日志") }
+            if focus != nil { steps.append("更新专注区") }
+            let done = steps.prefix(completed).joined(separator: "、")
+            let pending = steps.dropFirst(completed).joined(separator: "、")
+            throw FacetError("移动部分完成。已完成：\(done)。失败或待处理：\(pending)。\(error.localizedDescription)")
         }
-        for (path, data) in writes {
-            try data.write(to: workspace.file(path), options: .atomic)
-        }
-        if !redirects.isEmpty {
-            try workspace.appendLog([PointEvent(type: .move, at: .now, id: "", redirects: redirects)])
-        }
-        report.applied = true
     }
 }
 
@@ -320,9 +452,8 @@ private extension Link {
 }
 
 private extension Document {
-    func rewriting(_ changes: [(Link, String)], in file: URL) throws -> String {
-        let original = try String(contentsOf: file, encoding: .utf8)
-        guard Markdown(original, filename: file.lastPathComponent).note.links == note.links else {
+    func rewriting(_ changes: [(Link, String)], in original: String) throws -> String {
+        guard Markdown(original, filename: url.lastPathComponent).note.links == note.links else {
             throw FacetError("预演期间链接已变更，请重新执行：\(path)")
         }
         let edited = NSMutableString(string: original)

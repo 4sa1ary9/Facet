@@ -67,6 +67,43 @@ package struct Markdown {
         return (lines[1..<end].joined(separator: "\n"), end + 1)
     }
 
+    private static func header(_ source: String) throws -> Node.Mapping? {
+        guard let header = frontmatter(in: lines(in: source)) else { return nil }
+        return try Yams.compose(yaml: header.yaml)?.mapping
+    }
+
+    // 只认 Clewline 头部中独占一行的产出链接。正文和 YAML 注释中的同名文本不属于处理字段。
+    static func resultLink(in source: String) -> Link? {
+        guard let item = try? header(source)?.first(where: { $0.key.string == "result" }), item.key.mark?.column == 1,
+              let line = item.key.mark?.line, item.value.mark?.line == line, let value = item.value.string,
+              value.hasPrefix("[["), value.hasSuffix("]]") else { return nil }
+        let links = links(in: value, line: line)
+        return links.count == 1 ? links[0] : nil
+    }
+
+    package static func hasStableID(_ data: Data) -> Bool {
+        let fields = try? header(String(decoding: data, as: UTF8.self))
+        return fields?["id"]?.any is String
+    }
+
+    package static func copyData(_ data: Data, in library: Library, relative: String) throws -> Data {
+        let text = String(decoding: data, as: UTF8.self)
+        let note = Markdown(text, filename: relative).note
+        guard note.id != nil, !note.cards(in: library, relative: relative).isEmpty else { return data }
+        let failure = FacetError("无法单独移除副本的 id，请先将它整理为单行属性。")
+        // YAML 行号从 1 开始，恰好对应包含首行 --- 的原文下标。只移除该行，保留换行和其余原文。
+        let lines = data.split(separator: 10, omittingEmptySubsequences: false)
+        guard var fields = try header(text), let item = fields.first(where: { $0.key.string == "id" }),
+              item.key.mark?.column == 1, let line = item.key.mark?.line, let scalar = item.value.scalar,
+              scalar.mark?.line == line, scalar.style != .literal, scalar.style != .folded,
+              lines.indices.contains(line + 1) else { throw failure }
+        var copy = data
+        copy.removeSubrange(lines[line].startIndex..<lines[line + 1].startIndex)
+        fields["id"] = nil
+        guard fields["id"] == nil, try (header(String(decoding: copy, as: UTF8.self)) ?? [:]) == fields else { throw failure }
+        return copy
+    }
+
     package init(_ source: String, filename: String, record: Bool = false) {
         var lines = Self.lines(in: source)
         original = lines
@@ -83,20 +120,29 @@ package struct Markdown {
         var links = (0..<start).flatMap { Self.links(in: lines[$0], line: $0) }
         var anchors = Set<String>()
         var blocks = [Block]()
-        var fence: String?
+        var fence: (marker: Substring, depth: Int)?
         var inComment = false
         var paragraph = start
         for i in start..<lines.count {
             var text = lines[i].trimmingCharacters(in: .whitespaces)
-            if let marker = fence {
-                if text.hasPrefix(marker), text.dropFirst(marker.count).allSatisfy({ $0 == marker.first }) {
-                    fence = nil
-                    paragraph = i + 1
-                }
-                continue
+            // 围栏只在相同的引用层次内闭合。退出 callout 时，未闭合的围栏也随之结束。
+            var content = text[...]
+            var depth = 0
+            while content.first == ">" {
+                depth += 1
+                content = content.dropFirst().trimmingPrefix(while: \.isWhitespace)
             }
-            if !inComment && (text.hasPrefix("~~~") || text.hasPrefix("```")) {
-                fence = String(text.prefix { $0 == text.first })
+            if let active = fence {
+                if depth >= active.depth {
+                    if depth == active.depth, content.hasPrefix(active.marker),
+                       content.allSatisfy({ $0 == active.marker.first }) { fence = nil }
+                    paragraph = i + 1
+                    continue
+                }
+                fence = nil
+            }
+            if !inComment && (content.hasPrefix("~~~") || content.hasPrefix("```")) {
+                fence = (content.prefix { $0 == content.first }, depth)
                 continue
             }
             var linkLine = lines[i]

@@ -11,6 +11,30 @@ private let skeleton = "cv-crack/wiki/segmentation/骨架化.md"
 
 @Suite(.serialized)
 struct IndexTests {
+    @Test func sidebarDestinations() throws {
+        try withWorkspace { root, _ in
+            let workspace = try Workspace(root)
+            let library = try #require(workspace.libraries.first { $0.id == "agent" })
+            let folder = try library.sidebarDestination(in: library.root, name: "新目录", directory: true, workspace: workspace.root)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            #expect(try library.sidebarTree()[library.root.path]?.contains(folder) == true)
+            let note = try library.sidebarDestination(in: folder, name: "新笔记", directory: false, workspace: workspace.root)
+            #expect(note.lastPathComponent == "新笔记.md")
+            for name in ["", ".facet", "../笔记", "raw", "索引.md"] {
+                #expect(throws: FacetError.self) {
+                    try library.sidebarDestination(in: library.root, name: name, directory: true, workspace: workspace.root)
+                }
+            }
+            let link = folder.appendingPathComponent("跳转")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: workspace.root)
+            for parent in [workspace.root, link, library.root.appendingPathComponent("raw")] {
+                #expect(throws: FacetError.self) {
+                    try library.sidebarDestination(in: parent, name: "笔记", directory: false, workspace: workspace.root)
+                }
+            }
+        }
+    }
+
     @Test func sidebarDocuments() throws {
         try withWorkspace { root, _ in
             let library = try #require(Workspace(root).libraries.first { $0.id == "agent" })
@@ -298,6 +322,11 @@ struct IndexTests {
             #expect(try index.today(at: day).items.first?.notes == [
                 "  - 对应面试题：[[cv-crack/wiki/frequency/频域]]", "  - 读完要能回答：如何细化？"
             ])
+            #expect(try index.handwritten(on: "2026-12-16", local: true).count == 1)
+            let full = try Index(workspace: root, databaseURL: db)
+            let local = try full.handwritten(on: "2026-12-16", local: true)
+            #expect(local.count == 5 && local.last?.text == "无目标")
+            #expect(local.first?.target?.path == "cv-crack/wiki/segmentation/骨架化.md")
             #expect(try index.list(filter: "papers").isEmpty)
             #expect(try index.search("巡检").first?.library == "records")
         }
@@ -451,6 +480,9 @@ struct IndexTests {
             #expect(scope.includes(root.path + "/agent/wiki/工具.md"))
             #expect(!scope.includes(root.path + "/agent/.git/config"))
             #expect(!scope.includes(root.path + "/.facet/log/events.jsonl"))
+            #expect(scope.includesStudy(root.path + "/.facet/log/2026-12/a.jsonl"))
+            #expect(scope.includesStudy(root.path + "/.facet/plans/2026-12-20.md"))
+            #expect(!scope.includesStudy(root.path + "/.facet/plans/device/2026-12-20.md"))
 
             let file = root.appendingPathComponent(".facet/workspace.json")
             #expect(scope.includes(file.path))

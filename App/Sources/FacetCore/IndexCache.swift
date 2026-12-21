@@ -66,9 +66,9 @@ struct IndexCache: Sendable {
                   DELETE FROM search WHERE rowid = old.id;
                 END;
                 """)
-            if try Int.fetchOne(db, sql: "PRAGMA user_version") != 2 {
-                // 旧版链接没有原文位置，且缺少 frontmatter 与 Markdown 链接。
-                try db.execute(sql: "DELETE FROM document; PRAGMA user_version = 2")
+            if try Int.fetchOne(db, sql: "PRAGMA user_version") != 3 {
+                // 旧索引会把引用块里的围栏代码记成链接和卡片。
+                try db.execute(sql: "DELETE FROM document; PRAGMA user_version = 3")
             }
             if try !db.columns(in: "chunk").contains(where: { $0.name == "line" }) {
                 // 旧分块没有小节位置，也未索引决策字段，按文件重建。

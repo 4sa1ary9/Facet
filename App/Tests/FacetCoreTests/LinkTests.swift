@@ -5,6 +5,131 @@ import Testing
 private let tool = "agent/wiki/工具.md"
 private let model = "llm/wiki/模型 A.md"
 
+struct LinkTests {
+    @Test func recordsOnlyAllowResultLinkRewrites() throws {
+        try withWorkspace { root, db in
+            let path = "records/2026/12/入口.md"
+            let file = root.appendingPathComponent(path)
+            let link = "[[llm/wiki/模型 A]]"
+            let moves = [(model, "agent/wiki/目标.md")]
+            for text in [
+                "---\ntitle: \"\(link)\"\nresult: \"\(link)\"\n---\n",
+                "---\nresult: \"\(link)\"\n---\n正文 \(link)",
+                "---\nmetadata:\n  result: \"\(link)\"\n---\n",
+                "---\nresult: \"已处理\" # \(link)\n---\n"
+            ] {
+                try Data(text.utf8).write(to: file)
+                let index = try Index(workspace: root, databaseURL: db)
+                #expect(throws: FacetError.self) { try index.move(moves) }
+                #expect(throws: FacetError.self) { try index.move(moves, apply: true) }
+                #expect(try Data(contentsOf: file) == Data(text.utf8))
+                #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent(model).path))
+            }
+            let text = "---\r\nresult: \"\(link)\"\r\n---\r\n记录正文 [[@cv-crack/wiki/segmentation/骨架化]]"
+            try Data(text.utf8).write(to: file)
+            let raw = root.appendingPathComponent("agent/raw/摘录.md")
+            try FileManager.default.createDirectory(at: raw.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let excerpt = "原始摘录\r\n[[@llm/wiki/模型 A#核心理解|来源]]\r\n"
+            try Data(excerpt.utf8).write(to: raw)
+            let valid = try Index(workspace: root, databaseURL: db)
+            #expect(throws: FacetError.self) { try valid.move([(path, "llm/导出.md")]) }
+            #expect(throws: FacetError.self) { try valid.move([(model, "records/导入.md")]) }
+            #expect(try valid.move(moves).byLibrary["records"]?.rewrittenLinks == 1)
+            let attachment = root.appendingPathComponent("records/2026/12/20261215-213000-bridge/原件.md")
+            try FileManager.default.createDirectory(at: attachment.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: attachment)
+            let index = try Index(workspace: root, databaseURL: db)
+            #expect(throws: FacetError.self) { try index.move(moves, apply: true) }
+            #expect(try Data(contentsOf: attachment) == Data(text.utf8))
+            #expect(try Data(contentsOf: file) == Data(text.utf8))
+            #expect(try Data(contentsOf: raw) == Data(excerpt.utf8))
+            try FileManager.default.removeItem(at: attachment)
+            #expect(try valid.move(moves + [("computer-vision", "vision")], apply: true).applied)
+            #expect(try Data(contentsOf: file) == Data(text.replacing(link, with: "[[agent/wiki/目标]]").utf8))
+            #expect(try Data(contentsOf: raw) == Data(excerpt.replacing("@llm/wiki/模型 A", with: "wiki/目标").utf8))
+        }
+    }
+
+    @Test func calloutExamplesStayLiteralOnMove() throws {
+        try withWorkspace { root, db in
+            let path = "agent/示例.md"
+            let file = root.appendingPathComponent(path)
+            let example = """
+            > [!example] 双链示例
+            > ```md
+            > [[@llm/notes/资料]] ^q-ignore
+            > ```
+            >> ~~~
+            >> [[@llm/notes/资料]]
+            >> ~~~
+            """
+            let actual = "> 📝 [[@llm/notes/资料|阅读]]"
+            let tail = "\n> ```\n> [[@llm/notes/资料]]\n"
+            let text = example + "\n" + actual + tail + "[[@llm/notes/资料]]"
+            try Data(text.utf8).write(to: file)
+            let index = try Index(workspace: root, databaseURL: db)
+            #expect(try index.links(path).outgoing.count == 2)
+            #expect(index.documents[path]?.cards.isEmpty == true)
+            #expect(!index.draftReferences(example, from: path, target: "llm/notes"))
+            #expect(index.draftReferences(actual, from: path, target: "llm/notes"))
+            let moves = [("llm/notes/资料.md", "llm/notes/新资料.md")]
+            #expect(throws: FacetError.self) { try index.move(moves, apply: true, protecting: [path]) }
+            #expect(throws: FacetError.self) { try index.move([("llm/notes", "llm/改名")], protecting: ["llm/notes/资料.md"]) }
+            #expect(try index.move(moves, apply: true, protecting: [tool]).applied)
+            let expected = example + "\n> 📝 [[@llm/notes/新资料|阅读]]" + tail + "[[@llm/notes/新资料]]"
+            #expect(try Data(contentsOf: file) == Data(expected.utf8))
+        }
+    }
+
+    @Test func copiedCardsHaveIndependentIDs() throws {
+        try withWorkspace { root, db in
+            let library = try #require(Workspace(root).libraries.first { $0.id == "llm" })
+            let id = "id: example\r\n"
+            let text = "---\r\n" + id + "source:\r\n  id: nested\r\n---\r\n正文\r\nid: example\r\n"
+            let original = Data(text.utf8)
+            let copy = try Markdown.copyData(original, in: library, relative: "wiki/副本.md")
+            #expect(Markdown.hasStableID(original) && !Markdown.hasStableID(copy))
+            #expect(copy == Data("---\r\nsource:\r\n  id: nested\r\n---\r\n正文\r\nid: example\r\n".utf8))
+            #expect(try Markdown.copyData(original, in: library, relative: "notes/副本.md") == original)
+            #expect(throws: FacetError.self) {
+                try Markdown.copyData(Data("---\nid: |\n  a\n---\n正文".utf8), in: library, relative: "wiki/副本.md")
+            }
+            let primary = root.appendingPathComponent("llm/wiki/原件.md")
+            let duplicate = root.appendingPathComponent("llm/wiki/副本.md")
+            try original.write(to: primary)
+            try original.write(to: duplicate)
+            let index = try Index(workspace: root, databaseURL: db)
+            let moves = [("llm/wiki/副本.md", "agent/wiki/副本.md")]
+            #expect(throws: FacetError.self) { try index.move(moves, apply: true) }
+            #expect(try Data(contentsOf: duplicate) == original)
+            try copy.write(to: duplicate)
+            #expect(try Index(workspace: root, databaseURL: db).move(moves, apply: true).applied)
+            #expect(try Data(contentsOf: primary) == original)
+        }
+    }
+
+    @Test func invalidLearningDestinationsStopBeforeMoving() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let library = try #require(index.libraries.first { $0.id == "llm" })
+            for name in ["第#一篇", "别名|A", "[论文]"] {
+                #expect(throws: FacetError.self) { try index.move([(model, "llm/wiki/\(name).md")]) }
+                #expect(throws: FacetError.self) {
+                    try library.sidebarDestination(in: library.root, name: name, directory: false, workspace: root)
+                }
+            }
+            let log = try index.workspace.file(Workspace.logDirectory)
+            try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("异常日志".utf8).write(to: log)
+            let moves = [(model, "llm/wiki/改名.md")]
+            #expect(throws: FacetError.self) { try index.move(moves) }
+            #expect(throws: FacetError.self) { try index.move(moves, apply: true) }
+            #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent(model).path))
+            #expect(try Data(contentsOf: log) == Data("异常日志".utf8))
+        }
+    }
+}
+
 extension IndexTests {
     @Test func crossLibraryLinks() throws {
         try withWorkspace { root, db in
@@ -185,6 +310,29 @@ extension IndexTests {
             let scoped = try Index(workspace: root, scope: "agent", databaseURL: db)
             #expect(scoped.destinations.allSatisfy { $0.library == "agent" })
             #expect(throws: FacetError.self) { try scoped.fileURL(for: image.path) }
+        }
+    }
+}
+
+extension IndexTests {
+    @Test func readOnlyReferencesStopMovesBeforeAnyWrite() throws {
+        try withWorkspace { root, db in
+            let external = root.deletingLastPathComponent().appendingPathComponent("Books")
+            try FileManager.default.createDirectory(at: external, withIntermediateDirectories: true)
+            let workspace = try Workspace(root)
+            let config = try workspace.file(".facet/workspace.json")
+            try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(#"{"libraries":[{"path":"llm"},{"path":"agent"},{"path":"../Books"}]}"#.utf8).write(to: config)
+            let source = external.appendingPathComponent("资料.md")
+            let text = Data("[[@llm/wiki/模型 A]]".utf8)
+            try text.write(to: source)
+            let index = try Index(workspace: root, databaseURL: db)
+            let moves = [("llm/wiki/模型 A.md", "agent/wiki/改名.md")]
+            #expect(throws: FacetError.self) { try index.move(moves, apply: true) }
+            #expect(try Data(contentsOf: source) == text)
+            #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent(moves[0].0).path))
+            _ = try index.move([("llm/notes/资料.md", "llm/notes/改名.md")], apply: true)
+            #expect(try Data(contentsOf: source) == text)
         }
     }
 }

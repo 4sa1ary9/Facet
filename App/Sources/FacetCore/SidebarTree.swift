@@ -5,27 +5,55 @@ package enum SidebarPDF: String, Sendable {
 }
 
 extension Library {
+    package func allowsOrganizing(_ url: URL, workspace: URL) -> Bool {
+        if url.hasDirectoryPath {
+            return allowsEditing(url.appendingPathComponent("笔记.md"), workspace: workspace)
+                && !rawDirectories.contains { $0.path.lowercased().hasPrefix(url.path.lowercased() + "/") }
+        }
+        return url.pathExtension.lowercased() == "md" && allowsEditing(url, workspace: workspace)
+    }
+
+    package func sidebarDestination(in folder: URL, name: String, directory: Bool, workspace: URL) throws -> URL {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains(":"),
+              !name.contains(where: \.isNewline), folder.standardizedFileURL.path == folder.path,
+              folder.matchesResolvedPath else { throw FacetError("名称或路径无效。") }
+        let filename = directory || name.lowercased().hasSuffix(".md") ? name : name + ".md"
+        let target = folder.appendingPathComponent(filename, isDirectory: directory)
+        guard allowsEditing(directory ? target.appendingPathComponent("笔记.md") : target, workspace: workspace),
+              let relative = target.path(relativeTo: workspace) else { throw FacetError("目标目录只读或超出当前知识库。") }
+        guard Workspace.isLinkable(relative) else { throw FacetError("目标路径不能包含隐藏目录或 #、|、[、]。") }
+        guard !FileManager.default.fileExists(atPath: target.path) else { throw FacetError("已存在同名文件或文件夹。") }
+        return target
+    }
+
     // 冷启动不依赖索引。先收集 TeX 工程目录，避免枚举顺序影响同目录及下级的 PDF。
     package func sidebarTree(pdfs: SidebarPDF = .documents) throws -> [String: [URL]] {
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey, .isPackageKey]
         var tex = Set<String>()
         var candidates = [URL]()
+        var emptyFolders = Set<URL>()
         try root.forEachDescendant(keys: keys) { file, relative in
             try Task.checkCancellation()
+            let info = try file.resourceValues(forKeys: keys)
+            let url = root.appendingPathComponent(relative, isDirectory: info.isDirectory == true)
+            emptyFolders.remove(url.deletingLastPathComponent())
+            guard info.isSymbolicLink != true else { return }
+            if info.isDirectory == true {
+                if info.isPackage != true { emptyFolders.insert(url) }
+                return
+            }
             let ext = file.pathExtension.lowercased()
             guard ext == "md" || (ext == "pdf" && pdfs != .none) || (ext == "tex" && pdfs == .documents) else { return }
-            let info = try file.resourceValues(forKeys: keys)
-            guard info.isRegularFile == true, info.isSymbolicLink != true else { return }
-            if pdfs == .documents, ext == "pdf",
-               relative.split(separator: "/").dropLast().contains(where: { $0.lowercased() == "assets" }) { return }
-            let url = root.appendingPathComponent(relative, isDirectory: false)
+            guard info.isRegularFile == true else { return }
+            if pdfs == .documents, ext == "pdf", relative.split(separator: "/").dropLast().contains(where: { $0.lowercased() == "assets" }) { return }
             if ext == "tex" { tex.insert(url.deletingLastPathComponent().path) }
             else { candidates.append(url) }
         }
 
         var tree = [String: [URL]]()
-        for file in candidates {
-            if pdfs == .documents, file.pathExtension.lowercased() == "pdf" {
+        for file in candidates + emptyFolders {
+            if !file.hasDirectoryPath, pdfs == .documents, file.pathExtension.lowercased() == "pdf" {
                 var parent = file.deletingLastPathComponent()
                 while parent.path != root.path && !tex.contains(parent.path) {
                     parent.deleteLastPathComponent()

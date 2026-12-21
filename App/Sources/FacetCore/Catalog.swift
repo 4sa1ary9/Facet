@@ -28,22 +28,28 @@ extension Document {
         return key + (card.block.map { "#^" + $0.id } ?? "")
     }
 
-    var cards: [Card] {
+    var cards: [Card] { note.cards(in: library, relative: relative) }
+}
+
+extension Note {
+    func cards(in library: Library, relative: String) -> [Document.Card] {
+        let isGuide = ["AGENTS.md", "README.md"].contains((relative as NSString).lastPathComponent)
+        let isWiki = relative.hasPrefix(library.layer("wiki") + "/")
         let rules = library.manifest.cards
         if rules == nil && [library.careerPrefix + "qbank-practice.md", library.careerPrefix + "pbank-practice.md"].contains(relative) { return [] }
-        var result: [Card] = []
+        var result: [Document.Card] = []
         let applicable = rules?.filter { rule in
             let from = library.layer(rule.from)
             return relative == from || relative.hasPrefix(from + "/")
         }
         let back = rules == nil && isWiki ? "核心理解" : applicable?.compactMap(\.back).first
         if let back, !isGuide {
-            result.append(Card(title: note.title, back: back))
+            result.append(.init(title: title, back: back))
         }
         let patterns = applicable?.compactMap(\.block) ?? ["^q-*", "^p-*"]
-        for block in note.blocks where patterns.contains(where: { fnmatch($0, "^" + block.id, 0) == 0 }) {
-            let answer = block.id.hasPrefix("p-") ? note.heading(at: block.line, level: 3) : nil
-            result.append(Card(title: answer?.path.last ?? block.question, block: block, answer: answer))
+        for block in blocks where patterns.contains(where: { fnmatch($0, "^" + block.id, 0) == 0 }) {
+            let answer = block.id.hasPrefix("p-") ? heading(at: block.line, level: 3) : nil
+            result.append(.init(title: answer?.path.last ?? block.question, block: block, answer: answer))
         }
         return result
     }
@@ -63,10 +69,12 @@ public struct Connections: Encodable, Sendable {
 }
 
 public struct Plan: Encodable {
-    struct Item: Encodable {
-        let done: Bool
-        let text: String
-        let notes: [String]
+    package struct Item: Encodable, Sendable {
+        package let done: Bool
+        package let text: String
+        package let notes: [String]
+        package var target: ResolvedLink?
+        enum CodingKeys: CodingKey { case done, text, notes }
     }
     let date: String
     var items: [Item] = []
@@ -142,7 +150,15 @@ extension Index {
                 }
             }
         }
-        let file = try workspace.file(".facet/plans/" + result.date + ".md")
+        result.items += try handwritten(on: result.date)
+        return result
+    }
+
+    package func handwritten(on day: String, local: Bool = false) throws -> [Plan.Item] {
+        let all = local ? rules == (try workspace.select(nil)) : false
+        guard day.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}/) != nil else { throw FacetError.denied }
+        var result = [Plan.Item]()
+        let file = try workspace.file(".facet/plans/" + day + ".md")
         guard FileManager.default.fileExists(atPath: file.path) else { return result }
         let lines = try Markdown.lines(in: String(contentsOf: file, encoding: .utf8))
         var i = 0
@@ -161,11 +177,70 @@ extension Index {
                 i += 1
             }
             let links = Markdown.links(in: ([text] + notes).joined(separator: "\n"), line: 0)
-            guard links.contains(where: { !$0.markdown }), links.allSatisfy({
-                graph.resolve($0, from: nil).path != nil
-            }) else { continue }
-            result.items.append(.init(done: task.2 != " ", text: text, notes: notes))
+            let targets = links.map { graph.resolve($0, from: nil) }
+            guard all || (links.contains(where: { !$0.markdown }) && targets.allSatisfy { $0.path != nil }) else { continue }
+            result.append(.init(done: task.2 != " ", text: text, notes: notes, target: targets.first { $0.path != nil }))
         }
         return result
+    }
+}
+
+package struct Paper: Sendable {
+    package let path, title, shortTitle, category: String
+    package let original, understanding: String?
+    package let pdfs: [String]
+
+    // 只用原题和别名中已有的简称，链接始终保留完整目标。
+    static func abbreviation(_ title: String, aliases: [String]) -> String {
+        if let prefix = title.firstMatch(of: /^([A-Za-z][A-Za-z0-9.+_-]{1,23})\s*[:：]/) {
+            return String(prefix.1)
+        }
+        for match in title.matches(of: /[(（]([A-Za-z][A-Za-z0-9.+_-]{1,23})[)）]/) {
+            if match.1.filter(\.isUppercase).count >= 2 { return String(match.1) }
+        }
+        if title.count > 30, let name = aliases.first(where: { !$0.isEmpty && $0.count <= 22 }) { return name }
+        return title
+    }
+
+    package func contains(_ target: String) -> Bool {
+        target == path || target == original || target == understanding || pdfs.contains(target)
+    }
+}
+
+extension Index {
+    // 阅读计划只需要论文的笔记归属，附件留给工作台枚举。
+    var paperNotes: [(doc: Document, original: String?, understanding: String?)] {
+        let notes = documents.values.filter {
+            $0.library.isPaper($0.relative) && $0.library.modes["paper"]?.matches($0.relative) == true
+        }
+        let groups = Dictionary(grouping: notes) { ($0.path as NSString).deletingLastPathComponent }
+        return groups.flatMap { folder, docs in
+            func companion(_ name: String) -> String? {
+                let path = folder + "/" + name + ".md"
+                guard docs.count == 1, docs.first?.path != path else { return nil }
+                return documents[path]?.path
+            }
+            return docs.map { ($0, companion("paper"), companion("understanding")) }
+        }
+    }
+
+    package var papers: [Paper] {
+        let local = Dictionary(grouping: graph.assets.keys.filter { $0.lowercased().hasSuffix(".pdf") && graph.assets[$0] == $0 },
+                               by: { ($0 as NSString).deletingLastPathComponent })
+        return paperNotes.map { doc, original, understanding in
+            let folders = doc.relative.dropFirst(doc.library.layer("notes").count + 1).split(separator: "/").dropLast()
+            let category = ([doc.library.id] + folders.dropLast().map(String.init)).joined(separator: " › ")
+            let folder = (doc.path as NSString).deletingLastPathComponent
+            var pdfs = Set(local[folder] ?? [])
+            for path in [doc.path, original, understanding].compactMap({ $0 }) {
+                for edge in connections[path]?.outgoing ?? [] where edge.path.lowercased().hasSuffix(".pdf") {
+                    pdfs.insert(edge.path)
+                }
+            }
+            let title = doc.note.title == "note" ? String(folders.last ?? "note") : doc.note.title
+            let short = Paper.abbreviation(title, aliases: doc.note.aliases)
+            return Paper(path: doc.path, title: title, shortTitle: short, category: category, original: original,
+                         understanding: understanding, pdfs: pdfs.sorted())
+        }.sorted { $0.path < $1.path }
     }
 }

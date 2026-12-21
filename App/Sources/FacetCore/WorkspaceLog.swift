@@ -16,9 +16,13 @@ extension Workspace {
         return id
     }()
 
+    func logFile(at date: Date) throws -> URL {
+        try file("\(Self.logDirectory)/\(localDay(date).prefix(7))/\(Self.logDevice).jsonl")
+    }
+
     func appendLog(_ events: [any LogEvent]) throws {
         guard let at = events.first?.at else { return }
-        let url = try file("\(Self.logDirectory)/\(localDay(at).prefix(7))/\(Self.logDevice).jsonl")
+        let url = try logFile(at: at)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .millisecondsSince1970

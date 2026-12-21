@@ -7,7 +7,7 @@ public struct IndexStats: Encodable, Sendable {
 }
 
 public struct Index: Sendable {
-    let workspace: Workspace
+    package let workspace: Workspace
     let rules: [String: Rule]
     let cache: IndexCache
     let documents: [String: Document]

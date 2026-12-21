@@ -74,7 +74,7 @@ extension Workspace {
     package struct WatchScope: Equatable, Sendable {
         package let paths: [String]
         private let roots: Set<String>
-        private let configs: Set<String>
+        private let workspace: Set<String>
 
         package init(root: URL, libraries: [Library]) {
             // Foundation 可能使用 /var，而 FSEvents 返回 /private/var。删除事件到达时文件已不存在。
@@ -85,16 +85,26 @@ extension Workspace {
             }
             let external = libraries.map(\.root).filter { $0.path != root.path && !$0.path.hasPrefix(root.path + "/") }
             paths = [root.path] + external.map(\.path).sorted()
-            let workspace = names(root)
+            workspace = names(root)
             roots = workspace.union(external.flatMap(names))
-            configs = Set(workspace.map { $0 + "/" + Workspace.configPath })
         }
 
         package func includes(_ path: String) -> Bool {
-            if configs.contains(path) { return true }
+            if workspace.contains(where: { path == $0 + "/" + Workspace.configPath }) { return true }
             // 显式接入的外部库可能位于隐藏父目录，只检查各个库根以内的路径。
             return roots.contains { root in
                 path == root || (path.hasPrefix(root + "/") && !path.dropFirst(root.count).contains("/."))
+            }
+        }
+
+        package func includesStudy(_ path: String) -> Bool {
+            workspace.contains { root in
+                let prefix = root + "/.facet/"
+                guard path.hasPrefix(prefix) else { return false }
+                let item = path.dropFirst(prefix.count)
+                return item == "focus.json" || item == "log" || item == "plans"
+                    || item.wholeMatch(of: #/log/\d{4}-\d{2}(/[^./][^/]*\.jsonl)?/#) != nil
+                    || item.wholeMatch(of: #/plans/\d{4}-\d{2}-\d{2}\.md/#) != nil
             }
         }
     }
@@ -118,7 +128,7 @@ extension Workspace {
         }
     }
 
-    static func isLinkable(_ path: String) -> Bool {
+    package static func isLinkable(_ path: String) -> Bool {
         !path.contains(where: { "#|[]".contains($0) || $0.isNewline })
             && !path.split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0.isEmpty || $0.hasPrefix(".") })
     }
@@ -159,5 +169,19 @@ extension Workspace {
             }
         }
         return files
+    }
+}
+
+extension Workspace {
+    package func focus() throws -> Set<String> {
+        let url = try file(".facet/focus.json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        return try JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: url))
+    }
+
+    package func saveFocus(_ items: Set<String>) throws {
+        let url = try file(".facet/focus.json")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(items.sorted()).write(to: url, options: .atomic)
     }
 }

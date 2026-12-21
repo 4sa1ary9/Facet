@@ -71,6 +71,10 @@ struct AgentResult: View {
                     reply(turn)
                 }
             }
+            if let turn = model.quickReply {
+                Text("快速操作 · " + turn.prompt).fontWeight(.medium)
+                reply(turn)
+            }
             if let message = model.selectionMessage {
                 HStack(alignment: .top) {
                     Text(message).textSelection(.enabled).foregroundStyle(.secondary)

@@ -167,6 +167,66 @@ struct WorkspaceTests {
         #expect(updated.chosen == advice.reminders)
     }
 
+    @Test func independentActionsDoNotConsumeChatOrPendingSelection() async throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let root = base.appendingPathComponent("Knowledge")
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: base)
+        }
+        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("FacetCoreTests/Fixtures")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: fixtures, to: root)
+        let fake = root.appendingPathComponent("fake-agent")
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        let model = TodayModel(root: root, defaults: defaults)
+        model.loadPresets()
+        let file = root.appendingPathComponent(".facet/presets/find.md")
+        let preset = try String(contentsOf: file, encoding: .utf8).replacing("找文档", with: "测试对话")
+            .replacing("quick: false", with: "quick: true")
+        try preset.write(to: file, atomically: true, encoding: .utf8)
+        model.loadPresets()
+        let ask = try #require(model.preset)
+        let reading = try #require(model.presets.first { $0.output == .picks })
+        model.draft = "测试对话"
+        model.send(ask, browser: browser, input: .draft(context: ""), executable: fake)
+        model.draft = "下一条"
+        while model.busy { await Task.yield() }
+        #expect(model.conversation.count == 1 && model.session == "fixture")
+        let advice = try JSONDecoder().decode(ReminderAdvice.self, from: Data(#"{"reminders":["甲","乙"]}"#.utf8))
+        try model.proposeReminders(advice, day: localDay(.now))
+        guard case .reminders(let original) = model.pending else { Issue.record("缺少建议"); return }
+        original.skipped.insert("甲")
+        model.send(reading, browser: browser, input: .topic("专题", tomorrow: false), executable: fake)
+        while model.busy { await Task.yield() }
+        #expect(model.candidateNotice?.contains("索引") == true)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        model.send(reading, browser: browser, executable: fake)
+        model.run?.cancel()
+        while model.busy { await Task.yield() }
+        #expect(model.candidateNotice?.contains("取消") == true)
+        model.send(reading, browser: browser, input: .topic("模型", tomorrow: false), executable: fake)
+        while model.busy { await Task.yield() }
+        #expect(model.candidateNotice?.contains("加入候选区") == true)
+        #expect(model.learning?.candidates.contains { $0.path == "llm/wiki/模型 A.md" } == true)
+        let shortcut = try #require(model.presets.first { $0.quick && $0.output == .text })
+        model.send(shortcut, browser: browser, executable: fake)
+        while model.busy { await Task.yield() }
+        #expect(model.quickReply?.prompt == shortcut.name)
+        let calls = try String(contentsOf: root.appendingPathComponent("calls"), encoding: .utf8)
+        #expect(!calls.contains("--resume"))
+        #expect(model.preset == ask && model.session == "fixture" && model.conversation.count == 1)
+        #expect(model.draft == "下一条")
+        guard case .reminders(let kept) = model.pending else { Issue.record("快捷操作丢弃了建议"); return }
+        #expect(kept === original && kept.chosen == ["乙"])
+        model.selectPreset(reading.id)
+        #expect(model.pending == nil && model.session == nil && model.conversation.isEmpty)
+    }
+
     @Test func effectiveModelOwnsTheConversation() throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))

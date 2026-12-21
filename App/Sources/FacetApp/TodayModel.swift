@@ -71,6 +71,7 @@ final class TodayModel {
     private(set) var presetID = "ask"
     var draft = ""
     private(set) var conversation = [Turn]()
+    private(set) var quickReply: Turn?
     private(set) var pending: Proposal?
     private(set) var session: String?
     var agentPreferences: AgentPreferences {
@@ -360,6 +361,7 @@ extension TodayModel {
         discardProposal()
         session = id
         conversation.removeAll()
+        quickReply = nil
         if id != nil { selectionMessage = "下一条消息将续接上次会话。" }
     }
 
@@ -369,9 +371,9 @@ extension TodayModel {
         case topic(String, tomorrow: Bool)
     }
 
-    func send(_ role: AgentPreset, browser: BrowserModel, input: Input = .quick) {
+    func send(_ role: AgentPreset, browser: BrowserModel, input: Input = .quick, executable: URL? = nil) {
         guard !busy else { return }
-        selectPreset(role.id)
+        if case .draft = input, role != preset { return }
         if role.output == .records { process(); return }
         if role.output == .study { refreshStudy(browser) }
         let index = browser.index
@@ -392,12 +394,13 @@ extension TodayModel {
         let request = (text.isEmpty ? role.name : text) + context
         let origin = browser.path
         let recent = browser.recent
-        let key = sessionKey
-        let previous = role.output == .text ? session : nil
+        // 只有侧栏对话续接会话。控制台的快捷操作独立发起，不切换预设。
+        let key: String? = if case .draft = input, role.output == .text { sessionKey } else { nil }
+        let previous = key == nil ? nil : session
         run = current
         recommending = role.output == .picks
         if recommending { candidateNotice = nil }
-        selectionMessage = recommending ? nil : "\(agent.name) · \(role.name)…"
+        else { selectionMessage = "\(agent.name) · \(role.name)…" }
         Task {
             defer { run = nil; recommending = false }
             do {
@@ -409,7 +412,7 @@ extension TodayModel {
                         let preview = try Learning.recommendationPreview(index, minutes: budget)
                         let plan = preview.plan
                         let picks = try plan.suggest(using: current, agent: agent, recent: recent, wish: wish, day: date,
-                                                     preview: preview, model: model, preset: role)
+                                                     preview: preview, model: model, preset: role, executable: executable)
                         return plan.selection(picks, day: date, preview: preview)
                     }.value
                     guard !current.cancelled else { throw CancellationError() }
@@ -425,9 +428,9 @@ extension TodayModel {
                     if case .topic = input, wish == self.wish.trimmingCharacters(in: .whitespacesAndNewlines) { self.wish = "" }
                     refreshStudy(browser)
                     let missing = picks.count + skipped.count - result.count
-                    var notice = date > preview.day ? "已安排 \(result.count) 项，明天进入候选区。" : ""
+                    var notice = date > preview.day ? "已安排 \(result.count) 项，明天进入候选区。" : "已将 \(result.count) 项推荐加入候选区。"
                     if missing > 0 { notice += "已跳过 \(missing) 项重复、无效或超量的推荐。" }
-                    candidateNotice = notice.isEmpty ? "已将 \(result.count) 项推荐加入候选区。" : notice
+                    candidateNotice = notice
                 } else {
                     var prompt = request
                     if role.output == .reminders {
@@ -437,7 +440,8 @@ extension TodayModel {
                     let response = try await Task.detached(priority: .userInitiated) { [prompt, root] in
                         var prompt = prompt
                         if role.output == .study, let learning, let index { prompt += "\n" + (try index.studyPrompt(learning)) }
-                        return try current.ask(agent, workspace: root, preset: role, prompt: prompt, model: model, session: previous)
+                        return try current.ask(agent, workspace: root, preset: role, prompt: prompt, model: model,
+                                               session: previous, executable: executable)
                     }.value
                     guard !current.cancelled else { throw CancellationError() }
                     selectionMessage = nil
@@ -450,10 +454,16 @@ extension TodayModel {
                     case .reminders:
                         try proposeReminders(response.decode(ReminderAdvice.self), day: date)
                     case .text:
-                        session = response.session
-                        defaults.set(session, forKey: key)
-                        if session == nil { selectionMessage = "没有收到会话 ID，下次将新开会话。" }
-                        conversation.append(Turn(prompt: request, reply: response.text, links: index?.citations(response.text, from: origin) ?? []))
+                        let turn = Turn(prompt: request, reply: response.text, links: index?.citations(response.text, from: origin) ?? [])
+                        if let key {
+                            session = response.session
+                            defaults.set(session, forKey: key)
+                            if session == nil { selectionMessage = "没有收到会话 ID，下次将新开会话。" }
+                            conversation.append(turn)
+                            quickReply = nil
+                        } else {
+                            quickReply = turn
+                        }
                     case .picks, .records: break
                     }
                 }

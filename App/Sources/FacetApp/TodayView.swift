@@ -40,7 +40,7 @@ struct TodayView: View {
                 HStack(alignment: .top, spacing: 0) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
-                            if !showingAgent && !model.recommending && (model.busy || model.pending != nil || model.selectionMessage != nil || !model.conversation.isEmpty) {
+                            if !showingAgent && !model.recommending && (model.busy || model.pending != nil || model.selectionMessage != nil || model.quickReply != nil || !model.conversation.isEmpty) {
                                 AgentResult(model: model, browser: browser, compact: true).dashboardCard()
                             }
                             ReadingSection(model: model, browser: browser, now: now)

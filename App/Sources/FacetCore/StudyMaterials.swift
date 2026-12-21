@@ -14,6 +14,58 @@ package struct MaterialRequest: Identifiable, Sendable {
 }
 
 extension Learning {
+    package enum DocumentStatus: Equatable {
+        case unplanned, assigned(pointID: String?), review(String), read, completed
+    }
+
+    package func documentStatus(_ path: String) -> DocumentStatus? {
+        let target = plan.canonical(path)
+        guard let file = plan.files[target] else { return nil }
+        // 同页的题块各自完成，不能用整篇读完代替。
+        if let task = today.first(where: { $0.point?.block == nil && $0.path == target }) {
+            return task.point?.due == nil ? .assigned(pointID: task.point?.id) : .review(task.id)
+        }
+        if history[day]?.contains(where: { points[$0]?.block == nil && points[$0]?.path == target }) == true {
+            return .completed
+        }
+        if let session = plan.session(on: day, file: file), session.action == .done {
+            return session.confirmed ? .completed : .read
+        }
+        return .unplanned
+    }
+
+    package func finishDocument(_ path: String, status: DocumentStatus, grade: Grade? = nil, at: Date = .now) throws {
+        guard documentStatus(path) == status else { throw FacetError("学习安排已更新，请重新确认。") }
+        switch status {
+        case .review(let id):
+            guard let grade else { throw FacetError("请先为本次复习评分。") }
+            try rate(id, grade: grade, at: at)
+        case .assigned(let pointID):
+            let request = try material(plan.canonical(path), in: index, finish: true, pointID: pointID)
+            try confirm(request, chosen: pointID.map { [$0] } ?? [], at: at)
+        case .unplanned:
+            try confirm(material(path, in: index, finish: true), chosen: [], at: at)
+        case .completed, .read: break
+        }
+    }
+
+    package func nextDocument(after path: String) -> StudyLink? {
+        let target = plan.canonical(path)
+        let tasks = today.filter { $0.point?.block == nil && plan.canonical($0.path) != target }
+        for stage in StudyTask.Stage.allCases {
+            if let next = tasks.first(where: { $0.stage(in: plan) == stage }) {
+                return link(next.path, point: next.point, status: "今日待办")
+            }
+        }
+        guard documentStatus(target) == .read else { return nil }
+        let folder = (target as NSString).deletingLastPathComponent + "/"
+        let sibling = paths.lazy.filter {
+            $0.hasPrefix(folder) && !$0.dropFirst(folder.count).contains("/") && plan.canonical($0) == $0
+                && $0.localizedStandardCompare(target) == .orderedDescending && documentStatus($0) == .unplanned
+        }.min { $0.localizedStandardCompare($1) == .orderedAscending }
+        return sibling.map { link($0, status: "同目录") }
+    }
+
     private func independentTasks(_ target: String, pointID: String?) -> Set<String> {
         Set(selected.filter {
             $0.due == nil && $0.id != pointID && ($0.path != target || $0.block != nil)
@@ -35,7 +87,7 @@ extension Learning {
         let target = plan.canonical(path)
         let item = assignment(for: target, pointID: pointID)
         if finish, item != nil, reviews.contains(where: { $0.assignment?.path == item?.path }) {
-            throw FacetError("这篇阅读已和复习合并。请在今日待办中点箭头展开学习重点并自评，评分会同时记录读完。")
+            throw FacetError("这篇阅读已和复习合并。请在文档右上角点「完成」并自评，评分会同时记录读完。")
         }
         let initial: Set<String>
         if finish, let pointID {

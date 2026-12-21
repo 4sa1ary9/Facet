@@ -185,6 +185,10 @@ extension WorkspaceView {
                     if let paper = model.paper(for: tab), paper.original != nil || paper.understanding != nil || !paper.pdfs.isEmpty {
                         PaperComparison(paper: paper, tab: tab, model: model)
                     }
+                    if let path = model.readingTarget(for: tab), let study = today.learning {
+                        DocumentCompletion(path: path, study: study, model: today, browser: model)
+                            .controlSize(.small)
+                    }
                 }
                 .interfaceFont(.callout).foregroundStyle(.secondary)
                 .padding(.horizontal, 20)

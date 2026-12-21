@@ -337,6 +337,59 @@ private extension Learning.Grade {
     }
 }
 
+struct DocumentCompletion: View {
+    let path: String
+    let study: Learning
+    let model: TodayModel
+    let browser: BrowserModel
+
+    var body: some View {
+        if let status = study.documentStatus(path) {
+            switch status {
+            case .unplanned, .assigned:
+                Button(status == .unplanned ? "读完" : "完成", systemImage: "checkmark.circle") {
+                    finish(status)
+                }
+                .buttonStyle(.bordered).pointerStyle(.link)
+                .fixedSize()
+                .help(status == .unplanned ? "只记录这篇文档的阅读" : "完成这篇文档的今日待办")
+            case .review:
+                Menu("完成", systemImage: "checkmark.circle") {
+                    Text("本次复习自评")
+                    ForEach(Learning.Grade.allCases, id: \.self) { grade in
+                        Button(grade.label) { finish(status, grade: grade) }
+                    }
+                }.fixedSize().help("自评后完成今日复习")
+            case .read, .completed:
+                let next = study.nextDocument(after: path)
+                let actions = HStack {
+                    // 完成状态留在原按钮位置，连点时不会误跳到下一篇。
+                    if let next {
+                        Button("下一篇", systemImage: "arrow.right") { browser.resume(next.path) }
+                            .buttonStyle(.bordered).pointerStyle(.link)
+                            .help([next.status, next.title, next.path].compactMap { $0 }.joined(separator: "\n"))
+                            .accessibilityHint(next.title)
+                    }
+                    Label(status == .read ? "已读完" : "已完成", systemImage: "checkmark.circle.fill")
+                }
+                ViewThatFits(in: .horizontal) {
+                    actions
+                    actions.labelStyle(.iconOnly)
+                }
+            }
+        }
+    }
+
+    private func finish(_ status: Learning.DocumentStatus, grade: Learning.Grade? = nil) {
+        do {
+            try model.updateStudy(browser.index) { current in
+                guard current.day == study.day else { throw FacetError("日期已更新，请重新确认。") }
+                try current.finishDocument(path, status: status, grade: grade)
+            }
+        } catch { browser.message = error.localizedDescription }
+    }
+}
+
 struct StudyRow: View {
     let task: StudyTask
     let model: TodayModel

@@ -218,7 +218,11 @@ final class BrowserModel {
         return papers.filter { $0.pdfs.contains(path) }
     }
 
-    var readingTarget: String? { isNote ? path : paper(for: active)?.path }
+    func readingTarget(for tab: WorkspaceDocument) -> String? {
+        tab.pdf == nil ? tab.path : paper(for: tab)?.path
+    }
+
+    var readingTarget: String? { readingTarget(for: active) }
 
     func present(_ mode: PickerMode) {
         if picker == mode { picker = nil; return }

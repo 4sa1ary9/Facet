@@ -7,6 +7,38 @@ private let frequency = "computer-vision/wiki/frequency/频域.md"
 private let start = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 12))!
 
 struct ReadingPlanTests {
+    @Test func documentCompletionFollowsTodaysTasksWithoutLearningUnselectedPoints() throws {
+        try withWorkspace { root, db in
+            let page = "llm/wiki/第 2 课.md", sibling = "llm/wiki/第 10 课.md"
+            let point = "llm:wiki/模型 A.md", article = "llm/notes/资料.md"
+            try Data("# 第二课\n问题 ^q-two".utf8).write(to: root.appendingPathComponent(page))
+            try Data("# 第十课".utf8).write(to: root.appendingPathComponent(sibling))
+            let index = try Index(workspace: root, databaseURL: db)
+            func study(_ offset: TimeInterval) throws -> Learning { try Learning(index, at: start + offset, preview: false) }
+            try study(0).addToToday("llm:wiki/第 2 课.md#^q-two", at: start)
+            try study(1).addToToday(point, at: start + 1)
+            var plan = try study(2).plan
+            try plan.offer(article, at: start + 2)
+            try study(3).generate([StudyTask.readingID(article)], at: start + 3)
+            let ready = try study(4)
+            #expect(ready.documentStatus(page) == .unplanned)
+            #expect(throws: FacetError.self) { try ready.finishDocument(model, status: .unplanned, at: start + 4) }
+            try ready.finishDocument(page, status: .unplanned, at: start + 4)
+            let read = try study(5)
+            #expect(read.documentStatus(page) == .read && read.history.isEmpty && read.spent == 0)
+            #expect(read.nextDocument(after: page)?.path == article)
+            try read.finishDocument(article, status: .assigned(pointID: nil), at: start + 5)
+            let next = try study(6)
+            #expect(next.documentStatus(article) == .completed && next.nextDocument(after: article)?.path == model)
+            try next.finishDocument(model, status: .assigned(pointID: point), at: start + 6)
+            let done = try study(7)
+            #expect(done.documentStatus(model) == .completed && done.nextDocument(after: model) == nil)
+            #expect(done.history[done.day] == [point] && done.today.map(\.point?.block) == ["q-two"])
+            #expect(done.nextDocument(after: page)?.path == sibling)
+            #expect(try study(86400).documentStatus(page) == .unplanned)
+        }
+    }
+
     @Test func untimedReadingResumesAndOnlyCompletionCalibratesPaperTime() throws {
         try withWorkspace { root, db in
             let file = "computer-vision/notes/thin/note.md"
@@ -140,8 +172,12 @@ struct ReadingPlanTests {
             try study(next + 8).setMinutes(5, for: merged, at: next + 8)
             let booked = try study(next + 9)
             #expect(booked.planned == 45 && booked.today.count == 4)
+            #expect(booked.documentStatus(model) == .review(review))
+            #expect(throws: FacetError.self) { try booked.finishDocument(model, status: .review(review), at: next + 9) }
+            #expect(booked.nextDocument(after: paperPath)?.path == newPoint.path)
             try booked.rate(review, grade: .good, at: next + 10)
             let done = try study(next + 11)
+            #expect(done.documentStatus(model) == .completed)
             #expect(done.spent == 5 && done.planned == 40 && done.today.count == 3)
         }
     }
@@ -415,6 +451,7 @@ struct ReadingPlanTests {
             let finish = try study.material(original, in: index, finish: true)
             try study.confirm(finish, chosen: [], at: start + 1)
             let updated = try Learning(index, at: start + 2, preview: false)
+            #expect(updated.documentStatus(personal) == .read && updated.nextDocument(after: original) == nil)
             try updated.confirm(updated.material(personal, in: index, finish: true), chosen: [], at: start + 2)
             let events = try WorkspaceLog(index.workspace, for: .reading).reading
             #expect(events.filter { $0.action == .done }.map(\.path) == [main])

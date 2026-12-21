@@ -114,13 +114,13 @@ struct LinkPicker: View {
             }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 8)
         }
         .task(id: [mode.rawValue, term, String(model.revision), model.path ?? ""]) { await search() }
-        .defaultFocus($focused, true, priority: .userInitiated)
         .onAppear {
-            focused = true
             if mode == .fullText, let last = model.lastSearch {
                 query = last.term
                 selection = TextSelection(range: query.startIndex..<query.endIndex)
             }
+            // 等侧栏结束编辑并交还焦点，再激活浮层中的搜索框。
+            DispatchQueue.main.async { focused = true }
         }
         .onChange(of: mode) { old, new in
             if old == .outline || new == .outline || old == .backlinks || new == .backlinks { query = "" }

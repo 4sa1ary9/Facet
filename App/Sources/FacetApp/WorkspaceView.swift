@@ -2,15 +2,6 @@ import FacetCore
 import FloKit
 import SwiftUI
 
-extension View {
-    func workspaceHeader(compact: Bool = false) -> some View {
-        VStack(spacing: 0) {
-            self.frame(height: compact ? 40 : 54)
-            Divider()
-        }
-    }
-}
-
 struct WorkspaceView: View {
     let model: BrowserModel
     @Bindable var today: TodayModel

@@ -40,6 +40,8 @@ flowchart LR
 | 控制台与偏好 | TodayModel 持有收件箱、学习状态、Agent 请求与待确认建议。TodayView 组合 ReadingSection、AgentResult、DecisionView | Copy 提供共用文案，NoteTheme 管配色，App 的 Reading.swift 管排版与侧栏偏好 | WorkspaceTests、系统外观与键盘操作 |
 | 系统日程 | Agenda 按时间区间与权限读取 EventKit，AgendaView 请求授权、展示和完成待办 | 主动规划才给 Agent 日程与待办，确认建议才写入新提醒，授权说明在 Info.plist | LearningTests 的建议校验、需授权的本机验收 |
 
+工作台的侧栏控件与标签页共用 `WorkspaceLayout` 的同一行和一条分隔线。侧栏、顶栏与拖动手柄使用同一个实际列宽。新增标签用 `workspaceTab` 设置按钮标签的外观和点击范围，库选择、筛选、日期及文档工具放在 `workspaceHeader()` 内，页面只提供内容。改动后用最窄侧栏切换知识点和专注区，再把控制台与文档分屏，检查两条分隔线和拖动时的选中状态。
+
 ## 配置与失败处理
 
 | 入口 | 约束与失败表现 |

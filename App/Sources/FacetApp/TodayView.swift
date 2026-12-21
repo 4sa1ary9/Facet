@@ -31,8 +31,7 @@ struct TodayView: View {
     var body: some View {
         let sections = groups()
         VStack(spacing: 0) {
-            header
-            Divider()
+            header.workspaceHeader()
             GeometryReader { proxy in
                 let wide = proxy.size.width >= 850
                 HStack(alignment: .top, spacing: 0) {
@@ -110,7 +109,7 @@ struct TodayView: View {
             }.fixedSize().disabled(model.busy)
         }
         .buttonStyle(.bordered)
-        .padding(.horizontal, 24).padding(.vertical, 14)
+        .padding(.horizontal, 24)
     }
 
     @ViewBuilder private func sidebar(_ sections: [(String, [Row])]) -> some View {

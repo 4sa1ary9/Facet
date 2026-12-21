@@ -2,6 +2,15 @@ import FacetCore
 import FloKit
 import SwiftUI
 
+extension View {
+    func workspaceHeader(compact: Bool = false) -> some View {
+        VStack(spacing: 0) {
+            self.frame(height: compact ? 40 : 54)
+            Divider()
+        }
+    }
+}
+
 struct WorkspaceView: View {
     let model: BrowserModel
     @Bindable var today: TodayModel
@@ -22,7 +31,7 @@ struct WorkspaceView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .menuStyle(.borderlessButton)
-        .padding(.horizontal, 14).padding(.vertical, 11)
+        .padding(.horizontal, 14)
         .help("切换知识库")
     }
 
@@ -39,7 +48,7 @@ struct WorkspaceView: View {
                     .disabled(today.busy)
                     Button("重新加载预设") { today.loadPresets() }.disabled(today.busy).padding()
                 } else {
-                    libraryMenu
+                    libraryMenu.workspaceHeader()
                     if let library = model.library {
                         NoteList(library: library, model: model, today: today).id(library.root)
                     } else { List { } }

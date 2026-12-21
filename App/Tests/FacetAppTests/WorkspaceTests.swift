@@ -340,6 +340,14 @@ extension WorkspaceTests {
         let right = browser.active
         browser.split(left, onRight: false)
         #expect(browser.right === right && browser.left === left)
+        browser.windowWidth = 1050
+        browser.rightPanel = .agent
+        #expect(!browser.showsSidebar && browser.sidebarVisible)
+        browser.windowWidth = 1400
+        #expect(browser.showsSidebar && browser.rightPanel == .agent)
+        browser.windowWidth = 1050
+        browser.showsSidebar = true
+        #expect(browser.showsSidebar && browser.rightPanel == nil)
         try browser.relocate(first, into: other, name: "新名")
         while browser.refreshing { await Task.yield() }
         #expect(browser.left === left && browser.right === right)

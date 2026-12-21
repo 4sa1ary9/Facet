@@ -13,11 +13,15 @@ private extension RenderPlanner.Mode {
 }
 
 // 标题栏与正文由不同的 SwiftUI 根视图托管，标签的位置要经窗口换算到工作区。
-struct TabAnchor: NSViewRepresentable {
+struct WorkspaceAnchor: NSViewRepresentable {
     private let view = NSView()
 
     func makeNSView(context: Context) -> NSView { view }
     func updateNSView(_ nsView: NSView, context: Context) {}
+
+    func contains(_ event: NSEvent) -> Bool {
+        view.window === event.window && view.bounds.contains(view.convert(event.locationInWindow, from: nil))
+    }
 
     func inWorkspace(_ point: CGPoint) -> CGPoint? {
         guard let window = view.window else { return nil }
@@ -57,8 +61,8 @@ extension WorkspaceView {
                 if model.file != nil { reader.scrollTo(model.activeTab.id) }
             }
         }
-        // 标签紧跟左侧导航，右侧工具的变化不影响起点。
-        .frame(width: max(100, model.windowWidth - 390), height: 32)
+        // 左右常驻工具占 390 点，另为合并分屏和保存各留一个按钮位，避免编辑时标签跳动。
+        .frame(width: max(100, model.windowWidth - 390 - 2 * 34), height: 32)
         .background(tabAnchor)
         .coordinateSpace(name: "tabs")
     }
@@ -161,6 +165,7 @@ extension WorkspaceView {
                 PaperSwitcher(paper: paper, tab: group, model: model, dismiss: dismissPaperMenu)
                     .frame(width: width)
                     .padding(.top, 5)
+                    .background(paperAnchor)
                     .contentShape(Rectangle())
                     .onHover { inside in
                         if inside { hoveredTab = id }
@@ -238,7 +243,7 @@ extension WorkspaceView {
             if model.companion != nil, tab === model.active { Rectangle().fill(.tint).frame(height: 2) }
         }
         .background {
-            PaneFocus(model: model, tab: tab)
+            PaneFocus(model: model, tab: tab, panel: panelAnchor, paper: paperAnchor)
                 .padding(.leading, model.showsSidebar && tab === model.left ? sidebarResizeInset : 0)
         }
         .id(tab.id)
@@ -253,12 +258,14 @@ extension WorkspaceView {
 private struct PaneFocus: NSViewRepresentable {
     let model: BrowserModel
     let tab: WorkspaceDocument
+    let panel, paper: WorkspaceAnchor
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak view] event in
             if let view, event.window === view.window, model.picker == nil, tab === model.companion,
-               view.bounds.contains(view.convert(event.locationInWindow, from: nil)) {
+               view.bounds.contains(view.convert(event.locationInWindow, from: nil)),
+               !panel.contains(event), !paper.contains(event) {
                 model.focus(tab)
             }
             return event

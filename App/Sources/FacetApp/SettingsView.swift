@@ -304,7 +304,7 @@ private struct ToolbarSettings: View {
 
     var body: some View {
         SettingsGroup("工作台") {
-            Toggle("显示侧栏", isOn: $browser.sidebarVisible)
+            Toggle("显示侧栏", isOn: $browser.showsSidebar)
             LabeledContent("侧栏宽度") {
                 Text("\(Int(width)) 点").monospacedDigit()
                 Button("恢复默认") { width = 240 }.disabled(width == 240)

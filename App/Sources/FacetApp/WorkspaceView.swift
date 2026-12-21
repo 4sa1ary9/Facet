@@ -8,7 +8,9 @@ struct WorkspaceView: View {
     var themes = ThemeChoice()
     @GestureState var drag: CGPoint?
     var panel: BrowserModel.Panel? { model.rightPanel }
-    @State var tabAnchor = TabAnchor()
+    @State var tabAnchor = WorkspaceAnchor()
+    @State var panelAnchor = WorkspaceAnchor()
+    @State var paperAnchor = WorkspaceAnchor()
     @State var tabFrames = [UUID: CGRect]()
     @State var contentFrame = CGRect.zero
     @State var hoveredTab: UUID?
@@ -104,7 +106,8 @@ struct WorkspaceView: View {
         }
         .padding(.trailing, panel != nil && fits ? rightPanelWidth : 0)
         .overlay(alignment: .trailing) {
-            if let panel, fits || model.picker == nil {
+            if let panel {
+                let covered = !fits && model.picker != nil
                 behindPicker(Group {
                     switch panel {
                     case .agent: AgentSidebar(model: today, browser: model)
@@ -113,7 +116,11 @@ struct WorkspaceView: View {
                 })
                 .frame(width: rightPanelWidth)
                 .background(.background)
+                .background(panelAnchor)
                 .overlay(alignment: .leading) { Rectangle().fill(.separator).frame(width: 1) }
+                .opacity(covered ? 0 : 1)
+                .allowsHitTesting(!covered)
+                .accessibilityHidden(covered)
             }
         }
         .onChange(of: showsDashboard) {

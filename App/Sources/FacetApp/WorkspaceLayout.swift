@@ -10,12 +10,15 @@ extension BrowserModel {
     private var compact: Bool { windowWidth < minimumDetailWidth + rightPanelWidth + sidebarWidths.lowerBound }
 
     // 窄窗优先展示刚打开的一侧，临时收起文件栏不改写用户偏好。
-    var showsSidebar: Bool { sidebarVisible && (rightPanel == nil || !compact) }
-
-    func toggleSidebar() {
-        sidebarVisible = !showsSidebar
-        if sidebarVisible && compact { rightPanel = nil }
+    var showsSidebar: Bool {
+        get { sidebarVisible && (rightPanel == nil || !compact) }
+        set {
+            sidebarVisible = newValue
+            if newValue && compact { rightPanel = nil }
+        }
     }
+
+    func toggleSidebar() { showsSidebar.toggle() }
 }
 
 struct WorkspaceLayout<Sidebar: View, Detail: View>: View {

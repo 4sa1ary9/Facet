@@ -30,7 +30,7 @@ final class WorkspaceDocument: Identifiable {
     var file: URL?
     @ObservationIgnored var reference: CFURL?
     var pdf: PDFDocument?
-    var paperPath: String?
+    fileprivate(set) var paperPath: String?
     var page = 1
     @ObservationIgnored var pdfModified: Date?
 
@@ -232,6 +232,21 @@ final class BrowserModel {
         guard let path = document.path, let tab = tabs.first(where: { $0.current === document }),
               tab.documents.count == 1 else { return [] }
         return papers.filter { $0.pdfs.contains(path) }
+    }
+
+    func associate(_ document: WorkspaceDocument, with paper: Paper) {
+        guard let path = document.path, let pdf = document.pdf,
+              paperChoices(for: document).contains(where: { $0.path == paper.path }) else { return }
+        focus(document)
+        guard document.paperPath != paper.path else { return }
+        if let existing = documents.first(where: { $0.path == path && $0.paperPath == paper.path }) {
+            activate(existing)
+            return
+        }
+        rememberReadingLine(document)
+        let page = pdfPages[path + "|" + paper.path] ?? (document.paperPath == nil ? document.page : 1)
+        document.paperPath = paper.path
+        document.page = min(max(1, page), pdf.pageCount)
     }
 
     func readingTarget(for tab: WorkspaceDocument) -> String? {

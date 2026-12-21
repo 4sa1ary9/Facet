@@ -606,8 +606,11 @@ extension WorkspaceTests {
         browser.showDashboard(browser.library)
         browser.open(pdfPath)
         #expect(browser.readingTarget == nil && browser.active !== pdfTab && browser.active !== otherTab.current)
-        browser.close(browser.active)
-        browser.activate(pdfTab)
+        let standalone = browser.active
+        let count = browser.tabs.count
+        browser.associate(standalone, with: paper)
+        #expect(browser.active === pdfTab && browser.tabs.count == count && standalone.paperPath == nil)
+        browser.close(standalone)
         pdfTab.page = 2
         browser.close(pdfTab)
         let reopened = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
@@ -624,5 +627,31 @@ extension WorkspaceTests {
         reopened.open(paper.path)
         reopened.open(pdfPath)
         #expect(reopened.active.page == 2 && reopened.readingTarget == paper.path)
+
+        let fresh = try #require(UserDefaults(suiteName: name + ".pdf"))
+        defer { fresh.removePersistentDomain(forName: name + ".pdf") }
+        func openStandalone() async throws -> BrowserModel {
+            let result = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: fresh)
+            result.refresh()
+            while result.refreshing { await Task.yield() }
+            try #require(result.open(pdfPath))
+            return result
+        }
+        let direct = try await openStandalone()
+        let document = direct.active
+        document.page = 3
+        direct.associate(document, with: paper)
+        #expect(direct.readingTarget == paper.path && document.page == 3)
+        direct.associate(document, with: other)
+        #expect(direct.readingTarget == other.path && document.page == 1)
+        document.page = 2
+        direct.associate(document, with: paper)
+        #expect(document.page == 3)
+        direct.close(document)
+        let again = try await openStandalone()
+        again.associate(again.active, with: other)
+        #expect(again.active.page == 2 && again.readingTarget == other.path)
+        again.associate(again.active, with: paper)
+        #expect(again.active.page == 3 && again.readingTarget == paper.path)
     }
 }

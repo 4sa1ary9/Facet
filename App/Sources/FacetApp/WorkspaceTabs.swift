@@ -201,8 +201,7 @@ extension WorkspaceView {
                             let duplicate = sources.contains { $0.path != paper.path && $0.title == paper.title }
                             let title = duplicate ? "\(paper.title) · \(paper.path)" : paper.title
                             Button {
-                                model.focus(tab)
-                                tab.paperPath = paper.path
+                                model.associate(tab, with: paper)
                             } label: {
                                 if tab.paperPath == paper.path { Label(title, systemImage: "checkmark") }
                                 else { Text(title) }

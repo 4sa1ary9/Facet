@@ -4,8 +4,8 @@ import FloCore
 
 /// Rendered GFM table (table-decorations.ts TableWidget + tableTheme): an
 /// inline-block `<table>` with separate borders, 8px radius, cells padded
-/// 0.5em / 0.8em, min-width 6em, line-height 1.4, header weight 600 on the
-/// subtle surface. Laid out with WebKit's auto table layout algorithm.
+/// up to 0.5em / 0.8em, line-height 1.4, header weight 600 on the
+/// subtle surface. Columns shrink to the text area before cells wrap.
 final class TableLayout {
     struct Line {
         var line: CTLine
@@ -19,6 +19,7 @@ final class TableLayout {
         var frame: CGRect       // border box relative to the table's top-left
         var content: NSMutableAttributedString
         var lines: [Line] = []
+        var padding: CGFloat = 0
         var contentTop: CGFloat = 0   // content box top relative to the table
         var header: Bool
         var alignment: ParsedTable.Alignment?
@@ -30,6 +31,8 @@ final class TableLayout {
     var size: CGSize = .zero
     /// The widget block height (padding + inline-block line box).
     var widgetHeight: CGFloat = 0
+    private(set) var scrollerHeight: CGFloat = 0
+    var needsHorizontalScroll: Bool { scrollerHeight > 0 }
     /// Top of the table inside the widget.
     var tableTop: CGFloat = 0
 
@@ -213,32 +216,18 @@ final class TableLayout {
         return (above, below)
     }
 
-    /// Hard lines (split at <br>) → (min-content, max-content) widths.
-    static func intrinsic(_ s: NSAttributedString) -> (min: CGFloat, max: CGFloat) {
+    /// Measure explicit lines only. Core Text chooses soft breaks once the column width is known.
+    static func naturalWidth(_ s: NSAttributedString) -> CGFloat {
         let str = s.string as NSString
-        var mn: CGFloat = 0, mx: CGFloat = 0
-        var start = 0
-        func width(_ r: NSRange) -> CGFloat {
-            guard r.length > 0 else { return 0 }
-            let line = CTLineCreateWithAttributedString(s.attributedSubstring(from: r))
-            return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
-        }
-        for i in 0...str.length {
-            if i == str.length || str.character(at: i) == 10 {
-                let hard = NSRange(location: start, length: i - start)
-                mx = max(mx, width(hard))
-                // words: break opportunities at spaces
-                var ws = start
-                for j in start...i {
-                    if j == i || str.character(at: j) == 32 {
-                        mn = max(mn, width(NSRange(location: ws, length: j - ws)))
-                        ws = j + 1
-                    }
-                }
-                start = i + 1
+        var widest: CGFloat = 0, start = 0
+        for i in 0...str.length where i == str.length || str.character(at: i) == 10 {
+            if i > start {
+                let line = CTLineCreateWithAttributedString(s.attributedSubstring(from: NSRange(location: start, length: i - start)))
+                widest = max(widest, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)))
             }
+            start = i + 1
         }
-        return (mn, mx)
+        return widest
     }
 
     func layout(theme: EditorTheme, available: CGFloat, images: ImageStore) {
@@ -264,60 +253,42 @@ final class TableLayout {
         func borderRight(_ c: Int) -> CGFloat { c == ncols - 1 ? 0 : Self.border }
         func borderBottom(_ r: Int) -> CGFloat { (r == nrows - 1 && r > 0) ? 0 : Self.border }
 
-        // column min/max (border box)
-        var mins = [CGFloat](repeating: 0, count: ncols), maxs = mins
+        // 中文长句和长标识符都可以换行，不能把整段无空格的文字当成最小列宽。
+        let space = available - 2 * Self.border
+        let explicit = table.explicitWidths(unit: Double(Self.widthUnit(theme)))
+        let floor = Self.minColumn(theme)
+        let minimum = explicit == nil ? max(floor, min(minCell, 0.8 * space / CGFloat(ncols))) : floor
+        var mins = [CGFloat](repeating: minimum, count: ncols)
+        var widths = explicit?.map { CGFloat($0) } ?? [CGFloat](repeating: minCell, count: ncols)
         var imageColumns = IndexSet()
         for row in grid {
             for (c, cell) in row.enumerated() {
-                let w = Self.intrinsic(cell.content)
                 let extra = 2 * padX + borderRight(c)
-                mins[c] = max(mins[c], max(minCell, w.min + extra))
-                maxs[c] = max(maxs[c], max(minCell, w.max + extra))
-                cell.content.enumerateAttribute(Self.imageKey, in: NSRange(location: 0, length: cell.content.length)) { value, _, _ in
-                    guard let picture = value as? Picture else { return }
-                    imageColumns.insert(c)
-                    maxs[c] = max(maxs[c], (picture.width.map { CGFloat($0) } ?? available) + extra)
+                if explicit == nil { widths[c] = max(widths[c], Self.naturalWidth(cell.content) + extra) }
+                cell.content.enumerateAttributes(in: NSRange(location: 0, length: cell.content.length)) { attrs, _, _ in
+                    if let math = attrs[Self.mathKey] as? MathRenderer.Result {
+                        mins[c] = max(mins[c], math.width + extra)
+                    }
+                    if let picture = attrs[Self.imageKey] as? Picture {
+                        imageColumns.insert(c)
+                        if explicit == nil { widths[c] = max(widths[c], (picture.width.map { CGFloat($0) } ?? available) + extra) }
+                    }
                 }
+                widths[c] = max(widths[c], mins[c])
             }
         }
-        for c in 0..<ncols { maxs[c] = max(maxs[c], mins[c]) }
-        // shrink-to-fit inline-block: min(max(minPref, avail), maxPref)
-        let borders = 2 * Self.border
-        let sumMin = mins.reduce(0, +), sumMax = maxs.reduce(0, +)
-        var tableW = min(max(sumMin + borders, available), sumMax + borders)
-        var widths = mins
-        var remaining = tableW - borders
-        if let explicit = table.explicitWidths(unit: Double(Self.widthUnit(theme))) {
-            // sized columns (dash counts in the delimiter row), scaled down to fit the column
-            var ws = explicit.map { max(Self.minColumn(theme), CGFloat($0)) }
-            let sum = ws.reduce(0, +)
-            if sum + borders > available { ws = ws.map { max(Self.minColumn(theme), $0 * (available - borders) / sum) } }
-            widths = ws
-            tableW = ws.reduce(0, +) + borders
-        } else if !imageColumns.isEmpty && sumMin + borders > available {
-            widths = mins.map { $0 * (available - borders) / sumMin }
-            tableW = available
-        } else if remaining >= sumMax {
-            widths = maxs
-        } else {
-            // AutoTableLayout::layout: auto columns take max(min, avail * max / totalAuto)
-            var totalAuto = sumMax
-            for c in 0..<ncols {
-                let w = totalAuto > 0 ? max(mins[c], remaining * maxs[c] / totalAuto) : mins[c]
-                widths[c] = w; remaining -= w; totalAuto -= maxs[c]
-            }
-            if remaining < 0 {
-                var beyond = (0..<ncols).reduce(CGFloat(0)) { $0 + widths[$1] - mins[$1] }
-                var c = ncols
-                while c > 0 && beyond > 0 {
-                    c -= 1
-                    let diff = widths[c] - mins[c]
-                    let reduce = remaining * diff / beyond
-                    widths[c] += reduce; remaining -= reduce; beyond -= diff
-                    if remaining >= 0 { break }
-                }
-            }
+        // 先给短列和公式留出空间，再按各列可收窄的部分分摊余宽。
+        let required = mins.reduce(0, +), preferred = widths.reduce(0, +)
+        if required > space {
+            scrollerHeight = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+            // 已经需要滚动时，给长段落留出换行空间，避免整列挤成一条竖线。
+            for c in widths.indices { widths[c] = max(mins[c], min(widths[c], space / 2)) }
+        } else if preferred > space {
+            let scale = (space - required) / (preferred - required)
+            for c in widths.indices { widths[c] = mins[c] + (widths[c] - mins[c]) * scale }
         }
+        let tableW = widths.reduce(0, +) + 2 * Self.border
+        assert(needsHorizontalScroll || tableW <= available + 0.001)
         // lines + row heights
         var y = Self.border
         for r in 0..<nrows {
@@ -325,7 +296,8 @@ final class TableLayout {
             var x = Self.border
             for c in 0..<ncols {
                 var cell = grid[r][c]
-                let contentW = max(1, widths[c] - 2 * padX - borderRight(c))
+                cell.padding = min(padX, max(0.25 * em, (widths[c] - 3 * em) / 2))
+                let contentW = widths[c] - 2 * cell.padding - borderRight(c)
                 // Let the column determine the image width, then size the row from the scaled image.
                 if imageColumns.contains(c) {
                     cell.content.enumerateAttribute(Self.imageKey, in: NSRange(location: 0, length: cell.content.length)) { value, range, _ in
@@ -376,7 +348,7 @@ final class TableLayout {
         let strutBelow = L - strutAbove
         let pad = 0.25 * em
         tableTop = pad + max(0, strutAbove - size.height)
-        widgetHeight = pad + max(size.height, strutAbove) + strutBelow + pad
+        widgetHeight = pad + max(size.height, strutAbove) + strutBelow + pad + scrollerHeight
     }
 
     static func breakLines(_ s: NSAttributedString, width: CGFloat, lh: CGFloat, strut: NSFont) -> [Line] {
@@ -440,11 +412,10 @@ final class TableLayout {
         outer.lineWidth = 1
         outer.stroke()
 
-        let em = theme.baseSize, padX = 0.8 * em
         for (r, row) in cells.enumerated() {
             for (c, cell) in row.enumerated() {
                 if let h = hidden, h == (r, c) { continue }
-                let left = origin.x + cell.frame.minX + padX
+                let left = origin.x + cell.frame.minX + cell.padding
                 let top = origin.y + cell.contentTop
                 for l in cell.lines { drawLine(l, cell.content, x: left + l.x, baseline: top + l.baseline, theme: theme, context: context) }
             }

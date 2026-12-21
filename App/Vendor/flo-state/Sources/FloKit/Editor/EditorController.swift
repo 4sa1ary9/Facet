@@ -294,9 +294,16 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         if widthChanged { scheduleFullLayout() }
         if applier.columnWidth != textW {
             applier.columnWidth = textW
-            // image widths clamp to the column: re-apply lines holding images
-            if plan?.widgets.contains(where: \.includesImage) == true {
-                lineSigs = []; render(force: true)
+            // 表格的换行和行高也随正文宽度变化，只重排承载这些组件的行。
+            if let plan {
+                for widget in plan.widgets {
+                    switch widget.kind {
+                    case .table, .image, .wikiLink(_, true):
+                        forceLines.insert(state.doc.lineAt(widget.from).number - 1)
+                    default: break
+                    }
+                }
+                if !forceLines.isEmpty { render() }
             }
         }
         if textView.frame.size.width != w { textView.frame.size.width = w }

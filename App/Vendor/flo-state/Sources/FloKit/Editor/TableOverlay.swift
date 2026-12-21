@@ -3,8 +3,8 @@ import FloCore
 
 private var tableOverlayKey: UInt8 = 0
 
-/// The table editor: a transparent view over each rendered table (the table itself is still drawn
-/// by its layout fragment). Click a cell to edit it (Tab / Shift-Tab / Enter / arrows move between
+/// The table editor: a transparent view over each rendered table. Only oversized tables draw
+/// inside a scroll view. Click a cell to edit it (Tab / Shift-Tab / Enter / arrows move between
 /// cells), drag the handles beside a row or above a column to move it, drag a column's right
 /// border to resize it (double-click it: automatic widths again), right-click for the rest.
 /// Every edit rewrites the table's markdown in one transaction (TableGrid).
@@ -50,8 +50,8 @@ final class TableOverlay {
             // the very layout the text draws (stored on the line): a fresh one at the current column width
             // differs after a resize until the line is re-applied, and the field landed over the wrong cells
             guard case .table(let source) = w.kind, w.to > w.from, w.to <= editor.state.doc.length,
-                  let layout = ((tv.textStorage?.length ?? 0) > w.from ? tv.textStorage?.attribute(.floWidget, at: w.from, effectiveRange: nil) as? WidgetBox : nil)?.table
-                      ?? editor.applier.tables.layout(source: source, theme: editor.theme, available: editor.applier.columnWidth, images: editor.applier.images),
+                  let storage = tv.textStorage, w.from < storage.length,
+                  let layout = (storage.attribute(.floWidget, at: w.from, effectiveRange: nil) as? WidgetBox)?.table,
                   let loc = tcm.location(tcm.documentRange.location, offsetBy: w.from) else { continue }
             if let r = NSTextRange(location: loc, end: tcm.location(loc, offsetBy: 1)) { tlm.ensureLayout(for: r) }
             guard let frag = tlm.textLayoutFragment(for: loc), let line = frag.textLineFragments.first else { continue }
@@ -63,12 +63,11 @@ final class TableOverlay {
                 view = pool.remove(at: i)
             } else {
                 view = TableOverlayView(overlay: self)
-                tv.addSubview(view)
             }
             view.update(from: w.from, to: w.to, source: source, layout: layout, tableOrigin: tableOrigin)
             next.append(view)
         }
-        for v in pool { v.removeFromSuperview() }
+        for v in pool { v.host.removeFromSuperview() }
         views = next
         if let p = pendingEdit, let v = views.first(where: { $0.from == p.from }) {
             pendingEdit = nil
@@ -122,9 +121,21 @@ extension EditorController {
 
 // MARK: - one table
 
+private final class TableScrollView: NSScrollView {
+    override func scrollWheel(with event: NSEvent) {
+        if abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX), let document = superview?.enclosingScrollView {
+            document.scrollWheel(with: event)
+        } else {
+            super.scrollWheel(with: event)
+        }
+    }
+}
+
 @MainActor
 final class TableOverlayView: NSView, NSTextViewDelegate {
     private weak var overlay: TableOverlay?
+    private weak var scroller: TableScrollView?
+    var host: NSView { scroller ?? self }
     private(set) var from = 0
     private var to = 0
     private var source = ""
@@ -159,7 +170,26 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
         if changed || grid == nil { grid = TableGrid(markdown: source) ?? TableGrid.empty(rows: 1, columns: 1) }
         let f = CGRect(x: tableOrigin.x - Self.margin.width, y: tableOrigin.y - Self.margin.height,
                        width: layout.size.width + Self.margin.width + 8, height: layout.size.height + Self.margin.height + 8)
-        if frame != f { frame = f }
+        guard let editor = overlay?.editor else { return }
+        if layout.needsHorizontalScroll {
+            let scroll = scroller ?? TableScrollView()
+            if scroller == nil {
+                scroll.drawsBackground = false
+                scroll.hasHorizontalScroller = true
+                scroll.scrollerStyle = .legacy
+                editor.textView.addSubview(scroll)
+                scroll.documentView = self
+                scroller = scroll
+            }
+            frame = CGRect(origin: .zero, size: f.size)
+            scroll.frame = CGRect(x: f.minX, y: f.minY, width: editor.applier.columnWidth + Self.margin.width + 8,
+                                  height: f.height + layout.scrollerHeight)
+        } else {
+            scroller?.removeFromSuperview()
+            scroller = nil
+            if superview !== editor.textView { editor.textView.addSubview(self) }
+            if frame != f { frame = f }
+        }
         window?.invalidateCursorRects(for: self)
         if let e = editing, let field = editorField {
             if field.textColor != theme.textColor {
@@ -214,7 +244,7 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
         let cell = layout.cells[r][c]
         let y = p.y - Self.margin.height - cell.contentTop
         guard let l = cell.lines.first(where: { $0.top <= y && y < $0.bottom }), l.range.length > 0 else { return nil }
-        let x = p.x - cellFrame(r, c).minX - 0.8 * theme.baseSize - l.x
+        let x = p.x - cellFrame(r, c).minX - cell.padding - l.x
         guard x >= 0, x < CGFloat(CTLineGetTypographicBounds(l.line, nil, nil, nil)) else { return nil }
         let i = CTLineGetStringIndexForPosition(l.line, CGPoint(x: x, y: 0))
         guard i != kCFNotFound else { return nil }
@@ -371,11 +401,14 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
         overlay?.write(g, from: from, to: to)
     }
 
-    // MARK: drawing (handles, guides; the table is drawn by the text)
+    // MARK: drawing
 
     override func draw(_ dirtyRect: NSRect) {
         guard layout != nil else { return }
         let th = theme
+        if layout.needsHorizontalScroll, let ctx = NSGraphicsContext.current?.cgContext {
+            layout.draw(at: tableRect.origin, theme: th, in: ctx, hidden: editing)
+        }
         let ink = th.foreground.withAlphaComponent(th.contrast * 0.6)
         let accent = th.accent
         func grip(_ rect: CGRect, vertical: Bool) {
@@ -434,8 +467,8 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
         let font = theme.font(size: em, weight: r == 0 ? 600 : 400, mono: false)
         let baseline = Self.margin.height + cell.contentTop + (cell.lines.first?.baseline ?? em)
         let top = (baseline - font.ascender).rounded()
-        let padX = 0.8 * em
-        return CGRect(x: f.minX + padX, y: top, width: f.width - 2 * padX - 1, height: max(f.maxY - 2 - top, font.ascender - font.descender + 4))
+        let border = c == layout.cells[r].count - 1 ? 0 : TableLayout.border
+        return CGRect(x: f.minX + cell.padding, y: top, width: f.width - 2 * cell.padding - border, height: max(f.maxY - 2 - top, font.ascender - font.descender + 4))
     }
 
     func beginEditing(row: Int, col: Int) {
@@ -459,6 +492,7 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
         addSubview(ed)
         editorField = ed
         editing = (row, col)
+        if scroller != nil { scrollToVisible(cellFrame(row, col)) }
         // the text stops drawing this cell's text (TableOverlay.editingCell)
         overlay?.editor?.redrawTable(at: from)
         window?.makeFirstResponder(ed)

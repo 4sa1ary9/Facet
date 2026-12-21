@@ -478,7 +478,7 @@ final class FloLayoutFragment: NSTextLayoutFragment {
                 path.lineWidth = 1; path.stroke()
             }
         case .table:
-            guard let t = box.table, let ctx = NSGraphicsContext.current?.cgContext else { return }
+            guard let t = box.table, !t.needsHorizontalScroll, let ctx = NSGraphicsContext.current?.cgContext else { return }
             // the cell being edited: asked of the overlay (a resize re-lays the table out as a new object)
             let hidden = editor.flatMap { e in MainActor.assumeIsolated { e.tableOverlay?.editingCell(tableAt: box.widget.from) } }
             t.draw(at: CGPoint(x: lineLeft, y: p.lineTop + t.tableTop), theme: theme, in: ctx, hidden: hidden)

@@ -42,13 +42,16 @@ struct RelatedTaskButton: View {
     let source: StudyLink
     let model: TodayModel
     var menu = false
+    var keepVisible = false
 
     var body: some View {
         if let study = model.learning {
             let related = study.relatedTasks[source.id] ?? []
             if menu {
-                if !related.isEmpty || !study.choices(for: source.id).isEmpty {
+                let available = !related.isEmpty || !study.choices(for: source.id).isEmpty
+                if available || keepVisible {
                     Button("关联任务…", systemImage: "link") { model.relatedSource = source }
+                        .disabled(!available)
                 }
             } else if let first = related.first {
                 let extra = related.count == 1 ? "" : " 等 \(related.count) 项"

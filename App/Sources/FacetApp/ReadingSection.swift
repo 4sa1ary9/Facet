@@ -266,7 +266,8 @@ struct ReadingSection: View {
                 } else { Text("文件已移走").foregroundStyle(.secondary) }
                 Menu("阅读安排", systemImage: "ellipsis.circle") {
                     if let target { Button("设为参考资料…") { model.presentMaterial(target, browser: browser) } }
-                    ReadingOptions(item: item, model: model, browser: browser)
+                    Button("放入候选区") { change(item, .add) }
+                    LaterReadingOptions(item: item, model: model, browser: browser)
                 }.labelStyle(.iconOnly).menuIndicator(.hidden).pointerStyle(.link).help("阅读安排")
             }.padding(.vertical, 5).buttonStyle(.borderless)
         }
@@ -286,33 +287,44 @@ struct ReadingSection: View {
     }
 }
 
-struct ReadingOptions: View {
+struct TodayTaskOptions: View {
+    let task: StudyTask
+    let model: TodayModel
+    let browser: BrowserModel
+
+    var body: some View {
+        Button("退回候选区", systemImage: "arrow.uturn.backward") {
+            if let item = task.article {
+                model.change(item, to: .add, browser: browser)
+            } else {
+                do { try model.updateStudy(browser.index) { try $0.returnToCandidates(task.id) } }
+                catch { browser.message = error.localizedDescription }
+            }
+        }
+        if let item = task.article {
+            Menu("阅读安排", systemImage: "calendar.badge.clock") {
+                // 与知识点合并的文章按整项改期，只有独立阅读能单独记录进度。
+                Button("读到这里，明天继续", systemImage: "bookmark") {
+                    model.change(item, to: .progress, browser: browser)
+                }
+                .disabled(task.point != nil)
+                Button("明天再推荐") {
+                    model.change(item, to: task.point == nil ? .unread : .tomorrow, browser: browser)
+                }
+                LaterReadingOptions(item: item, model: model, browser: browser)
+            }
+        } else {
+            Label("阅读安排", systemImage: "calendar.badge.clock")
+        }
+    }
+}
+
+private struct LaterReadingOptions: View {
     let item: PlannedReading
     let model: TodayModel
     let browser: BrowserModel
 
     var body: some View {
-        if item.action == .today, item.day == model.learning?.day {
-            let reading = model.learning?.reading.contains { $0.path == item.path } == true
-            if reading {
-                Button("读到这里，明天继续", systemImage: "bookmark") { change(.progress) }
-            }
-            Menu("阅读安排", systemImage: "calendar.badge.clock") {
-                Button("退回候选区") { change(.add) }
-                if reading {
-                    Button("今天没读，明天再推荐") { change(.unread) }
-                } else {
-                    Button("明天再推荐") { change(.tomorrow) }
-                }
-                later
-            }
-        } else {
-            Button("放入候选区") { change(.add) }
-            later
-        }
-    }
-
-    @ViewBuilder private var later: some View {
         let target = model.plan?.targets[item.path]
         Button("随机 3–7 天后再推荐") { change(.revisit) }
         if let target { Button("下次学 \(target.prefix { $0 != "/" }) 时再推荐") { change(.next) } }
@@ -418,18 +430,12 @@ struct StudyRow: View {
     }
 
     @ViewBuilder private var actions: some View {
-        if let article = task.article {
-            ReadingOptions(item: article, model: model, browser: browser)
-            Divider()
-        } else if scheduled {
-            Button("退回候选区", systemImage: "arrow.uturn.backward") {
-                do { try model.updateStudy(browser.index) { try $0.returnToCandidates(task.id) } }
-                catch { browser.message = error.localizedDescription }
-            }
+        if scheduled {
+            TodayTaskOptions(task: task, model: model, browser: browser)
             Divider()
         }
         if let study = model.learning {
-            RelatedTaskButton(source: study.link(task.path, point: task.point), model: model, menu: true)
+            RelatedTaskButton(source: study.link(task.path, point: task.point), model: model, menu: true, keepVisible: scheduled)
         }
         Button("设为参考资料…", systemImage: "pin") { model.presentMaterial(task.path, browser: browser) }
         FavoriteButton(browser: browser, id: task.point?.id ?? task.path)

@@ -289,15 +289,15 @@ struct WorkspaceView: View {
                 if let path = model.readingTarget {
                     FavoriteButton(browser: model, id: path)
                     let task = today.learning?.activeTask(for: path)
-                    let item = today.learning?.reading.first { today.plan?.targets[$0.path] == task?.path }
-                    if let item { ReadingOptions(item: item, model: today, browser: model) }
+                    let assignment = today.learning?.today.first { $0.id == task?.id && $0.article != nil }
+                    if let assignment { TodayTaskOptions(task: assignment, model: today, browser: model) }
                     if let task {
                         RelatedTaskButton(source: task, model: today, menu: true)
                     } else {
                         Button("加入阅读候选", systemImage: "book") { today.offerReading(path, browser: model) }
                     }
                     Button("设为参考资料…", systemImage: "pin") { today.presentMaterial(path, browser: model) }
-                    if item == nil {
+                    if assignment == nil {
                         Button("下次学 \(path.prefix { $0 != "/" }) 时读", systemImage: "bookmark") {
                             today.readNext(path, browser: model)
                         }

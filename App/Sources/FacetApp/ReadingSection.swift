@@ -58,27 +58,13 @@ struct ReadingSection: View {
 
     var body: some View {
         Section {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("今日待办").font(.title2.bold())
-                    Spacer()
-                    if let study = model.learning {
-                        Text("已用 \(study.spent) · 待学 \(study.planned) 分钟").foregroundStyle(.secondary).monospacedDigit()
-                    }
-                    Stepper("预算 \(model.minutes) 分钟", value: $model.minutes, in: 5...240, step: 5)
-                        .fixedSize().onChange(of: model.minutes) { model.refreshStudy(browser) }
-                }
-            }.padding(.vertical, 12).selectionDisabled()
+            todayTasks
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 13))
+                .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(.primary.opacity(0.09), lineWidth: 1) }
+                .padding(.vertical, 6).selectionDisabled()
             if let study = model.learning {
-                let reviews = study.reviews
-                let fresh = study.fresh
-                if !reviews.isEmpty { Text("待复习").font(.headline).padding(.top, 8).selectionDisabled(); points(reviews) }
-                if !study.reading.isEmpty { Text("继续读").font(.headline).padding(.top, 8).selectionDisabled(); rows(study.reading, scheduled: true) }
-                if !fresh.isEmpty { Text("新知识").font(.headline).padding(.top, 8).selectionDisabled(); points(fresh) }
-                if study.planned == 0 {
-                    Text(study.spent > 0 ? "今天的学习已完成。" : "还没有今日待办。可从候选区加入。")
-                        .foregroundStyle(.secondary)
-                }
                 CandidateSection(study: study, model: model, browser: browser, change: change)
                     .id(study.day)
                 let later = study.later
@@ -101,31 +87,94 @@ struct ReadingSection: View {
         .onChange(of: now) { model.refreshStudy(browser) }
     }
 
-    private func points(_ items: [StudyPoint]) -> some View {
-        ForEach(items) { point in
-            StudyRow(point: point, model: model, browser: browser)
-                .contextMenu {
-                    Button("关联知识点…") { model.presentMaterial(point.path, browser: browser) }
-                    if let item = point.assignment {
-                        Button("退回候选区") { change(item, .add) }
-                        Button("下次学 \(point.library) 时读") { change(item, .next) }
-                        Button("阅读移到明天") { change(item, .tomorrow) }
-                        Button("随机 3–7 天后回访") { change(item, .revisit) }
-                        Button("同目录有新笔记时回访") { change(item, .similar) }
-                        Button("移除阅读安排") { change(item, .dismiss) }
-                    } else {
-                        Button("退回候选区") {
-                            do { try model.updateStudy(browser.index) { try $0.returnToCandidates(point.id) } }
-                            catch { browser.message = error.localizedDescription }
+    private var todayTasks: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("今日待办").font(.title3.weight(.semibold))
+                        if let study = model.learning {
+                            let count = study.selected.count + study.reading.count
+                            if count > 0 { Text("\(count) 项").foregroundStyle(.secondary).monospacedDigit() }
                         }
                     }
+                    .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+                    if let study = model.learning {
+                        Text(studySummary(study)).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                    }
                 }
-                .selectionDisabled()
+                Spacer(minLength: 0)
+                Stepper("每天 \(model.minutes) 分钟", value: $model.minutes, in: 5...240, step: 5)
+                    .fixedSize().controlSize(.small).foregroundStyle(.secondary)
+                    .onChange(of: model.minutes) { model.refreshStudy(browser) }
+            }
+            if let study = model.learning {
+                points("待复习", study.reviews)
+                if !study.reading.isEmpty {
+                    let minutes = study.reading.reduce(0) { $0 + ($1.minutes ?? 0) }
+                    taskGroup("继续读", "\(study.reading.count) 项 · 约 \(minutes) 分钟") {
+                        rows(study.reading, scheduled: true)
+                    }
+                }
+                points("新知识", study.fresh)
+            }
+        }
+    }
+
+    private func studySummary(_ study: Learning) -> String {
+        let minutes = study.planned
+        if minutes > 0 {
+            return study.spent == 0 ? "预计学习 \(minutes) 分钟" : "已学约 \(study.spent) 分钟，还需约 \(minutes) 分钟"
+        }
+        if study.spent > 0 { return "今天已学约 \(study.spent) 分钟" }
+        return "可从候选区加入今天想学的内容。"
+    }
+
+    @ViewBuilder
+    private func taskGroup(_ title: String, _ detail: String, @ViewBuilder content: () -> some View) -> some View {
+        Divider()
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(title).font(.headline)
+                Text(detail).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+            }
+            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+            content()
+        }
+    }
+
+    @ViewBuilder
+    private func points(_ title: String, _ items: [StudyPoint]) -> some View {
+        if !items.isEmpty {
+            let minutes = items.reduce(0) { $0 + $1.minutes }
+            taskGroup(title, "\(items.count) 项 · 约 \(minutes) 分钟") {
+                ForEach(items) { point in
+                    if point.id != items.first?.id { Divider().padding(.leading, 30) }
+                    StudyRow(point: point, model: model, browser: browser)
+                        .contextMenu {
+                            Button("关联知识点…") { model.presentMaterial(point.path, browser: browser) }
+                            if let item = point.assignment {
+                                Button("退回候选区") { change(item, .add) }
+                                Button("下次学 \(point.library) 时读") { change(item, .next) }
+                                Button("阅读移到明天") { change(item, .tomorrow) }
+                                Button("随机 3–7 天后回访") { change(item, .revisit) }
+                                Button("同目录有新笔记时回访") { change(item, .similar) }
+                                Button("移除阅读安排") { change(item, .dismiss) }
+                            } else {
+                                Button("退回候选区") {
+                                    do { try model.updateStudy(browser.index) { try $0.returnToCandidates(point.id) } }
+                                    catch { browser.message = error.localizedDescription }
+                                }
+                            }
+                        }
+                }
+            }
         }
     }
 
     private func rows(_ items: [PlannedReading], scheduled: Bool) -> some View {
         ForEach(items, id: \.path) { item in
+            if scheduled, item.path != items.first?.path { Divider().padding(.leading, 30) }
             let target = model.plan?.targets[item.path]
             HStack(spacing: 12) {
                 if scheduled, let target {
@@ -196,7 +245,8 @@ private struct StudyRow: View {
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Button(point.title) { browser.open(point.path, line: point.line) }
-                        .buttonStyle(.plain).fontWeight(.medium).lineLimit(2).help(point.path)
+                        .buttonStyle(.plain).fontWeight(.medium).lineLimit(2)
+                        .help(point.title + "\n" + point.path)
                     Text("\(point.topic) · \(point.minutes) 分钟").font(.callout).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
                 }.frame(maxWidth: .infinity, alignment: .leading)

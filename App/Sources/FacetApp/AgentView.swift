@@ -230,8 +230,10 @@ struct AgentSidebar: View {
                             }
                             model.send(role, browser: browser, input: .draft(context: context))
                             include = false
-                        }.keyboardShortcut(.return, modifiers: .command).buttonStyle(.borderedProminent).help("执行当前操作 (⌘↩)")
-                    }.disabled(model.busy)
+                        }
+                        .keyboardShortcut(.return, modifiers: .command).buttonStyle(.borderedProminent)
+                        .disabled(model.busy).help("执行当前操作 (⌘↩)")
+                    }
                 }.padding(14)
             }
         }

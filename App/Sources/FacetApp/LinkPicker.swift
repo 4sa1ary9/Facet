@@ -98,7 +98,7 @@ struct LinkPicker: View {
             .padding(16)
             Picker("搜索范围", selection: Binding(get: { mode }, set: { model.picker = $0 })) {
                 ForEach(PickerMode.allCases, id: \.self) { option in
-                    if model.file != nil || option == .notes || option == .fullText {
+                    if model.isNote || option == .notes || option == .fullText {
                         Text(option == .backlinks ? "反向链接 (\(model.backlinks.count))" : option.rawValue).tag(option)
                     }
                 }

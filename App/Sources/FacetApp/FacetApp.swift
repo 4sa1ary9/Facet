@@ -24,19 +24,28 @@ private struct WorkspaceCommands: Commands {
 
     var body: some Commands {
         CommandMenu("笔记") {
+            Button("新建笔记…") { model?.newNote() }.keyboardShortcut("t").disabled(model?.newNoteFolder == nil)
+            Button("关闭标签页") {
+                if let model { model.close(model.active) }
+            }.keyboardShortcut("w", modifiers: [.command, .option])
+                .disabled(model == nil || (model?.tabs.count == 1 && model?.file == nil))
+            Divider()
             Button("快速打开…") { model?.present(.notes) }.keyboardShortcut("o").disabled(model == nil)
             Button("全文搜索…") { model?.present(.fullText) }.keyboardShortcut("f", modifiers: [.command, .shift]).disabled(model == nil)
-            Button("在笔记中查找…") { model?.find() }.keyboardShortcut("f").disabled(model?.file == nil)
-            Button("大纲…") { model?.present(.outline) }.keyboardShortcut("o", modifiers: [.command, .shift]).disabled(model?.file == nil)
-            Button("反向链接…") { model?.present(.backlinks) }.keyboardShortcut("l", modifiers: [.command, .shift]).disabled(model?.file == nil)
+            Button("在笔记中查找…") { model?.find() }.keyboardShortcut("f").disabled(model?.isNote != true)
+            Button("大纲…") { model?.present(.outline) }.keyboardShortcut("o", modifiers: [.command, .shift]).disabled(model?.isNote != true)
+            Button("反向链接…") { model?.present(.backlinks) }.keyboardShortcut("l", modifiers: [.command, .shift]).disabled(model?.isNote != true)
             Divider()
             Button("后退") { model?.navigate(backwards: true) }.keyboardShortcut("[").disabled(model?.canGoBack != true)
             Button("前进") { model?.navigate(backwards: false) }.keyboardShortcut("]").disabled(model?.canGoForward != true)
             Divider()
             Button(Copy.save) { model?.save() }.keyboardShortcut("s").disabled(model?.editable != true)
         }
-        CommandGroup(after: .sidebar) {
+        CommandGroup(replacing: .sidebar) {
             if let model {
+                Button(model.sidebarVisible ? "隐藏边栏" : "显示边栏") { model.sidebarVisible.toggle() }
+                    .keyboardShortcut("s", modifiers: [.control, .command])
+                Divider()
                 TextSizeCommands(model: model)
             }
         }
@@ -105,17 +114,34 @@ struct GeneralPreferences: View {
                     Text("上次阅读的笔记").tag(true)
                 }.labelsHidden().frame(width: 170)
             }
-            Toggle(Copy.login, isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: setLogin))
+            Toggle(isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: setLogin)) {
+                Text(Copy.login).frame(maxWidth: .infinity, alignment: .leading)
+            }
             if login == .requiresApproval {
                 Button(Copy.allowLogin) { SMAppService.openSystemSettingsLoginItems() }
             }
             if let message { Text(message).foregroundStyle(.red) }
-            Toggle("打开笔记时展开属性", isOn: $expandProperties)
+            Toggle(isOn: $expandProperties) {
+                Text("打开笔记时展开属性").frame(maxWidth: .infinity, alignment: .leading)
+            }
             Divider().padding(.vertical, 4)
-            Text("Agent 与 Clewline 投递").fontWeight(.medium)
-            AgentChoice(model: model, preset: model.recordsPreset)
-            Toggle(Copy.automatic, isOn: $automatic).onChange(of: automatic) { model.tick() }
-            Text(Copy.automaticNote).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            let records = model.recordsPreset
+            let (backend, name) = model.agentPreferences.choice(records)
+            LabeledContent {
+                AgentChoice(model: model, preset: records)
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Agent 与模型")
+                    Text("处理投递使用 \(backend.name) · \(name.isEmpty ? "默认模型" : name)")
+                        .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(isOn: $automatic) {
+                    Text(Copy.automatic).frame(maxWidth: .infinity, alignment: .leading)
+                }.onChange(of: automatic) { model.tick() }
+                Text(Copy.automaticNote).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
         .toggleStyle(.switch)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

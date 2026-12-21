@@ -9,7 +9,6 @@ struct Turn: Identifiable {
 }
 
 enum Proposal {
-    case reading([ReadingPlan.Pick], String, String?)
     case study(StudyAdvice, String)
     case reminders([String], String)
 }
@@ -43,9 +42,12 @@ final class TodayModel {
     private(set) var names = [String: String]()
     private(set) var run: ProcessingRun?
     var busy: Bool { run != nil }
-    private(set) var recommending = false
     var selectionMessage: String?
+    var candidateNotice: String?
+    var checkedCandidates = Set<String>()
+    private(set) var recommending = false
     private(set) var learning: Learning?
+    private(set) var handwritten = [Plan.Item]()
     var minutes: Int {
         didSet { defaults.set(minutes, forKey: "studyMinutes") }
     }
@@ -217,13 +219,23 @@ final class TodayModel {
 
 extension TodayModel {
     func refreshStudy(_ browser: BrowserModel) {
+        handwritten = []
         guard let index = browser.index else { learning = nil; return }
         refreshLearning(index)
+        do { handwritten = try index.handwritten(on: localDay(.now), local: true) }
+        catch { browser.message = "手写计划读取失败。\(error.localizedDescription)" }
     }
 
     private func refreshLearning(_ index: FacetCore.Index) {
         do {
-            learning = try Learning(index, minutes: minutes, preview: false)
+            let updated = try Learning(index, minutes: minutes, preview: false)
+            if learning?.day != updated.day {
+                candidateNotice = nil
+                checkedCandidates.removeAll()
+            } else if !checkedCandidates.isEmpty {
+                checkedCandidates.formIntersection(updated.candidates.map(\.id))
+            }
+            learning = updated
         } catch {
             learning = nil
             selectionMessage = error.localizedDescription
@@ -238,13 +250,26 @@ extension TodayModel {
         try change(current)
     }
 
+    func offerReading(_ path: String, browser: BrowserModel) {
+        do {
+            try updateStudy(browser.index) { study in
+                guard !study.selected.contains(where: { $0.block == nil && $0.path == study.plan.canonical(path) }) else {
+                    throw FacetError("该概念页已在今日待办中。")
+                }
+                var plan = study.plan
+                try plan.offer(path)
+            }
+            browser.message = "已加入控制台的阅读候选。"
+        } catch { browser.message = error.localizedDescription }
+    }
+
     func readNext(_ path: String, browser: BrowserModel) {
         do {
             try updateStudy(browser.index) { study in
                 var plan = study.plan
                 try plan.readNext(path)
             }
-            selectionMessage = "下次学习 \(path.prefix { $0 != "/" }) 时，这篇文章会出现在候选区。"
+            browser.message = "下次学习 \(path.prefix { $0 != "/" }) 时，这篇文章会出现在候选区。"
         } catch { browser.message = error.localizedDescription }
     }
 
@@ -255,11 +280,11 @@ extension TodayModel {
                 try plan.change(item, to: action)
             }
             if action == .revisit, let next = plan?.items.first(where: { $0.path == item.path }) {
-                selectionMessage = "已安排在 \(next.day) 回访。"
+                browser.message = "已安排在 \(next.day) 回访。"
             } else if action == .similar {
-                selectionMessage = "同目录出现新笔记时，将一起列入候选区。"
+                browser.message = "同目录出现新笔记时，将一起列入候选区。"
             }
-        } catch { selectionMessage = error.localizedDescription }
+        } catch { browser.message = error.localizedDescription }
     }
 
     func presentMaterial(_ path: String, browser: BrowserModel, finish: Bool = false, pointID: String? = nil) {
@@ -334,12 +359,14 @@ extension TodayModel {
         let input = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         let request = (input.isEmpty ? role.name : input) + context
         let origin = browser.path
+        let fromAgentPage = browser.agentPage
         let recent = browser.recent
         let key = sessionKey
         let previous = role.output == .text ? session : nil
         run = current
         recommending = role.output == .picks
-        selectionMessage = "\(agent.name) · \(role.name)…"
+        if recommending { candidateNotice = nil }
+        selectionMessage = recommending ? nil : "\(agent.name) · \(role.name)…"
         Task {
             defer { run = nil; recommending = false }
             do {
@@ -347,17 +374,30 @@ extension TodayModel {
                     guard let index else { throw FacetError("正在准备索引，请稍后重试。") }
                     let budget = minutes
                     let wish = input.isEmpty ? nil : input
-                    let valid = try await Task.detached(priority: .userInitiated) {
+                    let (picks, skipped) = try await Task.detached(priority: .userInitiated) {
                         let preview = try Learning.recommendationPreview(index, minutes: budget)
                         let plan = preview.plan
                         let picks = try plan.suggest(using: current, agent: agent, recent: recent, wish: wish, day: date,
                                                      preview: preview, model: model, preset: role)
-                        return plan.selection(picks, day: date, preview: preview).accepted
+                        return plan.selection(picks, day: date, preview: preview)
                     }.value
                     guard !current.cancelled else { throw CancellationError() }
-                    guard !valid.isEmpty else { throw FacetError("没有符合要求的候选。") }
-                    pending = .reading(valid, date, wish)
-                    selectionMessage = "确认后加入候选区 · \(date)"
+                    guard !picks.isEmpty else { throw FacetError("本次没有合适的推荐，已保留原候选。") }
+                    guard date >= localDay(.now), let latest = browser.index else {
+                        throw FacetError("日期或索引已变化，请重新推荐。")
+                    }
+                    // 等待 Agent 时可以继续学习。写入前再按当前路径和进度校验一次。
+                    let preview = try Learning.recommendationPreview(latest, minutes: minutes)
+                    var plan = preview.plan
+                    let result = try plan.add(picks, day: date, wish: wish, preview: preview, keeping: checkedCandidates)
+                    guard result.count > 0 else { throw FacetError("推荐已过期或重复，已保留原候选。") }
+                    if wish == self.wish.trimmingCharacters(in: .whitespacesAndNewlines) { self.wish = "" }
+                    refreshStudy(browser)
+                    let missing = picks.count + skipped.count - result.count
+                    var notice = date > preview.day ? "已安排 \(result.count) 项，明天进入候选区。" : ""
+                    if missing > 0 { notice += "已跳过 \(missing) 项重复、无效或超量的推荐。" }
+                    candidateNotice = notice.isEmpty ? nil : notice
+                    if fromAgentPage && browser.agentPage { browser.showDashboard(browser.library) }
                     return
                 }
                 var prompt = request
@@ -391,7 +431,11 @@ extension TodayModel {
                 case .picks, .records: break
                 }
             } catch {
-                selectionMessage = current.cancelled ? "已取消调用。" : error.localizedDescription
+                if recommending {
+                    candidateNotice = current.cancelled ? "已取消推荐，原候选已保留。" : error.localizedDescription
+                } else {
+                    selectionMessage = current.cancelled ? "已取消调用。" : error.localizedDescription
+                }
             }
         }
     }
@@ -399,14 +443,6 @@ extension TodayModel {
     func confirm(_ proposal: Proposal, browser: BrowserModel) {
         do {
             switch proposal {
-            case let .reading(picks, date, wish):
-                guard let index = browser.index else { throw FacetError("正在准备索引，请稍后重试。") }
-                guard date >= localDay(.now) else { throw FacetError("日期已过，请重新选文。") }
-                let preview = try Learning.recommendationPreview(index, minutes: minutes)
-                var plan = preview.plan
-                selectionMessage = try plan.add(picks, day: date, wish: wish, preview: preview).message
-                self.wish = ""
-                refreshStudy(browser)
             case let .study(advice, day):
                 guard day == localDay(.now) else { throw FacetError("日期已过，请重新规划。") }
                 try updateStudy(browser.index) { try $0.confirm(advice) }

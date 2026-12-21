@@ -1,5 +1,6 @@
 import FacetCore
 import SwiftUI
+import FloKit
 
 struct MaterialSheet: View {
     let request: MaterialRequest
@@ -12,12 +13,15 @@ struct MaterialSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(request.finish ? "确认学过的知识点" : "暂存到知识点").font(.title3.bold())
+            Text(request.finish ? (request.pointID == nil ? "读完并确认知识点" : "确认学过的知识点") : "暂存到知识点").font(.title3.bold())
             Text(request.id).foregroundStyle(.secondary)
+            if request.finish && request.pointID == nil {
+                Text("可以只记录读完。勾选首次学会的知识点，次日开始复习。").font(.callout).foregroundStyle(.secondary)
+            }
             TextField("搜索知识点、库或路径", text: $search).textFieldStyle(.roundedBorder)
             if let study = model.learning {
                 let points = study.points.values.filter {
-                    search.isEmpty || ($0.title + $0.path).localizedCaseInsensitiveContains(search)
+                    (!request.finish || $0.due == nil) && (search.isEmpty || ($0.title + $0.path).localizedCaseInsensitiveContains(search))
                 }.sorted { (request.initial.contains($0.id) ? 0 : 1, $0.id) < (request.initial.contains($1.id) ? 0 : 1, $1.id) }
                 List(points) { point in
                     Toggle(isOn: Binding(get: { chosen.contains(point.id) }, set: { enabled in
@@ -35,7 +39,8 @@ struct MaterialSheet: View {
                 Text("已选 \(chosen.count) 项").foregroundStyle(.secondary)
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("确认", action: save).keyboardShortcut(.defaultAction)
+                Button(request.finish && request.pointID == nil && chosen.isEmpty ? "只记录读完" : "确认", action: save)
+                    .keyboardShortcut(.defaultAction)
             }
         }
         .frame(width: 480, height: 480).padding()
@@ -57,56 +62,74 @@ struct ReadingSection: View {
     private var day: String { localDay(now) }
 
     var body: some View {
-        Section {
-            todayTasks
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 13))
-                .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(.primary.opacity(0.09), lineWidth: 1) }
-                .padding(.vertical, 6).selectionDisabled()
+        Group {
+            todayTasks.dashboardCard()
             if let study = model.learning {
+                if !study.conflicts.isEmpty {
+                    DisclosureGroup("已暂停 \(study.conflicts.count) 个 ID 重复的知识点") {
+                        ForEach(study.conflicts.keys.sorted(), id: \.self) { id in
+                            Text(id).fontWeight(.medium)
+                            ForEach((study.conflicts[id] ?? []).sorted(), id: \.self) { path in
+                                Button(path) { browser.open(path) }.buttonStyle(.borderless)
+                            }
+                        }
+                    }.dashboardCard()
+                }
                 CandidateSection(study: study, model: model, browser: browser, change: change)
-                    .id(study.day)
+                    .id(study.day).dashboardCard()
                 let later = study.later
                 if !later.isEmpty {
-                    DisclosureGroup("后续阅读 · \(later.count)") { rows(later, scheduled: false) }
+                    DisclosureGroup("后续阅读 · \(later.count)") { rows(later, scheduled: false) }.dashboardCard()
                 }
-                DisclosureGroup("学习记录 · \(study.history.count) 天") {
-                    ForEach(study.history.keys.sorted(by: >), id: \.self) { date in
+                let dates = Set(study.history.keys).union(study.readingHistory.keys)
+                DisclosureGroup("学习记录 · \(dates.count) 天") {
+                    if dates.isEmpty {
+                        Text("读完文章、学完知识点或完成复习后，记录会显示在这里。").foregroundStyle(.secondary)
+                    }
+                    ForEach(dates.sorted(by: >), id: \.self) { date in
                         Text(date).font(.headline)
+                        ForEach((study.readingHistory[date] ?? []).sorted(), id: \.self) { file in
+                            if let path = study.plan.targets[file] {
+                                articleLink(path).buttonStyle(.borderless)
+                            } else { Text(file + " · 暂未找到").foregroundStyle(.secondary) }
+                        }
                         ForEach((study.history[date] ?? []).sorted(), id: \.self) { id in
                             if let point = study.points[id] {
-                                Button(point.title) { browser.open(point.path, line: point.line) }.buttonStyle(.borderless)
+                                Button(point.title) { browser.open(point.path, line: point.line) }.buttonStyle(.borderless).pointerStyle(.link)
                             } else { Text(id + " · 暂未找到").foregroundStyle(.secondary) }
                         }
                     }
-                }
+                }.dashboardCard()
             }
         }
-        .onAppear { model.refreshStudy(browser) }
-        .onChange(of: now) { model.refreshStudy(browser) }
     }
 
     private var todayTasks: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let handwrittenDone = model.handwritten.count(where: \.done)
+        let pending = model.handwritten.count - handwrittenDone
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("今日待办").font(.title3.weight(.semibold))
                         if let study = model.learning {
-                            let count = study.selected.count + study.reading.count
+                            let count = study.selected.count + study.reading.count + pending
                             if count > 0 { Text("\(count) 项").foregroundStyle(.secondary).monospacedDigit() }
                         }
                     }
                     .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-                    if let study = model.learning {
-                        Text(studySummary(study)).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                    if let study = model.learning, let summary = studySummary(study) {
+                        Text(summary).font(.callout).foregroundStyle(.secondary).monospacedDigit()
                     }
                 }
                 Spacer(minLength: 0)
                 Stepper("每天 \(model.minutes) 分钟", value: $model.minutes, in: 5...240, step: 5)
                     .fixedSize().controlSize(.small).foregroundStyle(.secondary)
                     .onChange(of: model.minutes) { model.refreshStudy(browser) }
+            }
+            if !model.handwritten.isEmpty {
+                let detail = handwrittenDone == 0 ? "\(pending) 项" : "\(pending) 项待办 · 已完成 \(handwrittenDone) 项"
+                taskGroup("手写计划", detail) { handwrittenRows }
             }
             if let study = model.learning {
                 points("待复习", study.reviews)
@@ -121,13 +144,13 @@ struct ReadingSection: View {
         }
     }
 
-    private func studySummary(_ study: Learning) -> String {
+    private func studySummary(_ study: Learning) -> String? {
         let minutes = study.planned
         if minutes > 0 {
             return study.spent == 0 ? "预计学习 \(minutes) 分钟" : "已学约 \(study.spent) 分钟，还需约 \(minutes) 分钟"
         }
         if study.spent > 0 { return "今天已学约 \(study.spent) 分钟" }
-        return "可从候选区加入今天想学的内容。"
+        return model.handwritten.isEmpty ? "可从候选区加入今天想学的内容。" : nil
     }
 
     @ViewBuilder
@@ -143,6 +166,23 @@ struct ReadingSection: View {
         }
     }
 
+    private var handwrittenRows: some View {
+        ForEach(model.handwritten.indices, id: \.self) { i in
+            let row = model.handwritten[i]
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Image(systemName: row.done ? "checkmark.circle.fill" : "circle").frame(width: 18).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    if let target = row.target, let path = target.path {
+                        Button(row.text) { browser.open(path, line: target.line) }.buttonStyle(.borderless)
+                    } else { Text(verbatim: row.text) }
+                    if !row.notes.isEmpty {
+                        Text(verbatim: row.notes.joined(separator: "\n")).font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
     @ViewBuilder
     private func points(_ title: String, _ items: [StudyPoint]) -> some View {
         if !items.isEmpty {
@@ -151,44 +191,39 @@ struct ReadingSection: View {
                 ForEach(items) { point in
                     if point.id != items.first?.id { Divider().padding(.leading, 30) }
                     StudyRow(point: point, model: model, browser: browser)
-                        .contextMenu {
-                            Button("关联知识点…") { model.presentMaterial(point.path, browser: browser) }
-                            if let item = point.assignment {
-                                Button("退回候选区") { change(item, .add) }
-                                Button("下次学 \(point.library) 时读") { change(item, .next) }
-                                Button("阅读移到明天") { change(item, .tomorrow) }
-                                Button("随机 3–7 天后回访") { change(item, .revisit) }
-                                Button("同目录有新笔记时回访") { change(item, .similar) }
-                                Button("移除阅读安排") { change(item, .dismiss) }
-                            } else {
-                                Button("退回候选区") {
-                                    do { try model.updateStudy(browser.index) { try $0.returnToCandidates(point.id) } }
-                                    catch { browser.message = error.localizedDescription }
-                                }
-                            }
-                        }
                 }
             }
         }
     }
 
+    private func articleLink(_ path: String) -> some View {
+        let paper = browser.papers.first { $0.path == path }
+        let title = paper?.title ?? browser.notes[path]?.title ?? path
+        return Button(paper?.shortTitle ?? title) { browser.resume(path) }
+            .pointerStyle(.link).help(title + "\n" + path).accessibilityLabel(title)
+    }
+
     private func rows(_ items: [PlannedReading], scheduled: Bool) -> some View {
         ForEach(items, id: \.path) { item in
-            if scheduled, item.path != items.first?.path { Divider().padding(.leading, 30) }
+            if item.path != items.first?.path { Divider().padding(.leading, scheduled ? 30 : 0) }
             let target = model.plan?.targets[item.path]
             HStack(spacing: 12) {
                 if scheduled, let target {
                     Button("读完并确认知识点", systemImage: "circle") { model.presentMaterial(target, browser: browser, finish: true) }
-                        .labelStyle(.iconOnly).font(.title3).help("读完并确认知识点")
+                        .labelStyle(.iconOnly).font(.title3).frame(width: 18).pointerStyle(.link).help("读完并确认知识点")
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(target.flatMap { browser.notes[$0]?.title } ?? item.path)
-                        .fontWeight(.medium).lineLimit(2).help(item.path)
-                    Text((item.day != day ? item.day + " · " : "") + item.reason)
-                        .foregroundStyle(.secondary).font(.callout).lineLimit(2).help(item.reason)
+                    if let target {
+                        articleLink(target).buttonStyle(.plain).fontWeight(.medium).lineLimit(2)
+                    } else { Text(item.path).lineLimit(2).help(item.path) }
+                    Text(readingDetail(item, target: target))
+                        .foregroundStyle(.secondary).font(.callout).lineLimit(1).truncationMode(.middle)
+                        .help(item.reason).accessibilityHint(item.reason)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if let target {
-                    Button("继续读") { browser.resume(target) }.buttonStyle(.bordered)
+                    Button { browser.resume(target) } label: {
+                        Text("继续读").frame(minWidth: 52)
+                    }.buttonStyle(.borderless).pointerStyle(.link)
                 } else { Text("文件已移走").foregroundStyle(.secondary) }
                 Menu("阅读安排", systemImage: "ellipsis.circle") {
                     if let target { Button("关联知识点…") { model.presentMaterial(target, browser: browser) } }
@@ -205,9 +240,19 @@ struct ReadingSection: View {
                     }
                     Divider()
                     Button("不读了") { change(item, .dismiss) }
-                }.labelStyle(.iconOnly).menuIndicator(.hidden).help("阅读安排")
-            }.padding(.vertical, 5).buttonStyle(.borderless).selectionDisabled()
+                }.labelStyle(.iconOnly).menuIndicator(.hidden).pointerStyle(.link).help("阅读安排")
+            }.padding(.vertical, 5).buttonStyle(.borderless)
         }
+    }
+
+    private func readingDetail(_ item: PlannedReading, target: String?) -> String {
+        let path = target ?? item.path
+        var details = [String(path.split(separator: "/").first ?? "")]
+        if item.action == .next { details.append("下次学习时推荐") }
+        else if item.day != day { details.append(item.day) }
+        if let line = browser.readingLines[path] { details.append("读到第 \(line + 1) 行") }
+        else if let minutes = item.minutes { details.append("约 \(minutes) 分钟") }
+        return details.joined(separator: " · ")
     }
 
     private func change(_ item: PlannedReading, _ action: PlannedReading.Action) {
@@ -226,11 +271,33 @@ private extension Learning.Grade {
     }
 }
 
-private struct StudyRow: View {
+struct StudyRow: View {
     let point: StudyPoint
     let model: TodayModel
     let browser: BrowserModel
-    @State private var answer: String?
+    @State private var answer: (path: String, line: Int?, text: String)?
+
+    private func change(_ item: PlannedReading, _ action: PlannedReading.Action) {
+        model.change(item, to: action, browser: browser)
+    }
+
+    @ViewBuilder private var actions: some View {
+        FavoriteButton(browser: browser, id: point.id)
+        Button("关联知识点…") { model.presentMaterial(point.path, browser: browser) }
+        if let item = point.assignment {
+            Button("退回候选区") { change(item, .add) }
+            Button("下次学 \(point.library) 时读") { change(item, .next) }
+            Button("阅读移到明天") { change(item, .tomorrow) }
+            Button("随机 3–7 天后回访") { change(item, .revisit) }
+            Button("同目录有新笔记时回访") { change(item, .similar) }
+            Button("移除阅读安排") { change(item, .dismiss) }
+        } else if model.learning?.selected.contains(where: { $0.id == point.id }) == true {
+            Button("退回候选区") {
+                do { try model.updateStudy(browser.index) { try $0.returnToCandidates(point.id) } }
+                catch { browser.message = error.localizedDescription }
+            }
+        }
+    }
 
     var body: some View {
         let advice = point.advice
@@ -239,57 +306,140 @@ private struct StudyRow: View {
                 if point.due == nil {
                     Button("学完", systemImage: "circle") {
                         model.presentMaterial(point.path, browser: browser, finish: true, pointID: point.id)
-                    }.labelStyle(.iconOnly).font(.title3).help("学完并确认知识点")
+                    }.labelStyle(.iconOnly).font(.title3).frame(width: 18).pointerStyle(.link).help("学完并确认知识点")
                 } else {
-                    Image(systemName: "arrow.clockwise").font(.title3).foregroundStyle(.secondary)
+                    Image(systemName: "arrow.clockwise").font(.title3).frame(width: 18).foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Button(point.title) { browser.open(point.path, line: point.line) }
-                        .buttonStyle(.plain).fontWeight(.medium).lineLimit(2)
+                        .buttonStyle(.plain).pointerStyle(.link).fontWeight(.medium).lineLimit(2)
                         .help(point.title + "\n" + point.path)
-                    Text("\(point.topic) · \(point.minutes) 分钟").font(.callout).foregroundStyle(.secondary)
+                    Text(point.minutes > 0 ? "\(point.topic) · \(point.minutes) 分钟" : point.topic).font(.callout).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                Button(answer == nil ? "查看重点" : "收起重点") {
-                    do { answer = answer == nil ? try browser.index?.coreText(point) : nil }
+                Button(answer == nil ? "查看重点" : "收起重点", systemImage: answer == nil ? "chevron.down" : "chevron.up") {
+                    do { answer = answer == nil ? try browser.index?.excerpt(point) : nil }
                     catch { browser.message = error.localizedDescription }
-                }.buttonStyle(.bordered)
+                }.buttonStyle(.borderless).pointerStyle(.link)
+                Menu("知识点操作", systemImage: "ellipsis.circle") { actions }
+                    .labelStyle(.iconOnly).menuIndicator(.hidden).pointerStyle(.link).help("知识点操作")
             }
-            if let item = point.assignment {
-                Text(item.reason).font(.callout).foregroundStyle(.secondary).padding(.leading, 28)
-                if point.due != nil { Text("评分后同时完成阅读安排").font(.caption).foregroundStyle(.secondary) }
-            }
-            if let advice { Text(advice.question).padding(.leading, 28) }
-            if let answer {
-                if let advice { Text(advice.keyPoints.joined(separator: "\n")).fontWeight(.medium) }
-                Text(answer).textSelection(.enabled).lineLimit(10)
-                if point.due != nil {
-                    HStack(spacing: 18) {
-                        ForEach(Learning.Grade.allCases, id: \.self) { grade in
-                            Button(grade.label) {
-                                do {
-                                    try model.updateStudy(browser.index) { try $0.rate(point.id, grade: grade) }
-                                } catch { browser.message = error.localizedDescription }
-                            }
-                        }
-                    }.buttonStyle(.bordered)
+            Group {
+                if point.assignment != nil, point.due != nil {
+                    Text("评分后同时完成阅读安排").font(.caption).foregroundStyle(.secondary)
                 }
-            }
-            if !point.pins.isEmpty {
-                DisclosureGroup("暂存材料 · \(point.pins.count)") {
-                    ForEach(point.pins.sorted(), id: \.self) { path in
-                        HStack {
-                            Button(path) { browser.resume(path) }
-                            Spacer()
-                            Button("解除关联") {
-                                do {
-                                    try model.updateStudy(browser.index) { try $0.updatePins(path, from: [point.id], to: []) }
-                                } catch { browser.message = error.localizedDescription }
+                if let advice { Text(.init(advice.question)) }
+                if let answer {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("学习重点", systemImage: "text.book.closed").font(.headline).foregroundStyle(.tint)
+                        if let item = point.assignment { Text(item.reason).font(.callout).foregroundStyle(.secondary) }
+                        if let advice {
+                            ForEach(advice.keyPoints.indices, id: \.self) { i in
+                                Text(.init("• " + advice.keyPoints[i])).fontWeight(.medium)
+                            }
+                            Divider()
+                        }
+                        StudyPreview(text: answer.text, path: answer.path, browser: browser)
+                            .id(answer.text).fixedSize(horizontal: false, vertical: true)
+                        Button(point.answerLine == nil ? "打开出处" : "展开完整答案") {
+                            browser.open(answer.path, line: answer.line)
+                        }
+                        if point.due != nil && model.learning?.selected.contains(where: { $0.id == point.id }) == true {
+                            HStack(spacing: 6) {
+                                ForEach(Learning.Grade.allCases, id: \.self) { grade in
+                                    Button(grade.label) {
+                                        do {
+                                            try model.updateStudy(browser.index) { try $0.rate(point.id, grade: grade) }
+                                        } catch { browser.message = error.localizedDescription }
+                                    }.pointerStyle(.link)
+                                }
+                            }.buttonStyle(.bordered)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                    .background(.tint.opacity(0.065), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(alignment: .leading) { Capsule().fill(.tint).frame(width: 3).padding(.vertical, 6) }
+                }
+                if !point.pins.isEmpty {
+                    DisclosureGroup("暂存材料 · \(point.pins.count)") {
+                        ForEach(point.pins.sorted(), id: \.self) { path in
+                            HStack {
+                                Button(path) { browser.resume(path) }
+                                Spacer()
+                                Button("解除关联") {
+                                    do {
+                                        try model.updateStudy(browser.index) { try $0.updatePins(path, from: [point.id], to: []) }
+                                    } catch { browser.message = error.localizedDescription }
+                                }
                             }
                         }
                     }
                 }
-            }
+            }.padding(.leading, 30)
         }.padding(.vertical, 5).buttonStyle(.borderless)
+        .onChange(of: browser.revision) { answer = nil }
+        .contextMenu { actions }
+    }
+}
+
+struct StudyPreview: NSViewRepresentable {
+    let text: String
+    let path: String
+    let browser: BrowserModel
+    private var themes = ThemeChoice()
+
+    func makeCoordinator() -> EditorController {
+        let editor = EditorController(isExcerpt: true)
+        editor.topInset = 0
+        editor.textView.isEditable = false
+        editor.textView.checksSpelling = false
+        editor.scrollView.drawsBackground = false
+        editor.setMode(.preview)
+        editor.onLinkClick = { [weak browser, path] click in browser?.follow(click, from: path) }
+        editor.openImageFile = { [weak browser] in browser?.openAttachment($0) }
+        editor.resolveImage = { [weak browser, path] click in
+            guard let index = browser?.index, let target = try? index.resolve(click.markup, from: path).path else { return nil }
+            return try? index.fileURL(for: target)
+        }
+        let start = Markdown(text, filename: path).bodyStart
+        let body = text.components(separatedBy: "\n").dropFirst(start).joined(separator: "\n")
+        editor.load(body.trimmingCharacters(in: .whitespacesAndNewlines))
+        return editor
+    }
+
+    func makeNSView(context: Context) -> PreviewHost {
+        let host = PreviewHost()
+        host.editor = context.coordinator
+        host.addSubview(context.coordinator.scrollView)
+        return host
+    }
+
+    func updateNSView(_ view: PreviewHost, context: Context) {
+        guard view.theme != themes.active else { return }
+        view.theme = themes.active
+        let palette = themes.active.palette
+        context.coordinator.setReadingStyle(size: 14, lineHeight: 1.5, paragraphSpacing: 2,
+            width: .greatestFiniteMagnitude, families: [], colors: palette.colors, syntax: palette.syntax)
+        view.needsLayout = true
+    }
+
+    final class PreviewHost: NSView {
+        var editor: EditorController!
+        var theme: NoteTheme?
+        private var height: CGFloat = 80
+        override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: height) }
+
+        override func layout() {
+            super.layout()
+            guard bounds.width > 0 else { return }
+            editor.scrollView.frame = bounds
+            editor.layoutColumn()
+            editor.ensureFullLayout()
+            let next = min(360, ceil(editor.textView.contentHeight() ?? 20) + 6)
+            if next != height {
+                height = next
+                invalidateIntrinsicContentSize()
+            }
+        }
     }
 }

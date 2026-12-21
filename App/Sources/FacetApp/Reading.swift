@@ -63,6 +63,16 @@ struct ReadingStyle: Equatable {
     }
 }
 
+struct PreferenceRow: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack {
+            configuration.label.frame(minWidth: 58, alignment: .leading)
+            Spacer(minLength: 0)
+            configuration.content
+        }
+    }
+}
+
 struct SettingsView: View {
     @Bindable var browser: BrowserModel
     let today: TodayModel
@@ -100,6 +110,7 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 28).padding(.vertical, 24)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .labeledContentStyle(PreferenceRow())
             }
         }
         .font(.body)

@@ -5,7 +5,10 @@ import SwiftUI
 struct WorkspaceView: View {
     let model: BrowserModel
     @Bindable var today: TodayModel
-    private var themes = ThemeChoice()
+    var themes = ThemeChoice()
+    @GestureState var drag: CGPoint?
+    @State var tabFrames = [UUID: CGRect]()
+    @State var contentFrame = CGRect.zero
     @Environment(\.openSettings) private var openSettings
 
     private var libraryMenu: some View {
@@ -22,76 +25,109 @@ struct WorkspaceView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .menuStyle(.borderlessButton)
+        .pointerStyle(.link)
         .padding(.horizontal, 14)
         .help("切换知识库")
+        .contextMenu {
+            if let library = model.library {
+                NewItems(folder: library.root, library: library, model: model)
+            }
+        }
+    }
+
+    private var sidebarControls: some View {
+        HStack(spacing: 0) {
+            Menu {
+                ForEach(StudySection.allCases, id: \.self) { section in
+                    Button(section.rawValue, systemImage: section.symbol) { model.section = section; model.focusOnly = false }
+                }
+            } label: {
+                Label(model.section.rawValue, systemImage: model.section.symbol).labelStyle(.titleAndIcon)
+            }.menuStyle(.borderlessButton).fixedSize()
+            Spacer(minLength: 0)
+            Toggle(isOn: Binding(get: { model.focusOnly }, set: { model.focusOnly = $0 })) {
+                Label("专注区", systemImage: "scope")
+                    .workspaceTab(background: model.focusOnly ? themes.active.palette.accent.opacity(0.18) : Color.primary.opacity(0.08))
+            }
+            .toggleStyle(.button).buttonStyle(.plain).fixedSize()
+            .help("只看专注区和今日待办")
+        }
+        .padding(.leading, 14)
+    }
+
+    private var sidebar: some View {
+        VStack(spacing: 0) {
+            if model.agentPage {
+                List(today.presets, selection: Binding(get: { today.presetID }, set: today.selectPreset)) { role in
+                    Label(role.name, systemImage: role.icon).pointerStyle(.link).tag(role.id)
+                }
+                .disabled(today.busy)
+                Button("重新加载预设") { today.loadPresets() }.pointerStyle(.link).disabled(today.busy).padding()
+            } else if model.focusOnly || model.section != .files {
+                StudySidebar(browser: model, today: today)
+            } else if let library = model.library {
+                libraryMenu.workspaceHeader()
+                NoteList(library: library, model: model, today: today).id(library.root)
+            } else { List { } }
+        }
+        .listStyle(.sidebar)
     }
 
     var body: some View {
         let palette = themes.active.palette
         let background = palette.background
         let accent = palette.accent
-        NavigationSplitView {
-            VStack(spacing: 0) {
+        let reading = model.file != nil && !model.agentPage
+        WorkspaceLayout(sidebarVisible: model.sidebarVisible, showsTabs: !model.agentPage,
+                        minimumDetailWidth: model.companion == nil || model.agentPage ? 460 : 762) {
+            behindPicker(sidebarControls)
+        } tabs: {
+            behindPicker(tabBar)
+        } sidebar: {
+            behindPicker(sidebar)
+        } detail: {
+            behindPicker(Group {
                 if model.agentPage {
-                    List(today.presets, selection: Binding(get: { today.presetID }, set: today.selectPreset)) { role in
-                        Label(role.name, systemImage: role.icon).tag(role.id)
-                    }
-                    .disabled(today.busy)
-                    Button("重新加载预设") { today.loadPresets() }.disabled(today.busy).padding()
+                    AgentPage(model: today, browser: model)
                 } else {
-                    libraryMenu.workspaceHeader()
-                    if let library = model.library {
-                        NoteList(library: library, model: model, today: today).id(library.root)
-                    } else { List { } }
+                    panes
+                }
+            }).overlay {
+                if let mode = model.picker {
+                    LinkPicker(model: model, mode: mode, accent: accent)
+                        .frame(maxWidth: 580, maxHeight: 488)
+                        .background {
+                            RoundedRectangle(cornerRadius: 16)
+                                .fill(.regularMaterial)
+                                .strokeBorder(.separator, lineWidth: 0.5)
+                                .shadow(color: .black.opacity(0.18), radius: 18, y: 8)
+                        }
+                        .padding(18)
                 }
             }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 190, ideal: 265, max: 450)
-            .allowsHitTesting(model.picker == nil)
-            .overlay { backdrop }
-        } detail: {
-            EditorView(editor: model.editor)
-                .background(background)
-                .disabled(model.agentPage)
-                .overlay {
-                    if model.agentPage { AgentPage(model: today, browser: model).background(background) }
-                    else if model.file == nil { TodayView(model: today, browser: model).background(background) }
-                }
-                .allowsHitTesting(model.picker == nil)
-                .overlay { backdrop }
-                .overlay {
-                    if let mode = model.picker {
-                        LinkPicker(model: model, mode: mode, accent: accent)
-                            .frame(maxWidth: 580, maxHeight: 488)
-                            .background {
-                                RoundedRectangle(cornerRadius: 16)
-                                    .fill(.regularMaterial)
-                                    .strokeBorder(.separator, lineWidth: 0.5)
-                                    .shadow(color: .black.opacity(0.18), radius: 18, y: 8)
-                            }
-                            .padding(18)
-                    }
-                }
-                .frame(minWidth: 460, minHeight: 340)
-                .navigationTitle(model.agentPage ? "Agent" : model.title)
-                .navigationSubtitle(model.agentPage ? "" : subtitle)
-                .toolbar(id: "Facet.workspace") { actions }
         }
+        .background(background)
+        .coordinateSpace(name: "tabs")
+        .navigationTitle(model.agentPage ? "Agent" : model.title)
+        .navigationSubtitle(reading ? subtitle : "")
+        .toolbar(removing: .title)
+        .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+        .toolbar(id: "Facet.workspace") { actions }
         .tint(accent)
-        .onChange(of: model.reading, initial: true) { applyReadingStyle() }
-        .onChange(of: themes.active) { applyReadingStyle() }
         .focusedSceneValue(model)
-        .windowDismissBehavior(model.modified ? .disabled : .automatic)
+        .windowDismissBehavior(model.tabs.contains(where: \.modified) ? .disabled : .automatic)
         .onChange(of: model.picker) { _, mode in
             guard mode == nil else { return }
             // 回车提交后 SwiftUI 还会结束搜索框的编辑，等它释放焦点再交给正文。
             DispatchQueue.main.async {
-                guard model.picker == nil, model.file != nil, !model.editor.features.isFindOpen else { return }
+                guard model.picker == nil, !model.agentPage, model.isNote, !model.editor.features.isFindOpen else { return }
                 let view = model.editor.textView
                 view.window?.makeFirstResponder(view)
             }
         }
-        .onChange(of: model.revision) { today.refreshStudy(model) }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in model.refreshStudyFiles() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.refreshStudyFiles() }
+        .onChange(of: model.studyRevision) { today.refreshStudy(model) }
         .sheet(item: $today.materials) { request in
             MaterialSheet(request: request, model: today, browser: model)
         }
@@ -114,28 +150,26 @@ struct WorkspaceView: View {
         }
     }
 
-    private func applyReadingStyle() {
-        let style = model.reading
-        let palette = themes.active.palette
-        model.editor.setReadingStyle(size: CGFloat(style.size), lineHeight: style.lineHeight,
-            paragraphSpacing: CGFloat(style.paragraphSpacing),
-            width: style.width == 0 ? .greatestFiniteMagnitude : CGFloat(style.width),
-            families: style.songti ? ["Songti SC"] : [], colors: palette.colors, syntax: palette.syntax)
-    }
-
     private var subtitle: String {
-        guard let path = model.path else { return model.refreshing ? "正在更新索引…" : "" }
+        guard let path = model.path else { return "" }
         let state = model.modified ? "未保存  ·  " : model.editable ? "" : "只读  ·  "
         return state + path.split(separator: "/").dropLast().joined(separator: " › ")
     }
 
-    @ViewBuilder private var backdrop: some View {
-        if model.picker != nil {
-            Color.primary.opacity(0.05).contentShape(Rectangle()).onTapGesture { model.picker = nil }
+    private func behindPicker(_ content: some View) -> some View {
+        content.disabled(model.picker != nil).allowsHitTesting(model.picker == nil).overlay {
+            if model.picker != nil {
+                Color.primary.opacity(0.05).contentShape(Rectangle()).onTapGesture { model.picker = nil }
+            }
         }
     }
 
     @ToolbarContentBuilder private var actions: some CustomizableToolbarContent {
+        ToolbarItem(id: "sidebar", placement: .primaryAction) {
+            Button(model.sidebarVisible ? "隐藏边栏" : "显示边栏", systemImage: "sidebar.left") {
+                model.sidebarVisible.toggle()
+            }.help(model.sidebarVisible ? "隐藏边栏 (⌃⌘S)" : "显示边栏 (⌃⌘S)").pointerStyle(.link)
+        }
         ToolbarItem(id: "back", placement: .primaryAction) {
             Button("后退", systemImage: "chevron.left") { model.navigate(backwards: true) }
                 .help("后退 (⌘[)").disabled(!model.canGoBack)
@@ -162,7 +196,7 @@ struct WorkspaceView: View {
             Button("全文搜索", systemImage: "text.magnifyingglass") { model.present(.fullText) }
                 .help("全文搜索 (⇧⌘F)").pointerStyle(.link)
         }.defaultCustomization(.hidden)
-        if model.file != nil && !model.agentPage {
+        if model.isNote && !model.agentPage {
             ToolbarItem(id: "outline", placement: .primaryAction) {
                 Button("大纲", systemImage: "list.bullet") { model.present(.outline) }
                     .help("笔记大纲 (⇧⌘O)").pointerStyle(.link)
@@ -176,6 +210,11 @@ struct WorkspaceView: View {
                     Button(Copy.save, action: model.save).help("保存 (⌘S)").pointerStyle(.link)
                 }
             }
+        } else if model.file == nil && !model.agentPage {
+            ToolbarItem(id: "process", placement: .primaryAction) {
+                Button("处理投递", systemImage: "play", action: today.process)
+                    .labelStyle(.titleAndIcon).keyboardShortcut("r").disabled(today.busy)
+            }
         }
         ToolbarItem(id: "agent", placement: .primaryAction) {
             Button(model.agentPage ? "返回工作台" : "Agent",
@@ -187,7 +226,9 @@ struct WorkspaceView: View {
         }
         ToolbarItem(id: "more", placement: .primaryAction) {
             Menu("更多", systemImage: "ellipsis.circle") {
-                if let path = model.path {
+                if let path = model.readingTarget {
+                    FavoriteButton(browser: model, id: path)
+                    Button("加入阅读候选", systemImage: "book") { today.offerReading(path, browser: model) }
                     Button("关联知识点…", systemImage: "pin") { today.presentMaterial(path, browser: model) }
                     Button("下次学 \(path.prefix { $0 != "/" }) 时读", systemImage: "bookmark") {
                         today.readNext(path, browser: model)
@@ -196,19 +237,19 @@ struct WorkspaceView: View {
                         today.presentMaterial(path, browser: model, finish: true)
                     }
                 }
-                if model.file != nil {
+                if model.isNote {
                     Button("在笔记中查找", systemImage: "text.magnifyingglass", action: model.find)
                 }
                 Button("全文搜索", systemImage: "magnifyingglass") { model.present(.fullText) }
                 Menu("正文字号（\(model.reading.size)）", systemImage: "textformat.size") {
                     TextSizeCommands(model: model)
                 }
-                Divider()
-                Button("在访达中显示", systemImage: "folder") {
-                    if let file = model.file { NSWorkspace.shared.activateFileViewerSelecting([file]) }
-                }.disabled(model.file == nil)
-                Button("在 Obsidian 中打开", systemImage: "arrow.up.forward.app", action: model.openInObsidian)
-                    .disabled(model.file == nil)
+                if let file = model.file {
+                    Divider()
+                    Button("在访达中显示", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                    if model.isNote { Button("在 Obsidian 中打开", systemImage: "arrow.up.forward.app") { model.openInObsidian(file) } }
+                    else { Button("用默认应用打开") { NSWorkspace.shared.open(file) } }
+                }
                 Divider()
                 Button(model.refreshing ? "正在刷新…" : "刷新工作区", systemImage: "arrow.clockwise") { model.refresh() }
                     .disabled(model.refreshing)
@@ -253,21 +294,14 @@ private struct NoteList: View {
             List(selection: Binding(get: { model.file?.path }, set: { path in
                 if let path { model.openFile(URL(fileURLWithPath: path)) }
             })) {
+                FocusItems(browser: model, today: today)
                 ForEach(visible, id: \.path) { url in
-                    row(url).padding(.leading, CGFloat(url.pathComponents.count - root.pathComponents.count - 1) * Self.indent)
+                    row(url).pointerStyle(.link).padding(.leading, CGFloat(url.pathComponents.count - root.pathComponents.count - 1) * Self.indent)
                         .selectionDisabled(url.hasDirectoryPath || url.pathExtension.lowercased() == "pdf")
-                        .contextMenu {
-                            if url.pathExtension.lowercased() == "md" {
-                                Button("关联知识点…", systemImage: "pin") {
-                                    today.presentMaterial(library.id + "/" + url.path.dropFirst(root.path.count + 1), browser: model)
-                                }
-                            }
-                            Button("在访达中显示", systemImage: "folder") {
-                                NSWorkspace.shared.activateFileViewerSelecting([url])
-                            }
-                        }
+                        .contextMenu { itemMenu(url) }
                 }
             }
+            .contextMenu { NewItems(folder: root, library: library, model: model) }
             .overlay { if let error { Text(error).foregroundStyle(.secondary).padding() } }
             .onChange(of: model.file) { if let file = model.file { reader.scrollTo(file.path) } }
             .task(id: [String(model.revision), sidebar.pdfs.rawValue]) {
@@ -284,6 +318,55 @@ private struct NoteList: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private func itemMenu(_ url: URL) -> some View {
+        let relative = String(url.path.dropFirst(root.path.count + 1))
+        let note = !url.hasDirectoryPath && url.pathExtension.lowercased() == "md"
+        if url.hasDirectoryPath {
+            NewItems(folder: url, library: library, model: model)
+            Button("展开所有子文件夹", systemImage: "arrow.up.left.and.arrow.down.right") {
+                model.expanded.insert(url.path)
+                model.expanded.formUnion(children.keys.filter { $0.hasPrefix(url.path + "/") })
+            }
+            Button("折叠文件夹", systemImage: "arrow.down.right.and.arrow.up.left") {
+                model.expanded = model.expanded.filter { $0 != url.path && !$0.hasPrefix(url.path + "/") }
+            }
+        } else if note {
+            FavoriteButton(browser: model, id: library.id + "/" + relative)
+            Button("在标签页打开", systemImage: "macwindow") { model.openFile(url) }
+            Button("在右侧分屏打开", systemImage: "rectangle.split.2x1") { model.openBeside(url) }
+            Button("在 Obsidian 中打开", systemImage: "arrow.up.forward.app") { model.openInObsidian(url) }
+            Divider()
+            Button("关联知识点…", systemImage: "pin") {
+                today.presentMaterial(library.id + "/" + relative, browser: model)
+            }
+            Button("复制内部链接", systemImage: "link") { copy("[[@" + library.id + "/" + relative.dropLast(3) + "]]") }
+        } else {
+            Button("在右侧分屏打开", systemImage: "rectangle.split.2x1") { model.openBeside(url) }
+            Button("快速查看", systemImage: "eye") { model.editor.previewPDF(url) }
+            Button("用默认应用打开", systemImage: "arrow.up.forward.app") {
+                if !NSWorkspace.shared.open(url) { model.message = "无法打开附件。" }
+            }
+        }
+        Button("复制库内路径", systemImage: "doc.on.doc") { copy(relative) }
+        Button("复制完整路径") { copy(url.path) }
+        Button("在访达中显示", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        if library.allowsOrganizing(url, workspace: model.root) {
+            Divider()
+            Button("重命名…", systemImage: "pencil") { model.manage(.rename, url, in: library) }
+            Button("移至…", systemImage: "folder") { model.manage(.move, url, in: library) }
+        }
+        if note && library.allowsEditing(url, workspace: model.root) {
+            Button("创建副本…", systemImage: "plus.square.on.square") { model.manage(.duplicate, url, in: library) }
+            Divider()
+            Button("移到废纸篓…", systemImage: "trash", role: .destructive) { model.manage(.trash, url, in: library) }
+        }
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     @ViewBuilder private func row(_ url: URL) -> some View {
@@ -306,8 +389,8 @@ private struct NoteList: View {
                         .foregroundStyle(.red)
                 }
             }
-            .buttonStyle(.plain).accessibilityLabel("快速查看 \(url.lastPathComponent)")
-            .help("快速查看 \(url.lastPathComponent)")
+            .buttonStyle(.plain).accessibilityLabel("打开 PDF \(url.lastPathComponent)")
+            .help("打开 PDF \(url.lastPathComponent)")
         } else {
             let filename = url.deletingPathExtension().lastPathComponent
             let key = library.id + "/" + url.path.dropFirst(root.path.count + 1)
@@ -338,24 +421,15 @@ private struct NoteList: View {
     }
 }
 
-private struct EditorView: NSViewRepresentable {
-    let editor: EditorController
+private struct NewItems: View {
+    let folder: URL
+    let library: FacetCore.Library
+    let model: BrowserModel
 
-    func makeNSView(context: Context) -> NSView {
-        let host = Host()
-        host.editor = editor
-        host.addSubview(editor.scrollView)
-        return host
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {}
-
-    private final class Host: NSView {
-        weak var editor: EditorController?
-        override func layout() {
-            super.layout()
-            editor?.scrollView.frame = bounds
-            editor?.layoutColumn()
+    var body: some View {
+        if library.allowsEditing(folder.appendingPathComponent("笔记.md"), workspace: model.root) {
+            Button("新建笔记…", systemImage: "square.and.pencil") { model.manage(.note, folder, in: library) }
+            Button("新建文件夹…", systemImage: "folder.badge.plus") { model.manage(.folder, folder, in: library) }
         }
     }
 }

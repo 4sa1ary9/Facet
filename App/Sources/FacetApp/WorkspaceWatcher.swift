@@ -6,11 +6,13 @@ import Foundation
 final class WorkspaceWatcher {
     private let root: URL
     private let changed: (_ reloadImages: Bool) -> Void
+    private let studyChanged: () -> Void
     private var scope: Workspace.WatchScope?
     private var stream: FSEventStreamRef?
 
-    init(root: URL, changed: @escaping (_ reloadImages: Bool) -> Void) {
+    init(root: URL, studyChanged: @escaping () -> Void = {}, changed: @escaping (_ reloadImages: Bool) -> Void) {
         self.root = root
+        self.studyChanged = studyChanged
         self.changed = changed
     }
 
@@ -37,6 +39,7 @@ final class WorkspaceWatcher {
                     notes = true
                 }
                 if notes { watcher.changed(false) }
+                else if files.contains(where: scope.includesStudy) { watcher.studyChanged() }
             }
         }, &context, scope.paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.6, options)
         else { throw failure }

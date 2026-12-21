@@ -1,0 +1,231 @@
+import enum FloCore.RenderPlanner
+import FloKit
+import SwiftUI
+
+extension WorkspaceView {
+    var tabBar: some View {
+        HStack(spacing: 8) {
+            ScrollViewReader { reader in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 4) {
+                        ForEach(model.tabs) { tab in label(tab) }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .onChange(of: model.active.id, initial: true) { reader.scrollTo(model.active.id) }
+            }
+            Button("新建笔记", systemImage: "plus", action: model.newNote)
+                .labelStyle(.iconOnly).disabled(model.newNoteFolder == nil).help("在当前目录新建笔记 (⌘T)")
+            if model.isNote {
+                Picker("文档模式", selection: Binding(get: { model.active.mode }, set: model.active.setMode)) {
+                    Text("源码").tag(RenderPlanner.Mode.source)
+                    Text("实时").tag(RenderPlanner.Mode.live)
+                    Text("阅读").tag(RenderPlanner.Mode.preview)
+                }.labelsHidden().pickerStyle(.segmented).fixedSize().controlSize(.small)
+                    .help("源码编辑、实时预览或只读阅读")
+            }
+            if model.companion != nil {
+                Button("合并分屏", systemImage: "rectangle") { model.unsplit() }
+                    .labelStyle(.iconOnly).help("合并分屏，保留所有标签页")
+            } else if model.tabs.count > 1 {
+                Button("左右分屏", systemImage: "rectangle.split.2x1") {
+                    model.split(model.active, onRight: model.file != nil)
+                }.labelStyle(.iconOnly).help("左右分屏，也可以拖动标签页到正文左侧或右侧")
+            }
+        }
+        .buttonStyle(.borderless)
+    }
+
+    var panes: some View {
+        HSplitView {
+            pane(model.left)
+            if let right = model.right { pane(right) }
+        }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("tabs")) } action: { contentFrame = $0 }
+        .overlay {
+            if let drag, contentFrame.contains(drag) {
+                let right = drag.x >= contentFrame.midX
+                Text(right ? "在右侧分屏" : "在左侧分屏")
+                    .font(.headline).padding(12).background(.regularMaterial, in: Capsule())
+                    .frame(width: contentFrame.width / 2 - 16, height: contentFrame.height - 16)
+                    .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                    .overlay { RoundedRectangle(cornerRadius: 12).stroke(.tint, lineWidth: 2) }
+                    .frame(maxWidth: .infinity, alignment: right ? .trailing : .leading)
+                    .padding(.horizontal, 8).allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func label(_ tab: WorkspaceTab) -> some View {
+        let active = tab === model.active
+        let title = model.title(of: tab)
+        let closable = tab.file != nil || model.tabs.count > 1
+        return Button { model.activate(tab) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: tab.file == nil ? "rectangle.grid.2x2" : tab.pdf != nil ? "doc.richtext" : tab.editable ? "doc.text" : "lock")
+                Text(title).lineLimit(1).truncationMode(.middle).frame(maxWidth: 170)
+            }
+            .padding(.trailing, closable ? 22 : 0)
+            .foregroundStyle(active ? .primary : .secondary)
+            .workspaceTab(background: .tint.opacity(active ? 0.14 : tab === model.companion ? 0.06 : 0))
+        }
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .help(tab.path ?? title)
+        .overlay(alignment: .trailing) {
+            if closable {
+                Button { model.close(tab) } label: {
+                    Image(systemName: tab.modified ? "circle.fill" : "xmark")
+                        .font(.caption2).frame(width: 28).frame(maxHeight: .infinity).contentShape(Rectangle())
+                }.accessibilityLabel("关闭" + title).help(tab.modified ? "有未保存的修改，点按关闭" : "关闭标签页")
+            }
+        }
+        .buttonStyle(.plain)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("tabs")) } action: { tabFrames[tab.id] = $0 }
+        .onDisappear { tabFrames.removeValue(forKey: tab.id) }
+        .overlay {
+            if let drag, tabFrames[tab.id]?.contains(drag) == true {
+                RoundedRectangle(cornerRadius: 7).stroke(.tint).allowsHitTesting(false)
+            }
+        }
+        .simultaneousGesture(DragGesture(minimumDistance: 6, coordinateSpace: .named("tabs"))
+            .updating($drag) { value, point, _ in
+                if model.tabs.count > 1 { point = value.location }
+            }
+            .onEnded { value in
+                let point = value.location
+                if contentFrame.contains(point) {
+                    model.split(tab, onRight: point.x >= contentFrame.midX)
+                } else if let target = model.tabs.first(where: { tabFrames[$0.id]?.contains(point) == true }) {
+                    model.move(tab, to: target)
+                }
+            })
+        .contextMenu {
+            if model.tabs.count > 1 {
+                Button("在左侧分屏", systemImage: "rectangle.lefthalf.inset.filled") { model.split(tab, onRight: false) }
+                Button("在右侧分屏", systemImage: "rectangle.righthalf.inset.filled") { model.split(tab, onRight: true) }
+            }
+            if model.companion != nil { Button("合并分屏") { model.unsplit() } }
+            if closable { Button("关闭标签页") { model.close(tab) } }
+        }
+    }
+
+    private func pane(_ tab: WorkspaceTab) -> some View {
+        VStack(spacing: 0) {
+            if tab.file == nil {
+                TodayView(model: today, browser: model)
+            } else {
+                VStack(spacing: 3) {
+                    if let paper = model.paper(for: tab) {
+                        PaperBar(paper: paper, tab: tab, model: model)
+                    }
+                    HStack {
+                        Text(tab.path ?? "").lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        if tab.conflict {
+                            Label("保存冲突", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                            Button("另存副本…") { model.saveCopy(tab) }.controlSize(.small)
+                        } else if tab.modified { Text("未保存") }
+                        if let pdf = tab.pdf {
+                            if let path = tab.path {
+                                let sources = model.papers.filter { $0.pdfs.contains(path) }
+                                if sources.count > 1 {
+                                    Menu(model.paper(for: tab) == nil ? "选择论文" : "关联论文") {
+                                        ForEach(sources, id: \.path) { paper in
+                                            let duplicate = sources.contains { $0.path != paper.path && $0.title == paper.title }
+                                            let title = duplicate ? "\(paper.title) · \(paper.path)" : paper.title
+                                            Button {
+                                                model.focus(tab)
+                                                tab.paperPath = paper.path
+                                            } label: {
+                                                if tab.paperPath == paper.path { Label(title, systemImage: "checkmark") }
+                                                else { Text(title) }
+                                            }
+                                        }
+                                    }.fixedSize().controlSize(.small)
+                                }
+                            }
+                            Stepper("第 \(tab.page) / \(pdf.pageCount) 页", value: Binding(get: { tab.page }, set: { tab.page = $0 }),
+                                    in: 1...pdf.pageCount).fixedSize().controlSize(.small)
+                        } else if !tab.editable { Text("只读") }
+                    }
+                    .font(.callout).foregroundStyle(.secondary)
+                    .padding(.horizontal, 20)
+                }
+                .workspaceHeader()
+                if let pdf = tab.pdf {
+                    PaperPDF(document: pdf, tab: tab)
+                } else {
+                    EditorView(editor: tab.editor)
+                        .onChange(of: model.reading, initial: true) { applyStyle(tab.editor) }
+                        .onChange(of: themes.active) { applyStyle(tab.editor) }
+                }
+            }
+        }
+        .frame(minWidth: 376, maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .top) {
+            if model.companion != nil, tab === model.active { Rectangle().fill(.tint).frame(height: 2) }
+        }
+        .background {
+            PaneFocus(model: model, tab: tab)
+                .padding(.leading, model.sidebarVisible && tab === model.left ? sidebarResizeInset : 0)
+        }
+        .id(tab.id)
+    }
+
+    private func applyStyle(_ editor: EditorController) {
+        let style = model.reading
+        let palette = themes.active.palette
+        editor.setReadingStyle(size: CGFloat(style.size), lineHeight: style.lineHeight,
+            paragraphSpacing: CGFloat(style.paragraphSpacing),
+            width: style.width == 0 ? .greatestFiniteMagnitude : CGFloat(style.width),
+            families: style.songti ? ["Songti SC"] : [], colors: palette.colors, syntax: palette.syntax)
+    }
+}
+
+// NSTextView 和表格会自己处理鼠标事件，在控件接收点击前选中对应的分栏。
+private struct PaneFocus: NSViewRepresentable {
+    let model: BrowserModel
+    let tab: WorkspaceTab
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak view] event in
+            if let view, event.window === view.window, model.picker == nil, tab === model.companion,
+               view.bounds.contains(view.convert(event.locationInWindow, from: nil)) {
+                model.focus(tab)
+            }
+            return event
+        }
+        return view
+    }
+
+    final class Coordinator { var monitor: Any? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        if let monitor = coordinator.monitor { NSEvent.removeMonitor(monitor) }
+    }
+}
+
+private struct EditorView: NSViewRepresentable {
+    let editor: EditorController
+
+    func makeNSView(context: Context) -> NSView {
+        let host = Host()
+        host.editor = editor
+        host.addSubview(editor.scrollView)
+        return host
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class Host: NSView {
+        weak var editor: EditorController?
+        override func layout() {
+            super.layout()
+            guard let editor, editor.scrollView.superview === self else { return }
+            editor.scrollView.frame = bounds
+            editor.layoutColumn()
+        }
+    }
+}

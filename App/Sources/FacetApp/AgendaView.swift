@@ -15,6 +15,7 @@ struct AgendaView: View {
             if let agenda {
                 if agenda.reminderAccess == .fullAccess { tasks }
                 else { access(.reminder, agenda.reminderAccess) }
+                Divider()
                 if agenda.eventAccess == .fullAccess { schedule(agenda.events) }
                 else { access(.event, agenda.eventAccess) }
             }
@@ -28,59 +29,55 @@ struct AgendaView: View {
     }
 
     private var tasks: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 12) {
-                Label("提醒事项 · \(reminders.count)", systemImage: "checklist").font(.headline)
-                if reminders.isEmpty {
-                    Text(request == nil ? "没有到期的待办" : "正在读取…").foregroundStyle(.secondary)
-                } else {
-                    ForEach(reminders) { item in
-                        HStack {
-                            Button { finish(item) } label: {
-                                Image(systemName: "circle").font(.title3)
-                            }.buttonStyle(.borderless).accessibilityLabel("完成" + item.title)
-                            Text(item.title).lineLimit(2).help(item.title)
-                            Spacer()
-                            if item.due < Calendar.current.startOfDay(for: now) {
-                                Text(item.due, format: .dateTime.month().day()).foregroundStyle(.orange)
-                                Text("逾期").foregroundStyle(.orange)
-                            } else if item.timed {
-                                Text(item.due, style: .time).foregroundStyle(item.due < now ? Color.orange : .secondary)
-                            }
+        VStack(alignment: .leading, spacing: 10) {
+            Label("提醒事项", systemImage: "checklist").font(.headline)
+            if reminders.isEmpty {
+                Text(request == nil ? "没有到期的待办" : "正在读取…").foregroundStyle(.secondary)
+            } else {
+                ForEach(reminders) { item in
+                    HStack {
+                        Button { finish(item) } label: {
+                            Image(systemName: "circle").font(.title3)
+                        }.buttonStyle(.borderless).pointerStyle(.link).accessibilityLabel("完成" + item.title)
+                        Text(item.title).lineLimit(2).help(item.title)
+                        Spacer()
+                        if item.due < Calendar.current.startOfDay(for: now) {
+                            Text(item.due, format: .dateTime.month().day()).foregroundStyle(.orange)
+                            Text("逾期").foregroundStyle(.orange)
+                        } else if item.timed {
+                            Text(item.due, style: .time).foregroundStyle(item.due < now ? Color.orange : .secondary)
                         }
                     }
                 }
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
-        }
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func schedule(_ events: [EKEvent]) -> some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 12) {
-                Label("今日日程", systemImage: "calendar").font(.headline)
-                if events.isEmpty { Text("今天没有日程").foregroundStyle(.secondary) }
-                else {
-                    ForEach(events, id: \.self) { event in
-                        HStack {
-                            if event.isAllDay { Text("全天") }
-                            else {
-                                Text(event.startDate, style: .time)
-                                Text("–")
-                                Text(event.endDate, style: .time)
-                            }
-                            Text(event.title ?? "无标题").lineLimit(2)
+        VStack(alignment: .leading, spacing: 10) {
+            Label("日程", systemImage: "calendar").font(.headline)
+            if events.isEmpty { Text("今天没有日程").foregroundStyle(.secondary) }
+            else {
+                ForEach(events, id: \.self) { event in
+                    HStack {
+                        if event.isAllDay { Text("全天") }
+                        else {
+                            Text(event.startDate, style: .time)
+                            Text("–")
+                            Text(event.endDate, style: .time)
                         }
-                        .foregroundStyle(event.endDate <= now ? Color.secondary : .primary)
+                        Text(event.title ?? "无标题").lineLimit(2)
                     }
+                    .foregroundStyle(event.endDate <= now ? Color.secondary : .primary)
                 }
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
-        }
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func access(_ type: EKEntityType, _ status: EKAuthorizationStatus) -> some View {
         let name = type == .event ? "日历" : "提醒事项"
         return HStack {
-            Label(type == .event ? "今日日程" : "提醒事项", systemImage: type == .event ? "calendar" : "checklist")
+            Label(type == .event ? "日程" : "提醒事项", systemImage: type == .event ? "calendar" : "checklist")
                 .font(.headline)
             Spacer()
             if status == .notDetermined || status == .writeOnly {
@@ -92,12 +89,12 @@ struct AgendaView: View {
                         } catch { self.error = error.localizedDescription }
                         refresh()
                     }
-                }.accessibilityLabel("允许访问" + name)
+                }.pointerStyle(.link).accessibilityLabel("允许访问" + name)
             } else { Text("未授权").foregroundStyle(.secondary) }
             let pane = type == .event ? "Calendars" : "Reminders"
             Link(destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)")!) {
                 Image(systemName: "gearshape")
-            }.accessibilityLabel("系统设置 · " + name).help("在系统设置中管理" + name + "权限")
+            }.pointerStyle(.link).accessibilityLabel("系统设置 · " + name).help("在系统设置中管理" + name + "权限")
         }
         .buttonStyle(.borderless)
         .help(type == .event ? "允许访问日历后显示今天的安排" : "允许访问提醒事项后可查看并完成到期的待办")

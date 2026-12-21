@@ -7,30 +7,37 @@ struct CandidateSection: View {
     let browser: BrowserModel
     let change: (PlannedReading, PlannedReading.Action) -> Void
     @FocusState private var enteringTopic: Bool
-    @State private var chosen = Set<String>()
+    @State private var expanded = false
 
     var body: some View {
         let items = study.candidates
-        let groups = Dictionary(grouping: items) { study.plan.area(of: $0.path) }
+        let chosen = model.checkedCandidates
+        let compact = items.enumerated().filter { i, item in
+            i < 8 || item.suggestion != nil || item.recommended || chosen.contains(item.id)
+        }.map(\.element)
         VStack(alignment: .leading, spacing: 10) {
             header
-            if !items.isEmpty {
-                addControls
-            } else if !model.recommending && !model.choosingTopic {
-                Text("让 Agent 结合学习记录推荐知识点和文章。")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-            ForEach(StudyArea.allCases, id: \.self) { area in
-                if let group = groups[area] {
-                    Text(area.rawValue).font(.subheadline.weight(.semibold))
-                    ForEach(group) { item in
-                        if item.id != group.first?.id { Divider().padding(.leading, 28) }
-                        row(item)
-                    }
+            if let notice = model.candidateNotice {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(notice).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                    Spacer()
+                    Button("关闭提示", systemImage: "xmark") { model.candidateNotice = nil }
+                        .labelStyle(.iconOnly).buttonStyle(.plain)
                 }
             }
+            if !items.isEmpty {
+                addControls
+            } else if !model.recommending && !model.choosingTopic && model.candidateNotice == nil {
+                Text("可以让 Agent 推荐，或从笔记中加入阅读候选。")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(expanded ? items : compact) { row($0) }
+            if compact.count < items.count {
+                Button(expanded ? "收起候选" : "显示其余 \(items.count - compact.count) 项") {
+                    expanded.toggle()
+                }.buttonStyle(.borderless)
+            }
         }
-        .onChange(of: items.map(\.id)) { _, ids in chosen.formIntersection(ids) }
     }
 
     @ViewBuilder private var header: some View {
@@ -85,6 +92,7 @@ struct CandidateSection: View {
 
     @ViewBuilder private var addControls: some View {
         let items = study.candidates
+        let chosen = model.checkedCandidates
         let selection = chosen.isEmpty ? items : items.filter { chosen.contains($0.id) }
         let minutes = selection.reduce(0) { $0 + $1.minutes }
         let limit = study.limit(for: selection)
@@ -94,9 +102,9 @@ struct CandidateSection: View {
                 .font(.callout).foregroundStyle(.secondary).monospacedDigit()
             Spacer(minLength: 4)
             if !chosen.isEmpty {
-                Button("清空勾选") { chosen.removeAll() }.buttonStyle(.borderless)
+                Button("清空勾选") { model.checkedCandidates.removeAll() }.buttonStyle(.borderless)
             } else if !recommended.isEmpty && recommended.count < items.count {
-                Button("勾选推荐") { chosen = Set(recommended.map(\.id)) }.buttonStyle(.borderless)
+                Button("勾选推荐") { model.checkedCandidates = Set(recommended.map(\.id)) }.buttonStyle(.borderless)
             }
             Button(chosen.isEmpty ? "全部加入今日待办" : "加入待办") {
                 addToToday(selection)
@@ -107,38 +115,87 @@ struct CandidateSection: View {
     }
 
     private func row(_ item: StudyCandidate) -> some View {
-        let title = item.point?.title ?? browser.notes[item.path]?.title ?? item.path
-        let topic = item.point?.topic ?? String(item.path.prefix { $0 != "/" })
-        return HStack(spacing: 12) {
-            Toggle(title, isOn: Binding(get: { chosen.contains(item.id) }, set: { value in
-                if value { chosen.insert(item.id) } else { chosen.remove(item.id) }
-            })).toggleStyle(.checkbox).labelsHidden().pointerStyle(.link)
-            VStack(alignment: .leading, spacing: 4) {
-                Button(title) {
-                    if let point = item.point { browser.open(point.path, line: point.line) }
-                    else { browser.resume(item.path) }
-                }.buttonStyle(.plain).pointerStyle(.link).fontWeight(.medium).lineLimit(2).help(item.suggestion ?? item.article?.reason ?? item.path)
-                HStack(spacing: 6) {
-                    if item.recommended { Text("推荐").foregroundStyle(.tint).help("当前预算内的推荐项") }
-                    Text("\(item.reason) · \(topic) · \(item.minutes) 分钟").foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.middle)
-                }.font(.callout)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            Menu("候选操作", systemImage: "ellipsis.circle") {
-                Button("加入待办") { addToToday([item]) }
-                    .disabled(study.limit(for: [item]) != nil)
-                Divider()
-                Button("关联知识点…") { model.presentMaterial(item.path, browser: browser) }
-                if let article = item.article, study.plan.items.contains(where: { $0.path == article.path }) {
-                    Button("下次学 \(topic.split(separator: "/").first ?? "") 时读") { change(article, .next) }
-                    Button("明天再推荐") { change(article, .tomorrow) }
-                    Button("移除阅读安排") { change(article, .dismiss) }
+        let note = browser.notes[item.path]
+        let paper = browser.papers.first { $0.path == item.path }
+        let full = item.point?.title ?? paper?.title ?? note?.title ?? item.path
+        let title = item.point?.block == nil ? paper?.shortTitle ?? full : full
+        let library = note?.library ?? String(item.path.prefix { $0 != "/" })
+        let tag = tag(for: item, library: library)
+        let selected = model.checkedCandidates.contains(item.id)
+        return HStack(alignment: .firstTextBaseline, spacing: 9) {
+            Toggle(title, isOn: Binding(get: { selected }, set: { value in
+                if value { model.checkedCandidates.insert(item.id) } else { model.checkedCandidates.remove(item.id) }
+            })).toggleStyle(.checkbox).labelsHidden()
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Button {
+                        if let point = item.point { browser.open(point.path, line: point.line) }
+                        else { browser.resume(item.path) }
+                    } label: {
+                        Text(verbatim: title).fontWeight(.semibold).foregroundStyle(.tint)
+                            .multilineTextAlignment(.leading).lineLimit(2)
+                    }
+                    .buttonStyle(.plain).pointerStyle(.link).help(full + "\n" + item.path).accessibilityLabel(full)
+                    Text(tag.name).font(.caption.weight(.medium)).foregroundStyle(tag.color)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(tag.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 4)).lineLimit(1).layoutPriority(1)
+                    Spacer(minLength: 0)
+                    if item.recommended {
+                        Image(systemName: "star.fill").font(.caption).foregroundStyle(.tint)
+                            .accessibilityLabel("推荐").help("当前预算内的推荐项")
+                    }
+                    Text("\(item.minutes) 分钟").monospacedDigit().font(.callout).foregroundStyle(.secondary).fixedSize()
+                    actions(item, library: library)
+                }
+                if let suggestion = item.suggestion {
+                    Text(verbatim: suggestion).lineSpacing(2).font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                } else {
+                    Text(item.article?.reason ?? item.reason).font(.callout).foregroundStyle(.secondary)
                 }
             }
-            .menuStyle(.borderlessButton).labelStyle(.iconOnly).menuIndicator(.hidden)
-            .fixedSize().pointerStyle(.link).help("候选操作")
         }
-        .padding(.vertical, 3)
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(selected ? Color.accentColor.opacity(0.09) : Color.primary.opacity(0.035),
+                    in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    private func tag(for item: StudyCandidate, library: String) -> (name: String, color: Color) {
+        if study.plan.area(of: item.path) == .research { return ("课题", .purple) }
+        if item.point?.career == true { return ("求职", .orange) }
+        let folder = browser.libraries.first { $0.id == library }?.root.lastPathComponent
+        switch (folder ?? library).lowercased() {
+        case "llm", "llms": return ("LLM", .blue)
+        case "agent", "agents": return ("Agent", .teal)
+        case "algorithm", "algorithms": return ("算法", .indigo)
+        case "artificial-intelligence": return ("AI", .blue)
+        default: return (library, .secondary)
+        }
+    }
+
+    private func actions(_ item: StudyCandidate, library: String) -> some View {
+        Menu("候选操作", systemImage: "ellipsis.circle") {
+            Button("加入待办") { addToToday([item]) }
+                .disabled(study.limit(for: [item]) != nil)
+            Divider()
+            FavoriteButton(browser: browser, id: item.point?.id ?? item.path)
+            Button("关联知识点…") { model.presentMaterial(item.path, browser: browser) }
+            if item.suggestion != nil {
+                Button(item.article?.suggested == true && item.article?.automatic != true ? "今天不优先推荐" : "忽略这条推荐") {
+                    do {
+                        try model.updateStudy(browser.index) { try $0.ignore(item.id) }
+                        model.candidateNotice = nil
+                    } catch { model.candidateNotice = error.localizedDescription }
+                }
+            }
+            if let article = item.article, study.plan.items.contains(where: { $0.path == article.path }) {
+                Button("下次学 \(library) 时读") { change(article, .next) }
+                Button("明天再推荐") { change(article, .tomorrow) }
+                if article.automatic != true { Button("移除阅读安排") { change(article, .dismiss) } }
+            }
+        }
+        .menuStyle(.borderlessButton).labelStyle(.iconOnly).menuIndicator(.hidden)
+        .fixedSize().pointerStyle(.link).help("候选操作")
     }
 
     private func addToToday(_ items: [StudyCandidate]) {
@@ -147,7 +204,7 @@ struct CandidateSection: View {
                 guard current.day == study.day else { throw FacetError("日期已变更，请重新确认候选。") }
                 try current.generate(Set(items.map(\.id)))
             }
-            chosen.subtract(items.map(\.id))
-        } catch { model.selectionMessage = error.localizedDescription }
+            model.candidateNotice = nil
+        } catch { model.candidateNotice = error.localizedDescription }
     }
 }

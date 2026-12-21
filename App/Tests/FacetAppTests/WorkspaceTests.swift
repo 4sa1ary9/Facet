@@ -1,3 +1,5 @@
+import AppKit
+import PDFKit
 import FacetCore
 import Foundation
 import Testing
@@ -33,7 +35,10 @@ struct WorkspaceTests {
         try fm.createDirectory(at: external, withIntermediateDirectories: true)
         let workspace = try Workspace(root)
         let events = AsyncStream<Bool>.makeStream()
-        let watcher = WorkspaceWatcher(root: workspace.root) { events.continuation.yield($0) }
+        let studyEvents = AsyncStream<Bool>.makeStream()
+        let watcher = WorkspaceWatcher(root: workspace.root, studyChanged: {
+            studyEvents.continuation.yield(true)
+        }) { events.continuation.yield($0) }
         defer { withExtendedLifetime(watcher) {} }
         try watcher.watch(workspace.libraries)
         var changes = events.stream.makeAsyncIterator()
@@ -53,6 +58,9 @@ struct WorkspaceTests {
         try fm.removeItem(at: file)
         let removed = await changes.next()
         #expect(removed == false)
+        var study = studyEvents.stream.makeAsyncIterator()
+        try Data("[]".utf8).write(to: root.appendingPathComponent(".facet/focus.json"))
+        #expect(await study.next() == true)
     }
 
     @Test func studyWritesRequireFreshStateAndReflectSavedEventsAfterSnapshotFailure() throws {
@@ -128,5 +136,219 @@ struct WorkspaceTests {
         draft.models["codex"] = nil
         #expect(draft.choice(model.preset).model.isEmpty)
         #expect(model.agentPreferences.choice(model.preset).model == "custom")
+    }
+}
+
+extension WorkspaceTests {
+    @Test func independentPanesAndDraftReferences() async throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
+        let root = base.appendingPathComponent("Knowledge")
+        let wiki = root.appendingPathComponent("a/wiki", isDirectory: true)
+        try fm.createDirectory(at: wiki, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        let files = ["甲", "乙", "丙", "丁"].map { wiki.appendingPathComponent($0 + ".md") }
+        for file in files { try Data(file.lastPathComponent.utf8).write(to: file) }
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        browser.openNote(files[0])
+        browser.openBeside(files[1])
+        let left = browser.left
+        browser.openNote(files[2])
+        let right = browser.active
+        browser.focus(left)
+        browser.openNote(files[3])
+        browser.focus(right)
+        browser.navigate(backwards: true)
+        #expect(browser.left.file == files[3] && browser.right?.file == files[1])
+        browser.focus(browser.left)
+        browser.navigate(backwards: true)
+        #expect(browser.left === left && browser.right?.file == files[1])
+        browser.focus(try #require(browser.right))
+        browser.navigate(backwards: false)
+        #expect(browser.left === left && browser.right === right)
+
+        left.editor.textView.insertText("---\nid: fixed\n---\n[[丁]]", replacementRange: NSRange(location: 0, length: 0))
+        let draft = left.encodedText
+        #expect(throws: FacetError.self) { try browser.relocate(files[3], into: wiki, name: "改名") }
+        try browser.relocate(files[2], into: wiki, name: "新丙")
+        while browser.refreshing { await Task.yield() }
+        #expect(left.modified && left.encodedText == draft)
+        let renamed = wiki.appendingPathComponent("再次改名.md")
+        try fm.moveItem(at: #require(right.file), to: renamed)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        #expect(right.file == renamed)
+        #expect(browser.right === right)
+        #expect(browser.recent.contains("a/wiki/再次改名.md"))
+        let raw = root.appendingPathComponent("a/raw")
+        try fm.createDirectory(at: raw, withIntermediateDirectories: true)
+        let moved = raw.appendingPathComponent("原文.md")
+        try fm.moveItem(at: files[0], to: moved)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        #expect(left.file == moved)
+        #expect(!left.editable)
+        try #require(left.conflict && left.encodedText == draft)
+        browser.focus(left)
+        browser.save()
+        #expect(try Data(contentsOf: moved) == Data("甲.md".utf8))
+        #expect(throws: FacetError.self) { try browser.saveCopy(left, to: wiki.appendingPathComponent("副#本.md")) }
+        let target = wiki.appendingPathComponent("副本.md")
+        try browser.saveCopy(left, to: target)
+        while browser.refreshing { await Task.yield() }
+        #expect(try Data(contentsOf: target) == draft)
+        #expect(browser.message?.contains("id") == true)
+        #expect(try Data(contentsOf: moved) == Data("甲.md".utf8))
+    }
+
+    @Test func splitMoveAndSaveConflict() async throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
+        let root = base.appendingPathComponent("Knowledge")
+        let wiki = root.appendingPathComponent("a/wiki", isDirectory: true)
+        let other = root.appendingPathComponent("b/wiki", isDirectory: true)
+        try FileManager.default.createDirectory(at: wiki, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: base)
+        }
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let first = wiki.appendingPathComponent("原始.md")
+        let second = other.appendingPathComponent("对照.md")
+        try Data("# 原始\n".utf8).write(to: first)
+        try Data("[[@a/wiki/原始|别名]]".utf8).write(to: second)
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        browser.openNote(second)
+        let left = browser.active
+        browser.openNote(first)
+        let right = browser.active
+        browser.split(left, onRight: false)
+        #expect(browser.right === right && browser.left === left)
+        try browser.relocate(first, into: other, name: "新名")
+        while browser.refreshing { await Task.yield() }
+        #expect(browser.left === left && browser.right === right)
+        #expect(right.path == "b/wiki/新名.md")
+        #expect(left.editor.text == "[[wiki/新名|别名]]")
+        #expect(browser.recent.contains("b/wiki/新名.md"))
+        browser.activate(left)
+        left.editor.textView.insertText("草稿", replacementRange: NSRange(location: 0, length: 0))
+        try #require(left.modified)
+        let draft = left.editor.text
+        #expect(throws: FacetError.self) { try browser.relocate(second, into: wiki, name: "移动") }
+        try Data("磁盘内容".utf8).write(to: second)
+        try Data("外部更新".utf8).write(to: #require(right.file))
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        #expect(right.editor.text == "外部更新")
+        #expect(left.conflict && left.editor.text == draft)
+        browser.save()
+        #expect(try String(contentsOf: second, encoding: .utf8) == "磁盘内容")
+        let copy = other.appendingPathComponent("草稿.md")
+        try browser.saveCopy(left, to: copy)
+        while browser.refreshing { await Task.yield() }
+        #expect(try String(contentsOf: copy, encoding: .utf8) == draft)
+        #expect(!left.modified && !left.conflict)
+        browser.close(left)
+        #expect(browser.active === right && browser.companion == nil)
+    }
+}
+
+extension WorkspaceTests {
+    @Test func paperNavigationPreservesPageAndDraft() async throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
+        let root = base.appendingPathComponent("Knowledge")
+        let notes = root.appendingPathComponent("cv/notes/分割/示例")
+        let raw = root.appendingPathComponent("sources/raw")
+        let fm = FileManager.default
+        try fm.createDirectory(at: notes, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        try fm.createDirectory(at: raw, withIntermediateDirectories: true)
+        let pdf = PDFDocument()
+        for i in 0..<3 {
+            let page = PDFPage()
+            page.setBounds(CGRect(x: 0, y: 0, width: 200 + 20 * i, height: 300), for: .mediaBox)
+            pdf.insert(page, at: i)
+        }
+        let attachment = raw.appendingPathComponent("原文.pdf")
+        try #require(pdf.write(to: attachment))
+        let source = "# 论文\n![[@sources/raw/原文.pdf#page=3|300]]\n"
+        let text = Data(source.utf8)
+        try text.write(to: notes.appendingPathComponent("note.md"))
+        try Data("原文".utf8).write(to: notes.appendingPathComponent("paper.md"))
+        let understanding = notes.appendingPathComponent("understanding.md")
+        try Data("我的理解".utf8).write(to: understanding)
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        let paper = try #require(browser.papers.first)
+        #expect(paper.category == "cv › 分割" && paper.pdfs == ["sources/raw/原文.pdf"])
+        try #require(browser.open(paper.path))
+        let today = TodayModel(root: root, defaults: defaults)
+        today.offerReading(paper.path, browser: browser)
+        let candidate = try #require(today.learning?.candidates.first { $0.path == paper.path })
+        #expect(candidate.article != nil && today.learning?.reading.isEmpty == true)
+        let note = browser.active
+        note.editor.textView.insertText("草稿", replacementRange: NSRange(location: 0, length: 0))
+        browser.follow(.wiki("@sources/raw/原文.pdf#page=3"), from: paper.path)
+        let pdfTab = browser.active
+        #expect(pdfTab.pdf?.pageCount == 3 && pdfTab.page == 3)
+        browser.openBeside(try #require(paper.understanding))
+        #expect(browser.left === pdfTab && browser.right?.editor.text == "我的理解")
+        browser.open(try #require(paper.original))
+        #expect(browser.editor.text == "原文")
+        browser.navigate(backwards: true)
+        browser.navigate(backwards: true)
+        #expect(browser.active === pdfTab && browser.active.page == 3)
+        browser.open(paper.path)
+        #expect(browser.active === note && browser.modified && browser.editor.text == "草稿" + source)
+        #expect(try Data(contentsOf: notes.appendingPathComponent("note.md")) == text)
+        browser.save()
+        #expect(try String(contentsOf: notes.appendingPathComponent("note.md"), encoding: .utf8) == "草稿" + source)
+        #expect(try String(contentsOf: notes.appendingPathComponent("paper.md"), encoding: .utf8) == "原文")
+        let windows = "# 我的理解\r\n\r\n> [!tip] 学习\r\n"
+        try Data(windows.utf8).write(to: understanding)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        browser.open(try #require(paper.understanding))
+        try #require(browser.editable)
+        browser.editor.textView.insertText("补充", replacementRange: NSRange(location: 0, length: 0))
+        browser.save()
+        #expect(try Data(contentsOf: understanding) == Data(("补充" + windows).utf8))
+        let sibling = notes.deletingLastPathComponent().appendingPathComponent("另一篇")
+        try fm.createDirectory(at: sibling, withIntermediateDirectories: true)
+        try text.write(to: sibling.appendingPathComponent("note.md"))
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        let other = try #require(browser.papers.first { $0.path != paper.path })
+        let pdfPath = try #require(pdfTab.path)
+        browser.open(other.path)
+        browser.open(pdfPath)
+        #expect(browser.readingTarget == other.path)
+        browser.open(paper.path)
+        browser.open(pdfPath)
+        #expect(browser.readingTarget == paper.path)
+        pdfTab.page = 2
+        browser.close(pdfTab)
+        let reopened = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        reopened.refresh()
+        while reopened.refreshing { await Task.yield() }
+        try #require(reopened.open(pdfPath))
+        #expect(reopened.active.page == 2 && reopened.readingTarget == nil)
+        reopened.open(other.path)
+        reopened.open(pdfPath, page: 1)
+        #expect(reopened.active.page == 1 && reopened.readingTarget == other.path)
     }
 }

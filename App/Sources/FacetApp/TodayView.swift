@@ -23,10 +23,9 @@ struct TodayView: View {
     let browser: BrowserModel
     @State private var now = Date()
     private var themes = ThemeChoice()
-    @State private var selection: String?
+    @FocusState private var selection: String?
     @State private var decision: Record?
-    @State private var choosingAgent = false
-    @FocusState private var focused: Bool
+
 
     var body: some View {
         let sections = groups()
@@ -35,48 +34,30 @@ struct TodayView: View {
             GeometryReader { proxy in
                 let wide = proxy.size.width >= 850
                 HStack(alignment: .top, spacing: 0) {
-                    List(selection: $selection) {
-                        if !model.recommending && (model.busy || model.pending != nil || model.selectionMessage != nil || !model.conversation.isEmpty) {
-                            AgentResult(model: model, browser: browser, compact: true)
-                                .padding(.vertical, 8).selectionDisabled()
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            if !model.recommending && (model.busy || model.pending != nil || model.selectionMessage != nil || !model.conversation.isEmpty) {
+                                AgentResult(model: model, browser: browser, compact: true).dashboardCard()
+                            }
+                            ReadingSection(model: model, browser: browser, now: now)
+                            if !wide { sidebar(sections) }
                         }
-                        ReadingSection(model: model, browser: browser, now: now)
-                        if !wide { sidebar(sections) }
+                        .padding(16).padding(.trailing, wide ? -8 : 0)
                     }
-                    .padding(.horizontal, 12)
                     if wide {
-                        Divider()
-                        List(selection: $selection) { sidebar(sections) }
-                            .padding(.horizontal, 6)
-                            .frame(width: min(360, proxy.size.width * 0.34))
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 14) { sidebar(sections) }
+                                .padding(16).padding(.leading, -8)
+                        }.frame(width: min(376, proxy.size.width * 0.35))
                     }
                 }
+                .background(.primary.opacity(0.035))
             }
         }
-        .scrollContentBackground(.hidden)
-        .listStyle(.inset)
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now = $0 }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in now = .now }
-        .contextMenu(forSelectionType: String.self) { ids in
-            ForEach(row(ids, in: sections)?.actions ?? [], id: \.title) { action in
-                Button(action.title, systemImage: action.symbol, action: action.perform)
-            }
-        } primaryAction: { ids in
-            row(ids, in: sections)?.actions.first?.perform()
-        }
-        .focused($focused)
-        .onAppear { focused = true }
-        .onKeyPress(keys: [.space, .return]) { _ in
-            guard !(NSApp.keyWindow?.firstResponder is NSTextView), let selection, let action = row([selection], in: sections)?.actions.first else { return .ignored }
-            action.perform()
-            return .handled
-        }
         .tint(themes.active.palette.accent)
         .frame(minWidth: 370, minHeight: 350)
-        .toolbar {
-            Button("处理投递", systemImage: "play", action: model.process)
-                .labelStyle(.titleAndIcon).keyboardShortcut("r").disabled(model.busy)
-        }
         .sheet(isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })) {
             if let decision { DecisionView(record: decision, model: model) }
         }
@@ -84,46 +65,55 @@ struct TodayView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(now, format: .dateTime.month().day().weekday(.wide))
-                    .font(.title.bold()).environment(\.locale, Locale(identifier: "zh_CN"))
-                if let study = model.learning {
-                    let reviews = study.reviews.count
-                    Text("待复习 \(reviews) · 继续读 \(study.reading.count) · 新知识 \(study.selected.count - reviews)")
-                        .foregroundStyle(.secondary).font(.callout).monospacedDigit()
-                }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(now, format: .dateTime.month().day()).font(.title2.weight(.semibold))
+                Text(now, format: .dateTime.weekday(.wide)).foregroundStyle(.secondary)
+            }
+            .environment(\.locale, Locale(identifier: "zh_CN"))
+            if browser.refreshing {
+                ProgressView().controlSize(.small).help("正在更新索引…")
             }
             Spacer(minLength: 0)
-            Button {
-                choosingAgent.toggle()
-            } label: {
-                Label(model.agentPreferences.agent?.name ?? "跟随预设", systemImage: "slider.horizontal.3")
-            }
-            .help("选择 Agent 与模型")
-            .popover(isPresented: $choosingAgent) { AgentChoice(model: model, preset: model.preset).frame(width: 356).padding() }
-            Menu("快速操作", systemImage: "sparkles") {
+            AgentChoice(model: model, preset: model.preset)
+                .labelStyle(.iconOnly).accessibilityLabel("Agent 与模型")
+                .pointerStyle(model.busy ? .default : .link)
+            Menu("快速操作") {
                 ForEach(model.presets.filter { $0.quick && $0.output != .records }) { role in
                     Button(role.name, systemImage: role.icon) { model.send(role, browser: browser) }
                         .help(role.body)
                 }
-            }.fixedSize().disabled(model.busy)
+            }.menuStyle(.borderlessButton).fixedSize().disabled(model.busy)
+                .pointerStyle(model.busy ? .default : .link)
         }
-        .buttonStyle(.bordered)
-        .padding(.horizontal, 24)
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 18)
     }
 
     @ViewBuilder private func sidebar(_ sections: [(String, [Row])]) -> some View {
-        Section {
-            AgendaView(now: now).padding(.vertical, 10).selectionDisabled()
-        }
+        AgendaView(now: now).dashboardCard()
         ForEach(sections, id: \.0) { title, items in
-            Section(title) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title).font(.headline)
                 ForEach(items) { row in
-                    TodayRow(row: row, selected: selection == row.id)
-                        .tag(row.id)
-                        .selectionDisabled(row.actions.isEmpty)
+                    TodayRow(row: row)
+                        .contentShape(Rectangle())
+                        .background(.tint.opacity(selection == row.id ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 6))
+                        .onTapGesture(count: 2) { row.actions.first?.perform() }
+                        .onTapGesture { selection = row.id }
+                        .focusable(!row.actions.isEmpty)
+                        .focused($selection, equals: row.id)
+                        .onKeyPress(keys: [.space, .return]) { _ in
+                            guard let action = row.actions.first else { return .ignored }
+                            action.perform()
+                            return .handled
+                        }
+                        .contextMenu {
+                            ForEach(row.actions, id: \.title) { action in
+                                Button(action.title, systemImage: action.symbol, action: action.perform)
+                            }
+                        }
                 }
-            }
+            }.dashboardCard()
         }
         let recent = browser.recent.compactMap { browser.notes[$0] }.prefix(5)
         if !recent.isEmpty {
@@ -139,17 +129,13 @@ struct TodayView: View {
                             }
                             Spacer()
                             if let line = browser.readingLines[item.path] {
-                                Text("读到第 \(line + 1) 行").font(.caption).foregroundStyle(.secondary)
+                                Text("第 \(line + 1) 行").font(.caption).foregroundStyle(.secondary)
                             }
                         }.padding(.vertical, 6).contentShape(Rectangle())
-                    }.buttonStyle(RecentButton()).help(item.path)
+                    }.buttonStyle(RecentButton()).pointerStyle(.link).help(item.path)
                 }
-            }
+            }.dashboardCard()
         }
-    }
-
-    private func row(_ ids: Set<String>, in sections: [(String, [Row])]) -> Row? {
-        sections.lazy.flatMap(\.1).first { ids.contains($0.id) }
     }
 
     private func groups() -> [(String, [Row])] {
@@ -220,14 +206,12 @@ struct TodayView: View {
 
 private struct TodayRow: View {
     let row: Row
-    let selected: Bool
-    @State private var hovered = false
 
     var body: some View {
         HStack(spacing: 10) {
             let icon = Image(systemName: row.symbol).frame(width: 22)
             if row.failed { icon.foregroundStyle(.orange) }
-            else { icon.foregroundStyle(.tint) }
+            else { icon.foregroundStyle(.secondary) }
             VStack(alignment: .leading, spacing: 3) {
                 Text(row.title).lineLimit(1).help(row.title)
                 if !row.subtitle.isEmpty {
@@ -238,17 +222,11 @@ private struct TodayRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if row.busy { ProgressView().controlSize(.small).accessibilityLabel(Copy.working) }
-            actions.labelStyle(.iconOnly).buttonStyle(.borderless)
-                .opacity(hovered || selected ? 1 : 0).allowsHitTesting(hovered || selected)
+            ForEach(row.actions, id: \.title) { action in
+                Button(action.title, systemImage: action.symbol, action: action.perform).pointerStyle(.link).help(action.title)
+            }.labelStyle(.iconOnly).buttonStyle(.borderless)
         }
         .padding(.vertical, 4)
-        .onHover { hovered = $0 }
-    }
-
-    private var actions: some View {
-        ForEach(row.actions, id: \.title) { action in
-            Button(action.title, systemImage: action.symbol, action: action.perform).help(action.title)
-        }
     }
 }
 
@@ -260,5 +238,14 @@ private struct RecentButton: ButtonStyle {
             .background(.tint.opacity(configuration.isPressed ? 0.16 : hovering ? 0.08 : 0),
                         in: RoundedRectangle(cornerRadius: 9))
             .onHover { hovering = $0 }
+    }
+}
+
+extension View {
+    func dashboardCard() -> some View {
+        self.frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 13))
+            .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(.primary.opacity(0.09), lineWidth: 1) }
     }
 }

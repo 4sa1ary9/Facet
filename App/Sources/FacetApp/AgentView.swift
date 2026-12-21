@@ -19,6 +19,9 @@ struct AgentChoice: View {
         .help("选择 Agent 与模型 · " + current.name + (name.isEmpty ? " 默认模型" : " · " + name))
         .popover(isPresented: $editing) {
             let (backend, presetModel) = AgentPreferences(agent: draft.agent).choice(preset)
+            let changes = AgentPreferences(agent: draft.agent, models: draft.models.mapValues {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            })
             VStack(alignment: .leading, spacing: 12) {
                 Text("Agent 与模型").interfaceFont(.headline)
                 LabeledContent("Agent") {
@@ -35,8 +38,14 @@ struct AgentChoice: View {
                 }
                 Text("模型 ID 对所有使用 \(backend.name) 的预设生效。留空使用预设或 CLI 默认值。")
                     .interfaceFont(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if model.session != nil || !model.conversation.isEmpty || model.pending != nil {
-                    Text("更改配置将开始新对话，并清除待确认的建议。").foregroundStyle(.secondary)
+                if changes.choice(preset) != model.agentPreferences.choice(preset) {
+                    if model.hasChatProposal {
+                        Text("应用后将开始新对话，并清除本次对话中未确认的建议。").foregroundStyle(.secondary)
+                    } else if model.pending != nil || model.quickReply != nil {
+                        Text("应用后将开始新对话，保留控制台的快速操作结果。").foregroundStyle(.secondary)
+                    } else if model.session != nil || !model.conversation.isEmpty {
+                        Text("应用后将开始新对话。").foregroundStyle(.secondary)
+                    }
                 }
                 HStack {
                     Button("恢复默认模型") { draft.models[backend.rawValue] = nil }
@@ -44,11 +53,10 @@ struct AgentChoice: View {
                     Spacer()
                     Button("取消") { editing = false }.keyboardShortcut(.cancelAction)
                     Button("应用") {
-                        draft.models = draft.models.mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        model.agentPreferences = draft
+                        model.agentPreferences = changes
                         editing = false
                     }.keyboardShortcut(.defaultAction)
-                        .disabled(model.busy || draft == model.agentPreferences)
+                        .disabled(model.busy || changes == model.agentPreferences)
                 }
             }.labeledContentStyle(PreferenceRow()).frame(width: 320).padding(16)
         }
@@ -72,7 +80,12 @@ struct AgentResult: View {
                 }
             }
             if let turn = model.quickReply {
-                Text("快速操作 · " + turn.prompt).fontWeight(.medium)
+                HStack {
+                    Text("快速操作 · " + turn.prompt).fontWeight(.medium)
+                    Spacer()
+                    Button("关闭快速回复", systemImage: "xmark") { model.quickReply = nil }
+                        .labelStyle(.iconOnly).buttonStyle(.plain).help("关闭快速回复")
+                }
                 reply(turn)
             }
             if let message = model.selectionMessage {

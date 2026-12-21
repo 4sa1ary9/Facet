@@ -71,8 +71,10 @@ final class TodayModel {
     private(set) var presetID = "ask"
     var draft = ""
     private(set) var conversation = [Turn]()
-    private(set) var quickReply: Turn?
-    private(set) var pending: Proposal?
+    var quickReply: Turn?
+    private var proposal: (value: Proposal, inChat: Bool)?
+    var pending: Proposal? { proposal?.value }
+    var hasChatProposal: Bool { proposal?.inChat == true }
     private(set) var session: String?
     var agentPreferences: AgentPreferences {
         didSet {
@@ -337,27 +339,32 @@ extension TodayModel {
     }
 
     func discardProposal() {
-        pending = nil
+        proposal = nil
         selectionMessage = nil
     }
 
     func newChat(resuming id: String? = nil) {
-        discardProposal()
+        if hasChatProposal { proposal = nil }
         session = id
         conversation.removeAll()
-        quickReply = nil
-        if id != nil { selectionMessage = "下一条消息将续接上次会话。" }
+        selectionMessage = id == nil ? nil : "下一条消息将续接上次会话。"
     }
 
     enum Input {
         case quick
         case draft(context: String)
         case topic(String, tomorrow: Bool)
+
+        var inChat: Bool {
+            if case .draft = self { return true }
+            return false
+        }
     }
 
-    func send(_ role: AgentPreset, browser: BrowserModel, input: Input = .quick, executable: URL? = nil) {
+    func send(_ role: AgentPreset, browser: BrowserModel, input: Input = .quick, executable: URL? = nil,
+              agendaContext: @escaping @MainActor () async throws -> String = { try await Agenda().context() }) {
         guard !busy else { return }
-        if case .draft = input, role != preset { return }
+        if input.inChat, role != preset { return }
         if role.output == .records { process(); return }
         if role.output == .study { refreshStudy(browser) }
         let index = browser.index
@@ -379,7 +386,7 @@ extension TodayModel {
         let origin = browser.path
         let recent = browser.recent
         // 只有侧栏对话续接会话。控制台的快捷操作独立发起，不切换预设。
-        let key: String? = if case .draft = input, role.output == .text { sessionKey } else { nil }
+        let key = input.inChat && role.output == .text ? sessionKey : nil
         let previous = key == nil ? nil : session
         run = current
         recommending = role.output == .picks
@@ -418,7 +425,7 @@ extension TodayModel {
                 } else {
                     var prompt = request
                     if role.output == .reminders {
-                        prompt += "\n" + (try await Agenda().context())
+                        prompt += "\n" + (try await agendaContext())
                         prompt += "\n" + ReminderAdvice.instruction
                     }
                     let response = try await Task.detached(priority: .userInitiated) { [prompt, root] in
@@ -434,9 +441,9 @@ extension TodayModel {
                         let advice = try response.decode(StudyAdvice.self)
                         guard let learning else { throw FacetError("学习计划不可用。") }
                         try advice.validate(learning)
-                        pending = .study(advice, date)
+                        proposal = (.study(advice, date), input.inChat)
                     case .reminders:
-                        try proposeReminders(response.decode(ReminderAdvice.self), day: date)
+                        try proposeReminders(response.decode(ReminderAdvice.self), day: date, inChat: input.inChat)
                     case .text:
                         let turn = Turn(prompt: request, reply: response.text, links: index?.citations(response.text, from: origin) ?? [])
                         if let key {
@@ -444,14 +451,14 @@ extension TodayModel {
                             defaults.set(session, forKey: key)
                             if session == nil { selectionMessage = "没有收到会话 ID，下次将新开会话。" }
                             conversation.append(turn)
-                            quickReply = nil
                         } else {
                             quickReply = turn
                         }
                     case .picks, .records: break
                     }
                 }
-                if case .draft = input, draft == instruction { draft = "" }
+                if role.output != .text || input.inChat { quickReply = nil }
+                if input.inChat, draft == instruction { draft = "" }
             } catch {
                 if recommending {
                     candidateNotice = current.cancelled ? "已取消推荐，原候选已保留。" : error.localizedDescription
@@ -462,20 +469,20 @@ extension TodayModel {
         }
     }
 
-    func proposeReminders(_ advice: ReminderAdvice, day: String) throws {
+    func proposeReminders(_ advice: ReminderAdvice, day: String, inChat: Bool = true) throws {
         try advice.validate()
         if advice.reminders.isEmpty {
-            pending = nil
+            if proposal?.inChat == inChat { proposal = nil }
             selectionMessage = "没有建议新增的待办。"
         } else {
-            pending = .reminders(ReminderProposal(advice.reminders, day: day))
+            proposal = (.reminders(ReminderProposal(advice.reminders, day: day)), inChat)
         }
     }
 
     func confirmPending(browser: BrowserModel, addReminders: @MainActor ([String]) throws -> Void = Agenda.addReminders) {
-        guard !busy, let proposal = pending else { return }
+        guard !busy, let pending else { return }
         do {
-            switch proposal {
+            switch pending {
             case let .study(advice, day):
                 guard day == localDay(.now) else { throw FacetError("日期已过，请重新规划。") }
                 try updateStudy(browser.index) { try $0.confirm(advice) }
@@ -487,7 +494,7 @@ extension TodayModel {
                 try addReminders(titles)
                 selectionMessage = "已添加 \(titles.count) 条提醒事项。"
             }
-            pending = nil
+            proposal = nil
         } catch { selectionMessage = error.localizedDescription }
     }
 }

@@ -222,6 +222,43 @@ struct WorkspaceTests {
         #expect(kept === original && kept.chosen == ["乙"])
         model.selectPreset(reading.id)
         #expect(model.pending == nil && model.session == nil && model.conversation.isEmpty)
+        #expect(model.quickReply?.prompt == shortcut.name)
+        model.newChat(resuming: "test")
+        #expect(model.quickReply?.prompt == shortcut.name)
+
+        let reminders = try #require(model.presets.first { $0.output == .reminders })
+        model.send(reminders, browser: browser, executable: fake) { "隔离提醒样本" }
+        while model.busy { await Task.yield() }
+        guard case .reminders(let choice) = model.pending else { Issue.record("缺少控制台建议"); return }
+        #expect(model.quickReply == nil && !model.hasChatProposal)
+        choice.skipped.insert("甲")
+        model.newChat()
+        model.selectPreset(ask.id)
+        model.newChat(resuming: "fixture")
+        model.agentPreferences.models["claude"] = "another"
+        #expect(model.session == nil && model.conversation.isEmpty)
+        guard case .reminders(let selected) = model.pending else { Issue.record("新对话误删控制台建议"); return }
+        #expect(choice === selected && selected.chosen == ["乙"])
+        var saved = [String]()
+        model.confirmPending(browser: browser) { saved = $0 }
+        #expect(model.pending == nil && saved == ["乙"])
+
+        let study = try #require(model.presets.first { $0.output == .study })
+        try model.updateStudy(browser.index) { try $0.addToToday("llm:wiki/模型 A.md") }
+        model.send(study, browser: browser, executable: fake)
+        while model.busy { await Task.yield() }
+        model.newChat()
+        guard case .study = model.pending else { Issue.record("新对话误删控制台自测题"); return }
+        model.discardProposal()
+        model.newChat()
+        #expect(model.pending == nil)
+
+        model.selectPreset(reminders.id)
+        model.send(reminders, browser: browser, input: .draft(context: ""), executable: fake) { "隔离提醒样本" }
+        while model.busy { await Task.yield() }
+        #expect(model.hasChatProposal)
+        model.newChat()
+        #expect(model.pending == nil)
     }
 
     @Test func effectiveModelOwnsTheConversation() throws {

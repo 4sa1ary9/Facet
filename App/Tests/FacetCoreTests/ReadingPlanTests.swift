@@ -7,6 +7,226 @@ private let frequency = "computer-vision/wiki/frequency/频域.md"
 private let start = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 12))!
 
 struct ReadingPlanTests {
+    @Test func picksOnlyConnectVerifiedPeersAndNeverFollowTheNextLink() throws {
+        try withWorkspace { root, db in
+            let paper = "computer-vision/notes/thin/note.md"
+            let other = "computer-vision/notes/another/note.md"
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("computer-vision/notes/another"),
+                                                    withIntermediateDirectories: true)
+            try Data("# 另一篇".utf8).write(to: root.appendingPathComponent(other))
+            try Data("# CrackSSM\n[[骨架化]] [[notes/another/note]]".utf8).write(to: root.appendingPathComponent(paper))
+            let page = root.appendingPathComponent("computer-vision/wiki/segmentation/骨架化.md")
+            try Data("---\nid: skeleton\n---\n# 骨架化\n[[@llm/wiki/模型 A]]".utf8).write(to: page)
+            let index = try Index(workspace: root, databaseURL: db)
+            let preview = try Learning.recommendationPreview(index, at: start, minutes: 45)
+            var plan = preview.plan
+            let raw = try plan.suggest(using: ProcessingRun(), agent: .claude, recent: [], wish: "关联测试",
+                                       day: preview.day, preview: preview, executable: root.appendingPathComponent("fake-agent"))
+            let input = try String(contentsOf: root.appendingPathComponent("selection-input"), encoding: .utf8)
+            #expect(input.contains("cv-crack:skeleton") && input.contains("linked"))
+            let result = plan.selection(raw, day: preview.day, preview: preview)
+            #expect(result.accepted.map(\.id) == [paper, "cv-crack:skeleton"] && result.skipped.count == 4)
+            let added = try plan.add(result.accepted, day: preview.day, wish: nil, at: start + 1, preview: preview)
+            #expect(added.count == 2)
+            let box = try Learning(index, at: start + 2, preview: false)
+            let article = try #require(box.candidates.first { $0.article?.path == paper })
+            #expect(box.candidates.count == 2 && box.reading.isEmpty && box.selected.isEmpty)
+            #expect(box.relatedTasks[article.id]?.map(\.id) == ["cv-crack:skeleton"])
+            try box.generate([article.id], at: start + 3)
+            let partial = try Learning(index, at: start + 4, preview: false)
+            #expect(partial.reading.count == 1 && partial.candidates.map(\.id) == ["cv-crack:skeleton"])
+            #expect(partial.relatedTasks["cv-crack:skeleton"]?.first?.title == "CrackSSM")
+            try partial.generate(["cv-crack:skeleton"], at: start + 4)
+            let tasks = try Learning(index, at: start + 5, preview: false)
+            #expect(tasks.reading.count == 1 && tasks.fresh.map(\.id) == ["cv-crack:skeleton"])
+            #expect(tasks.relatedTasks[article.id]?.map(\.id) == ["cv-crack:skeleton"])
+            let request = try tasks.material(article.path, in: index, finish: true)
+            #expect(throws: FacetError.self) { try tasks.confirm(request, chosen: ["cv-crack:skeleton"], at: start + 6) }
+            try tasks.confirm(request, chosen: [], at: start + 6)
+            let last = try Learning(index, at: start + 7, preview: false)
+            #expect(last.fresh.map(\.id) == ["cv-crack:skeleton"] && last.reading.isEmpty)
+            #expect(last.relatedTasks["cv-crack:skeleton"]?.first?.status == "已读完")
+        }
+    }
+
+    @Test func aLinkedConceptInAnotherLibraryIsAnExplicitCandidate() throws {
+        try withWorkspace { root, db in
+            let path = "llm/notes/资料.md"
+            try Data("# 资料\n[[@agent/wiki/工具]] [[不存在]] [[@agent/wiki/工具]]".utf8)
+                .write(to: root.appendingPathComponent(path))
+            let index = try Index(workspace: root, databaseURL: db)
+            var plan = try ReadingPlan(index)
+            try plan.offer(path, at: start)
+            let box = try Learning(index, at: start, preview: false)
+            let source = try #require(box.candidates.first)
+            let id = "agent:wiki/工具.md"
+            #expect(box.candidates.count == 1 && box.choices(for: source.id).map(\.id) == [id])
+            #expect(throws: FacetError.self) { try box.offerRelated([id, "llm:wiki/模型 A.md"], to: source.id, at: start) }
+            try box.offerRelated([id], to: source.id, at: start + 1)
+            let next = try Learning(index, at: start + 2, preview: false)
+            #expect(Set(next.candidates.map(\.id)) == [source.id, id] && next.choices(for: source.id).isEmpty)
+            #expect(next.planned == 0 && next.relatedTasks[id]?.first?.id == source.id)
+            try next.generate([id], at: start + 3)
+            let scheduled = try Learning(index, at: start + 4, preview: false)
+            #expect(scheduled.fresh.map(\.id) == [id] && scheduled.candidates.map(\.id) == [source.id])
+            try scheduled.returnToCandidates(id, at: start + 5)
+            let returned = try Learning(index, at: start + 6, preview: false)
+            let peer = try #require(returned.relatedTasks[source.id]?.first)
+            try returned.separate(peer, from: returned.link(path), at: start + 6)
+            let unlinked = try Learning(index, at: start + 7, preview: false)
+            #expect(unlinked.choices(for: source.id).map(\.id) == [id] && unlinked.candidates.count == 2)
+            try unlinked.removeCandidate(id, at: start + 8)
+            #expect(try Learning(index, at: start + 9, preview: false).candidates.map(\.id) == [source.id])
+        }
+    }
+
+    @Test func aReferenceDoesNotCreateATaskAndARequiredPaperWaitsItsTurn() throws {
+        try withWorkspace { root, db in
+            let a = "computer-vision/notes/thin/note.md"
+            let b = "computer-vision/notes/another/note.md"
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("computer-vision/notes/another"),
+                                                    withIntermediateDirectories: true)
+            try Data("# 论文甲\n[[notes/another/note]]".utf8).write(to: root.appendingPathComponent(a))
+            try Data("# 论文乙".utf8).write(to: root.appendingPathComponent(b))
+            let index = try Index(workspace: root, databaseURL: db)
+            func study(_ t: Date) throws -> Learning { try Learning(index, at: t, minutes: 90, preview: false) }
+            var plan = try ReadingPlan(index)
+            try plan.offer(try #require(plan.targets[a]), at: start)
+            let paper = try #require(study(start).candidates.first)
+            try study(start).generate([paper.id], at: start)
+            let today = try study(start + 1)
+            #expect(today.candidates.isEmpty && today.relatedTasks.isEmpty)
+            let required = ReadingPlan.Pick(path: b, reason: "需要看原始定义", relatedTo: paper.id)
+            plan = today.plan
+            #expect(plan.selection([.init(path: b, reason: "普通引用")], day: today.day, preview: today).accepted.isEmpty)
+            _ = try plan.add([required], day: today.day, wish: nil, at: start + 2, preview: today)
+            let later = try study(start + 3)
+            let pending = try #require(later.candidates.first)
+            #expect(pending.article?.path == b && !pending.recommended)
+            #expect(later.relatedTasks[pending.id]?.first?.id == paper.id)
+            #expect(throws: FacetError.self) { try later.generate([pending.id], at: start + 3) }
+            try later.saveProgress(#require(later.reading.first), minutes: 0, at: start + 4)
+            let skipped = try study(start + 5)
+            #expect(skipped.spent == 0 && skipped.readingHistory.isEmpty)
+            #expect(skipped.relatedTasks[pending.id]?.first?.status == "后续阅读")
+            let next = try study(start + 86400)
+            #expect(next.candidates.first?.id == paper.id && next.candidates.first?.unfinished == true)
+            #expect(!next.plan.inProgress(paper.path) && next.candidates.filter(\.recommended).map(\.id) == [paper.id])
+        }
+    }
+
+    @Test func researchSessionsCarryWithoutCompletingOrBookingTwoPapers() throws {
+        try withWorkspace { root, db in
+            let a = "computer-vision/notes/thin/note.md"
+            let b = "computer-vision/notes/another/note.md"
+            let original = "computer-vision/notes/thin/paper.md"
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("computer-vision/notes/another"),
+                                                    withIntermediateDirectories: true)
+            try Data("# 另一篇\n[[notes/thin/note]]".utf8).write(to: root.appendingPathComponent(b))
+            try Data("# 原文".utf8).write(to: root.appendingPathComponent(original))
+            let index = try Index(workspace: root, databaseURL: db)
+            func study(_ at: Date) throws -> Learning { try Learning(index, at: at, minutes: 60, preview: false) }
+            var plan = try ReadingPlan(index)
+            let path = try #require(plan.targets[a])
+            try plan.offer(try #require(plan.targets[original]), at: start)
+            try plan.offer(try #require(plan.targets[b]), at: start + 1)
+            let box = try study(start + 2)
+            let first = try #require(box.candidates.first { $0.article?.path == a })
+            let second = try #require(box.candidates.first { $0.article?.path == b })
+            #expect(box.relatedTasks.isEmpty && box.choices(for: second.id).map(\.id) == [first.id])
+            #expect(box.candidates.filter(\.recommended).map(\.id) == [first.id])
+            #expect(first.minutes == 25 && second.minutes == 25)
+            #expect(throws: FacetError.self) { try box.generate([first.id, second.id], at: start + 2) }
+            #expect(try index.today(at: start + 2).items.isEmpty)
+            try box.setPaperMinutes(30, for: #require(first.article), at: start + 3)
+            try study(start + 4).generate([first.id], at: start + 4)
+            let today = try study(start + 5)
+            #expect(today.planned == 30 && today.spent == 0)
+            #expect(throws: FacetError.self) { try today.generate([second.id], at: start + 5) }
+            try today.saveProgress(#require(today.reading.first), minutes: 18, at: start + 6)
+            let paused = try study(start + 7)
+            #expect(paused.history.isEmpty && paused.plan.completed.isEmpty)
+            #expect(paused.spent == 18 && paused.planned == 0 && paused.plan.inProgress(path))
+            #expect(paused.candidates.map(\.id) == [second.id] && !paused.candidates[0].recommended)
+            #expect(throws: FacetError.self) { try paused.generate([second.id], at: start + 7) }
+            #expect(try index.today(at: start + 7).items.isEmpty)
+            let next = start + 86400
+            let continued = try study(next)
+            #expect(continued.spent == 0 && continued.plan.inProgress(path))
+            #expect(continued.plan.lastSession(path) == 18)
+            #expect(continued.candidates.first?.id == first.id && continued.candidates.first?.minutes == 25)
+            try continued.generate([first.id], at: next)
+            let active = try study(next + 1)
+            try active.saveProgress(#require(active.reading.first), minutes: 0, at: next + 2)
+            let skipped = try study(next + 3)
+            #expect(skipped.spent == 0 && skipped.plan.inProgress(path) && skipped.plan.completed.isEmpty)
+            #expect(skipped.candidates.first?.id == second.id && skipped.candidates.first?.recommended == true)
+            let finish = next + 3 * 86400
+            try study(finish).generate([first.id], at: finish)
+            let last = try study(finish + 1)
+            try last.confirm(last.material(path, in: index, finish: true), chosen: [], at: finish + 1)
+            let done = try study(finish + 2)
+            #expect(!done.plan.inProgress(path) && done.spent == 25 && done.plan.completed.count == 1)
+            #expect(done.plan.progress(on: localDay(start), file: a) == 18)
+            #expect(throws: FacetError.self) { try done.generate([second.id], at: finish + 2) }
+        }
+    }
+
+    @Test func pinnedReadingsStayOptionalAndDueReviewsKeepTheirBudget() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let first = try Learning(index, at: start, preview: false)
+            let id = "llm:wiki/模型 A.md"
+            let reference = "llm/notes/资料.md"
+            try first.updatePins(reference, from: [], to: [id], at: start)
+            try first.learn([id], at: start)
+            let date = start + 86400
+            var plan = try ReadingPlan(index)
+            _ = try plan.add([.init(path: frequency, reason: "新概念")], day: localDay(date), wish: nil, at: date)
+            let next = try Learning(index, at: date, minutes: 8, preview: false)
+            #expect(next.candidates.filter(\.recommended).map(\.id) == [id])
+            #expect(next.candidates.first?.point?.pins == [reference])
+            #expect(!next.candidates.contains { $0.path == reference })
+            #expect(next.candidates.last?.minutes == 8)
+        }
+    }
+
+    @Test func tomorrowAcceptsOfferedArticlesButNotTodaysPointIDsOrStalePicks() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let paper = "computer-vision/notes/thin/note.md"
+            let preview = try Learning.recommendationPreview(index, at: start, minutes: 45)
+            let tomorrow = localDay(start + 86400)
+            var plan = preview.plan
+            let reply = try plan.suggest(using: ProcessingRun(), agent: .claude, recent: [], wish: "论文",
+                                         day: tomorrow, preview: preview, executable: root.appendingPathComponent("fake-agent"))
+            let picks = plan.selection(reply, day: tomorrow, preview: preview).accepted
+            #expect(picks.map(\.id) == [paper])
+            try plan.offer(#require(plan.targets[paper]), at: start + 1)
+            let current = try Learning.recommendationPreview(index, at: start + 2, minutes: 45)
+            let changed = try plan.add(picks, day: tomorrow, wish: "论文", at: start + 2, preview: current)
+            #expect(changed.count == 0 && plan.latest[paper]?.day == preview.day)
+        }
+    }
+
+    @Test func oldDoubleBookingKeepsOnePaperAndDoesNotRewriteTheLog() throws {
+        try withWorkspace { root, db in
+            let a = "computer-vision/notes/thin/note.md"
+            let b = "computer-vision/notes/another/note.md"
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("computer-vision/notes/another"),
+                                                    withIntermediateDirectories: true)
+            try Data("# 另一篇".utf8).write(to: root.appendingPathComponent(b))
+            let index = try Index(workspace: root, databaseURL: db)
+            let events = [a, b].map { PlannedReading(at: start, path: $0, day: localDay(start), reason: "阅读", action: .today, minutes: 12) }
+            try index.workspace.appendLog(events)
+            let study = try Learning(index, at: start, preview: false)
+            #expect(study.reading.map(\.path) == [a] && study.planned == 12)
+            #expect(study.candidates.map { $0.article?.path } == [b] && !study.candidates[0].recommended)
+            #expect(try index.today(at: start).items.map(\.text) == ["[[cv-crack/notes/thin/note.md]]"])
+            #expect(try WorkspaceLog(index.workspace, for: .reading).reading.map(\.action) == [.today, .today])
+        }
+    }
+
     @Test func paperAbbreviationsKeepTheOriginalLinkAndTitle() throws {
         try withWorkspace { root, db in
             let title = "GLCP: Global-to-Local Connectivity Preservation for Tubular Structure Segmentation"

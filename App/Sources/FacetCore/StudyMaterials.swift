@@ -4,6 +4,8 @@ package struct MaterialRequest: Identifiable, Sendable {
     package let id: String
     package let finish: Bool
     package let initial: Set<String>
+    package let suggested: Set<String>
+    package let separate: Set<String>
     package let pointID: String?
     let day: String
     let target: String
@@ -11,6 +13,12 @@ package struct MaterialRequest: Identifiable, Sendable {
 }
 
 extension Learning {
+    private func independentTasks(_ target: String, pointID: String?) -> Set<String> {
+        Set(selected.filter {
+            $0.due == nil && $0.id != pointID && ($0.path != target || $0.block != nil)
+        }.map(\.id))
+    }
+
     private func assignment(for target: String, pointID: String?) -> PlannedReading? {
         if let pointID, points[pointID]?.block != nil { return nil }
         return assignments.first { plan.targets[$0.path] == target }
@@ -35,7 +43,9 @@ extension Learning {
                 return point.pins.contains(path) || (point.line == nil && (point.path == target || linked.contains(point.path)))
             }.map(\.id))
         }
-        return MaterialRequest(id: path, finish: finish, initial: initial, pointID: pointID,
+        let suggested = finish ? initial : initial.union(directLinks(link(target)).compactMap(\.pointID))
+        return MaterialRequest(id: path, finish: finish, initial: initial, suggested: suggested,
+                               separate: finish ? independentTasks(target, pointID: pointID) : [], pointID: pointID,
                                day: day, target: target, assignment: item)
     }
 
@@ -49,6 +59,9 @@ extension Learning {
             }
             if let id = request.pointID, !chosen.contains(id) || points[id]?.due != nil {
                 throw FacetError("请勾选当前未学的知识点，或取消并重新选择。")
+            }
+            guard chosen.isDisjoint(with: independentTasks(request.target, pointID: request.pointID)) else {
+                throw FacetError("其他待办请在各自的任务中确认完成。")
             }
             try learn(chosen, finishing: current, document: request.pointID == nil ? request.target : nil, at: at)
         } else {

@@ -133,7 +133,7 @@ CLI 输出 JSON，MCP 返回含 JSON 的文本，调用失败时标记 `isError`
 | `outline` | 必填 `path`。返回标题层级与块，行号从 0 开始，结束行不包含在区间内。 |
 | `links` | 必填 `path`。返回范围内可解析的出链、反链及锚点。wikilink 忽略大小写。路径规则见上文。解析软链接后必须仍在所属库且符合范围规则。`read` 只读取 Markdown。 |
 | `list` | 可传 `library`、`mode`，`filter` 默认 `libraries`，也支持 `papers`、`cards`、`wiki`、`documents`。项目题卡片用 `block` 读取结论，`answer` 给出所属三级标题和行号区间，将 `answer.line` 传给 `read` 可展开完整答案。 |
-| `today` | 按本机日期从日志取范围内已加入待办的文章和知识点，仅返回链接与完成状态。题块链接带块 ID。重复 ID 的知识点暂停显示。候选、愿望、未计划的直接读完和推荐理由不返回。再读取 `.facet/plans/YYYY-MM-DD.md` 的手写清单，`text` 为勾选项，`notes` 为缩进子行。手写项至少含一个 wikilink，所有链接都须带库 ID 且在范围内，例如 `- [x] [[computer-vision/wiki/topology-metrics/clDice#核心理解]]`。没有计划时返回空列表。 |
+| `today` | 按本机日期从日志取范围内已加入待办的文章和知识点，仅返回链接与完成状态。题块链接带块 ID。重复 ID 的知识点暂停显示。候选、愿望、已转入后续阅读的未读或部分阅读、计划外直接读完及推荐理由均不返回。再读取 `.facet/plans/YYYY-MM-DD.md` 的手写清单，`text` 为勾选项，`notes` 为缩进子行。手写项至少含一个 wikilink，所有链接都须带库 ID 且在范围内，例如 `- [x] [[computer-vision/wiki/topology-metrics/clDice#核心理解]]`。没有计划时返回空列表。 |
 
 `records/` 的 `title`、`conclusion`、`reason`、`options`、`source`、`url` 参与全文检索，正文为空也能搜到。解析失败的 YAML 仍按成对的 `---` 跳过。Obsidian `%% … %%` 注释不参与分块和链接解析，`read` 保留原文。
 

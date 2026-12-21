@@ -33,7 +33,7 @@ flowchart LR
 | 投递 | `Record` 保留原文，`DeliveryQueue` 发现与排序，`Workspace.inbox` 生成展示数据，`ProcessingRun.process` 执行并回写 | Clewline 管理投递，App 和 process 共用处理锁 | ProcessingTests |
 | 决策 | `Workspace.review` 追加事件，`reviews` 重放，`Index.recall` 只搜范围内原记录 | DecisionView、inbox、recall | ProcessingTests |
 | 稍后读与阅读计划 | `Reading.swift` 原位勾选速记链接，`ReadingPlan` 按主笔记重放安排、读完和回访 | 控制台、today、选文 | ProcessingTests、ReadingPlanTests |
-| 知识点与预算 | Catalog 识别卡片，`Learning` 安排阅读与复习，Scheduling 调用 FSRS，StudyMaterials 确认读完与暂存，WorkspaceFiles 管专注区 | 控制台、学习建议和评分，规则见 [学习设计](AGENT_LEARNING.md) | LearningTests、SchedulingTests |
+| 知识点与预算 | Catalog 识别卡片，Learning 重放学习历史，StudyCandidates 安排预算，Scheduling 调用 FSRS，StudyLinks 管关联任务，StudyMaterials 确认读完与参考资料，WorkspaceFiles 管专注区 | 控制台、学习建议和评分，规则见 [学习设计](AGENT_LEARNING.md) | LearningTests、SchedulingTests |
 | 预设、进程与建议 | `AgentPreset` 读角色，RecordAgent 解释四家 CLI，AgentProcess 中的 `ProcessingRun` 持有进程和取消信号 | 投递与主动对话共用进程通道，消费方校验结构化答复 | AgentTests、ProcessingTests、ReadingPlanTests 的 fake-agent |
 | 命令与工具 | FacetCLI 的 Facet.swift 定义命令、输出和工作区选项，MCPCommand 注册工具，Session 固定范围并串行刷新 | CLI 输出 JSON，process 逐行输出，MCP 文本携带 JSON | ToolTests、包内 facet |
 | 窗口与编辑器 | FacetApp 管窗口与命令，WorkspaceView 组合侧栏与编辑器，BrowserModel 管标签、分屏、导航、未保存内容和刷新，PaperView 使用 PDFKit 展示原文，StudySidebar 展示模式和专注区 | SidebarTree 按库枚举，LinkPicker 选择目标，WorkspaceWatcher 接收文件通知，写入交给 Workspace | WorkspaceTests、IndexTests、打包与本机交互 |
@@ -77,7 +77,7 @@ flowchart LR
 8. **列表协议只在输出时构造。** `Document.cards` 解释库规则，`Document.cardID` 同时接受当前或投影路径。`Entry` 保持 CLI/MCP 字段和省略规则，不承载学习状态。
 9. **预演与执行共享计划。** 路径投影、链接目标与 UTF-16 原文区间分开处理。`MovePlan` 只有验证通过才可构造，`apply` 成功后才标记 applied。保留逐文件原子替换与原有 CLI 统计。
 10. **日志按用途读取。** `LogEvent.Kind` 声明磁盘上的 type，`WorkspaceLog` 把阅读、知识点和移动放在同一条时间线上，同一毫秒内按月份、设备文件名和行序重放。移动只改写先前事件的路径，磁盘路径和知识点 ID 分别映射。`today` 扫描一次日志，只有当天存在知识点待办才解码学习进度，再从当前范围内的唯一卡片生成链接并附上手写计划。读完和知识点事件同批追加。控制台刷新在内存预览候选和同目录配对。用户发起的选文成功时追加候选事件，用户加入待办时再写任务事件。
-11. **历史与预算分开计算。** 历史重放负责同日去重、已用分钟、暂存与到期日。排期只依赖本次学习快照，先放入阅读和复习，再按主题选新内容。`StudyBudget` 让候选预选和确认共用剩余分钟与大文档名额，同一文件的题块共用一个名额。FSRS 的移植差异只在 `Scheduling.swift` 校正。
+11. **历史与预算分开计算。** `ReadingPlan` 按日期和论文主笔记重放预留、实际阅读与读完记录，合并日志时保留已发生的阅读。`Learning` 计算已用分钟和复习到期日。候选标星与加入待办共用 `StudyBudget`，同时检查剩余时间、课题论文和大文档名额。同一文件的题块共用大文档名额。FSRS 的移植差异只在 `Scheduling.swift` 校正。
 12. **先选择，再用最新快照确认。** `TodayModel.updateStudy` 在用户操作前读取最新学习状态，读取失败就返回错误。尝试写入后重新加载，即使阅读快照生成失败也能显示已追加的日志。材料请求保留原选项与关联安排，Core 只提交用户勾选的差异。整页阅读与对应复习一起完成时只扣阅读分钟，题块按独立 ID 计时。
 13. **锁住进度文件所在目录。** 原子替换会改变文件描述符对应的对象。投递执行、人工核对与已有 .facet 的实际移动共用同一目录锁。空工作区的移动不会为取锁新建 .facet。稍后读使用文件原位追加和勾选，保留自身的文件锁。
 14. **区分执行结果和回写状态。** `DeliveryOutcome` 只表示产出链接或处理错误。回写本身失败时 `ProcessingResult.Status.check` 可同时带原链接和新错误。保留 processing.json 的可空字段和独立的 finished 标记。
@@ -91,7 +91,7 @@ flowchart LR
 22. **界面一次只发起一个 Agent 任务。** `TodayModel.run` 是当前进程的唯一所有者，完成前不能切换预设。自由会话按请求开始时的工作区、预设、后端和模型保存，投递始终取 records 预设对应的选择。
 23. **在模型中完成状态转换。** 选择预设、重置会话和放弃建议各有一个入口。窗口与侧栏负责传入意图，不能替换运行句柄或直接覆盖学习、投递快照。
 24. **系统日程以单次请求为界。** 一次 Agenda 查询固定当天和权限，视图更新时取消旧请求。提醒建议单独读取最新内容，缺少提醒权限就停止，未授权日历时只标明缺失。草稿与系统写入分离。
-25. **按当下索引核对候选。** 选文先按发起时的初选和路径校验，返回后再按最新计划和进度复核。无有效结果时保留原候选。设备快照写物理路径和理由，对外查询只返回当前范围允许的库 ID 链接。
+25. **按当下索引核对候选。** 程序提供初选、可选文章和直接链接。选文先按发起时的范围校验，返回后再按最新计划、索引和进度复核。关联只接受已选条目或待办的一跳链接，追加配对事件后双方独立排期。无有效结果时保留原候选。设备快照写物理路径和理由，对外查询只返回当前范围允许的库 ID 链接。
 26. **检索随共享缓存更新。** 已打开的 Index 可搜到同一库、同一路径的最新片段。返回的标题必须和命中行属于同一版文档。库集合与权限仍取打开时的范围，目录和链接表随 refresh 更新。
 27. **保留一个评分枚举。** `Scheduling.swift` 是生产代码唯一导入 FSRS 的位置，以 `Learning.Grade` 命名已有的 Rating，保持日志的 1 到 4。App 只决定中文标签，不根据按钮位置推断分数。
 28. **打开时通过只代表当时可编辑。** 保存从磁盘重读清单，用 `Workspace.saveNote` 核对库 ID 与根、权限、内容，再更新文件。App 仅在成功后替换缓冲基准。这里没有对其他编辑器加锁。

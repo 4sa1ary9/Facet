@@ -131,6 +131,12 @@ struct WorkspaceView: View {
         .sheet(item: $today.materials) { request in
             MaterialSheet(request: request, model: today, browser: model)
         }
+        .sheet(item: $today.relatedSource) { source in
+            RelatedTaskSheet(source: source, model: today, browser: model)
+        }
+        .sheet(item: $today.readingProgress) { item in
+            ReadingProgressSheet(item: item, model: today, browser: model)
+        }
         .onAppear(perform: model.start)
         .onDisappear(perform: model.stop)
         .overlay(alignment: .bottom) {
@@ -228,8 +234,15 @@ struct WorkspaceView: View {
             Menu("更多", systemImage: "ellipsis.circle") {
                 if let path = model.readingTarget {
                     FavoriteButton(browser: model, id: path)
-                    Button("加入阅读候选", systemImage: "book") { today.offerReading(path, browser: model) }
-                    Button("关联知识点…", systemImage: "pin") { today.presentMaterial(path, browser: model) }
+                    if let study = today.learning, let task = study.activeTask(for: path) {
+                        if let item = study.reading.first(where: { study.plan.targets[$0.path] == task.path }) {
+                            Button("今天读到这里…", systemImage: "bookmark") { today.readingProgress = item }
+                        }
+                        RelatedTaskButton(source: task, model: today, menu: true)
+                    } else {
+                        Button("加入阅读候选", systemImage: "book") { today.offerReading(path, browser: model) }
+                    }
+                    Button("设为参考资料…", systemImage: "pin") { today.presentMaterial(path, browser: model) }
                     Button("下次学 \(path.prefix { $0 != "/" }) 时读", systemImage: "bookmark") {
                         today.readNext(path, browser: model)
                     }
@@ -338,7 +351,7 @@ private struct NoteList: View {
             Button("在右侧分屏打开", systemImage: "rectangle.split.2x1") { model.openBeside(url) }
             Button("在 Obsidian 中打开", systemImage: "arrow.up.forward.app") { model.openInObsidian(url) }
             Divider()
-            Button("关联知识点…", systemImage: "pin") {
+            Button("设为参考资料…", systemImage: "pin") {
                 today.presentMaterial(library.id + "/" + relative, browser: model)
             }
             Button("复制内部链接", systemImage: "link") { copy("[[@" + library.id + "/" + relative.dropLast(3) + "]]") }

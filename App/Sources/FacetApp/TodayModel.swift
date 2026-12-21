@@ -52,6 +52,8 @@ final class TodayModel {
         didSet { defaults.set(minutes, forKey: "studyMinutes") }
     }
     var materials: MaterialRequest?
+    var relatedSource: StudyLink?
+    var readingProgress: PlannedReading?
     private(set) var presets = [AgentPreset]()
     private(set) var presetID = "ask"
     var draft = ""

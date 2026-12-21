@@ -13,7 +13,7 @@ struct CandidateSection: View {
         let items = study.candidates
         let chosen = model.checkedCandidates
         let compact = items.enumerated().filter { i, item in
-            i < 8 || item.suggestion != nil || item.recommended || chosen.contains(item.id)
+            i < 8 || item.suggestion != nil || item.recommended || chosen.contains(item.id) || study.relatedTasks[item.id]?.isEmpty == false
         }.map(\.element)
         VStack(alignment: .leading, spacing: 10) {
             header
@@ -111,7 +111,7 @@ struct CandidateSection: View {
             }
             .buttonStyle(.borderedProminent).disabled(limit != nil)
         }
-        if let limit { Text(limit).font(.callout).foregroundStyle(.orange) }
+        if let limit { Text(limit).font(.callout).foregroundStyle(chosen.isEmpty ? Color.secondary : .orange) }
     }
 
     private func row(_ item: StudyCandidate) -> some View {
@@ -120,7 +120,7 @@ struct CandidateSection: View {
         let full = item.point?.title ?? paper?.title ?? note?.title ?? item.path
         let title = item.point?.block == nil ? paper?.shortTitle ?? full : full
         let library = note?.library ?? String(item.path.prefix { $0 != "/" })
-        let tag = tag(for: item, library: library)
+        let isPaper = item.point?.block == nil && study.plan.isResearchPaper(item.path)
         let selected = model.checkedCandidates.contains(item.id)
         return HStack(alignment: .firstTextBaseline, spacing: 9) {
             Toggle(title, isOn: Binding(get: { selected }, set: { value in
@@ -136,22 +136,36 @@ struct CandidateSection: View {
                             .multilineTextAlignment(.leading).lineLimit(2)
                     }
                     .buttonStyle(.plain).pointerStyle(.link).help(full + "\n" + item.path).accessibilityLabel(full)
-                    Text(tag.name).font(.caption.weight(.medium)).foregroundStyle(tag.color)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(tag.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 4)).lineLimit(1).layoutPriority(1)
+                    StudyTag(path: item.path, point: item.point, study: study, browser: browser)
                     Spacer(minLength: 0)
                     if item.recommended {
                         Image(systemName: "star.fill").font(.caption).foregroundStyle(.tint)
                             .accessibilityLabel("推荐").help("当前预算内的推荐项")
                     }
-                    Text("\(item.minutes) 分钟").monospacedDigit().font(.callout).foregroundStyle(.secondary).fixedSize()
+                    if isPaper, let article = item.article {
+                        PaperDuration(item: article, minutes: item.minutes, model: model, browser: browser)
+                    } else {
+                        Text("\(item.minutes) 分钟").monospacedDigit().font(.callout).foregroundStyle(.secondary).fixedSize()
+                    }
                     actions(item, library: library)
                 }
+                HStack(spacing: 10) {
+                    if item.article != nil, let minutes = study.plan.lastSession(item.path) {
+                        Label("继续读 · 上次读了 \(minutes) 分钟", systemImage: "bookmark.fill")
+                    } else if item.unfinished {
+                        Text(item.article == nil ? "上次未完成" : "上次未读")
+                    } else if item.point?.due != nil {
+                        Text(item.point?.forgot == true ? "待复习 · 上次忘记" : "待复习")
+                    } else {
+                        Text(item.point == nil ? "待阅读" : "新知识点")
+                    }
+                    RelatedTaskButton(source: study.link(item.path, point: item.point), model: model)
+                }.font(.callout).foregroundStyle(.secondary)
                 if let suggestion = item.suggestion {
                     Text(verbatim: suggestion).lineSpacing(2).font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                } else {
-                    Text(item.article?.reason ?? item.reason).font(.callout).foregroundStyle(.secondary)
+                } else if let article = item.article, !item.unfinished && !study.plan.inProgress(item.path) {
+                    Text(verbatim: article.reason).font(.callout).foregroundStyle(.secondary)
                 }
             }
         }
@@ -160,32 +174,33 @@ struct CandidateSection: View {
                     in: RoundedRectangle(cornerRadius: 9))
     }
 
-    private func tag(for item: StudyCandidate, library: String) -> (name: String, color: Color) {
-        if study.plan.area(of: item.path) == .research { return ("课题", .purple) }
-        if item.point?.career == true { return ("求职", .orange) }
-        let folder = browser.libraries.first { $0.id == library }?.root.lastPathComponent
-        switch (folder ?? library).lowercased() {
-        case "llm", "llms": return ("LLM", .blue)
-        case "agent", "agents": return ("Agent", .teal)
-        case "algorithm", "algorithms": return ("算法", .indigo)
-        case "artificial-intelligence": return ("AI", .blue)
-        default: return (library, .secondary)
-        }
-    }
-
     private func actions(_ item: StudyCandidate, library: String) -> some View {
         Menu("候选操作", systemImage: "ellipsis.circle") {
             Button("加入待办") { addToToday([item]) }
                 .disabled(study.limit(for: [item]) != nil)
+            let peers = Set((study.relatedTasks[item.id] ?? []).map(\.id))
+                .intersection(study.candidates.map(\.id))
+            if !peers.isEmpty {
+                Button("一起勾选关联任务") {
+                    model.checkedCandidates.formUnion(peers.union([item.id]))
+                }
+            }
+            RelatedTaskButton(source: study.link(item.path, point: item.point), model: model, menu: true)
             Divider()
             FavoriteButton(browser: browser, id: item.point?.id ?? item.path)
-            Button("关联知识点…") { model.presentMaterial(item.path, browser: browser) }
+            Button("设为参考资料…") { model.presentMaterial(item.path, browser: browser) }
             if item.suggestion != nil {
                 Button(item.article?.suggested == true && item.article?.automatic != true ? "今天不优先推荐" : "忽略这条推荐") {
                     do {
                         try model.updateStudy(browser.index) { try $0.ignore(item.id) }
                         model.candidateNotice = nil
                     } catch { model.candidateNotice = error.localizedDescription }
+                }
+            }
+            if item.removable {
+                Button("移出候选区") {
+                    do { try model.updateStudy(browser.index) { try $0.removeCandidate(item.id) } }
+                    catch { model.candidateNotice = error.localizedDescription }
                 }
             }
             if let article = item.article, study.plan.items.contains(where: { $0.path == article.path }) {

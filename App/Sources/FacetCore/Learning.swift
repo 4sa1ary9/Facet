@@ -3,9 +3,10 @@ import Foundation
 struct PointEvent: LogEvent {
     enum Kind: String, Codable {
         case learn = "point.learn", review = "point.review", plan = "point.plan"
-        case today = "point.today", backlog = "point.backlog"
+        case today = "point.today", backlog = "point.backlog", remove = "point.remove"
         case candidate = "point.candidate", dismiss = "point.dismiss", ignore = "point.ignore"
         case pin = "point.pin", unpin = "point.unpin", move = "point.move"
+        case relate = "point.relate", separate = "point.separate"
     }
     let type: Kind
     let at: Date
@@ -46,6 +47,7 @@ package struct StudyPoint: Identifiable, Sendable {
 }
 
 package struct Learning: Sendable {
+    let index: Index
     package let day: String
     package let budget: Int
     package private(set) var points = [String: StudyPoint]()
@@ -58,6 +60,8 @@ package struct Learning: Sendable {
     package internal(set) var candidates = [StudyCandidate]()
     package internal(set) var selected = [StudyPoint]()
     package internal(set) var reading = [PlannedReading]()
+    package internal(set) var relatedTasks = [String: [StudyLink]]()
+    var linkChoices = [String: [StudyLink]]()
     package internal(set) var deferred = 0
     package private(set) var spent = 0
     package var planned: Int {
@@ -79,6 +83,7 @@ package struct Learning: Sendable {
     package static let defaultMinutes = 45
 
     package init(_ index: Index, at: Date = .now, minutes: Int = defaultMinutes, preview: Bool = true) throws {
+        self.index = index
         let log = try WorkspaceLog(index.workspace, for: .study, through: at)
         var plan = ReadingPlan(index, events: log.reading)
         plan.matchNewNotes(at: at)
@@ -118,7 +123,8 @@ package struct Learning: Sendable {
             }
         }
         usedLarge = restore(log.points, through: at).intersection(large)
-        schedule(at: at, preview: preview)
+        schedule(preview: preview)
+        if !preview { connectTasks(log.points) }
     }
 
     private mutating func restore(_ log: [PointEvent], through at: Date) -> Set<String> {
@@ -137,6 +143,9 @@ package struct Learning: Sendable {
                 points[id]?.ignored = false
             case .candidate:
                 points[id]?.suggestion = event
+            case .remove:
+                if points[id]?.task?.type == .backlog { points[id]?.task = nil }
+                points[id]?.suggestion = nil
             case .dismiss, .ignore:
                 points[id]?.suggestion = nil
                 let ignored = event.type == .ignore && date == day
@@ -163,7 +172,7 @@ package struct Learning: Sendable {
                     if let previous = reviews[id]?.last, localDay(previous.0) == date { reviews[id]?.removeLast() }
                     reviews[id, default: []].append((event.at, rating))
                 }
-            case .move: continue
+            case .move, .relate, .separate: continue
             }
         }
         for (id, date) in last {
@@ -172,7 +181,7 @@ package struct Learning: Sendable {
             points[id]?.due = max(tomorrow, replay(ratings).map { localDay($0.due) } ?? tomorrow)
             points[id]?.forgot = ratings.last?.1 == .again
         }
-        for item in plan.completed {
+        for item in plan.readingSessions {
             let date = localDay(item.at)
             let path = plan.targets[item.path]
             let page = path.flatMap { target in
@@ -180,7 +189,7 @@ package struct Learning: Sendable {
             }
             if page == nil { readingHistory[date, default: []].insert(item.path) }
             // 两台设备分别记录整页阅读与复习时，只计较高的一次估时。
-            if date == day, item.direct != true, let path {
+            if date == day, let path, item.direct != true || item.minutes != nil {
                 used.insert(path)
                 spent += max(0, (item.minutes ?? 0) - (page.flatMap { charged[$0] } ?? 0))
             }

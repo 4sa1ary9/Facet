@@ -178,7 +178,7 @@ private struct NoteButton: View {
         .contextMenu {
             FavoriteButton(browser: browser, id: note.path)
             Button("加入阅读候选") { today.offerReading(note.path, browser: browser) }
-            Button("关联知识点…") { today.presentMaterial(note.path, browser: browser) }
+            Button("设为参考资料…") { today.presentMaterial(note.path, browser: browser) }
             Button("在右侧分屏打开") { browser.openBeside(note.path) }
         }
     }
@@ -226,6 +226,7 @@ private struct CardButton: View {
             .padding().frame(width: 428)
             .onChange(of: browser.path) { showing = false }
             .onChange(of: today.materials?.id) { showing = false }
+            .onChange(of: today.relatedSource?.id) { showing = false }
             .onChange(of: selected?.id) { if selected == nil { showing = false } }
         }
     }

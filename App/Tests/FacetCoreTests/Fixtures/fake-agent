@@ -44,6 +44,9 @@ case "$prompt" in
     *归档原始资料*) mkdir -p computer-vision/raw/web; echo 新 > computer-vision/raw/web/new.md; echo 索引 >> computer-vision/raw/README.md ;;
 esac
 case "$prompt" in
+    *选文*关联测试*)
+        printf '%s' "$prompt" > selection-input
+        reply='{\"picks\":[{\"path\":\"computer-vision/notes/thin/note.md\",\"reason\":\"读论文方法\"},{\"id\":\"cv-crack:skeleton\",\"relatedTo\":\"computer-vision/notes/thin/note.md\",\"reason\":\"理解骨架化\"},{\"id\":\"llm:wiki/模型 A.md\",\"relatedTo\":\"cv-crack:skeleton\",\"reason\":\"不应递归\"},{\"id\":\"agent:wiki/工具.md\",\"relatedTo\":\"computer-vision/notes/thin/note.md\",\"reason\":\"不存在的关系\"},{\"path\":\"llm/notes/资料.md\",\"reason\":\"不在初选中的内容\"},{\"path\":\"computer-vision/notes/another/note.md\",\"reason\":\"第二篇论文\"}]}' ;;
     *选文*本地初选*课题论文已标记读完*)
         printf '%s' "$prompt" > selection-input
         reply='{\"picks\":[{\"id\":\"llm:wiki/模型 A.md\",\"reason\":\"接着学模型。\"},{\"path\":\"computer-vision/notes/thin/note.md\",\"reason\":\"对照新论文。\"},{\"id\":\"unknown\",\"reason\":\"错误 ID\"}]}' ;;

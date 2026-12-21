@@ -94,7 +94,6 @@ struct PreferenceRow: LabeledContentStyle {
 
 struct AppearancePreferences: View {
     @Binding var style: ReadingStyle
-    private var interface = InterfacePreferences()
     @AppStorage(DefaultsKey.appearance) private var appearance = Appearance.system
     private var themes = ThemeChoice()
 
@@ -112,41 +111,6 @@ struct AppearancePreferences: View {
             preview(themes.$light, dark: false)
             preview(themes.$dark, dark: true)
         }
-        Divider()
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("字体").interfaceFont(.headline)
-                Spacer()
-                let standard = ReadingStyle(lineHeight: style.lineHeight, paragraphSpacing: style.paragraphSpacing, width: style.width)
-                Button("恢复默认字体") {
-                    style = standard
-                    interface.family = ""
-                    interface.size = InterfacePreferences.standardSize
-                }
-                .buttonStyle(.link).interfaceFont(.callout)
-                .disabled(style == standard && interface.isDefault)
-            }
-            HStack {
-                FontPicker(label: "界面字体", family: interface.$family)
-                sizeControl("界面字号", interface.$size, in: 11...17)
-            }
-            HStack {
-                FontPicker(label: "正文字体", family: $style.family)
-                sizeControl("正文字号", $style.size, in: ReadingStyle.sizes)
-            }
-            HStack {
-                FontPicker(label: "代码字体", family: $style.codeFamily, monospaced: true)
-                Text("随正文大小").interfaceFont(.callout).foregroundStyle(.secondary)
-                    .frame(width: 104, alignment: .trailing)
-            }
-        }
-    }
-
-    private func sizeControl(_ label: String, _ size: Binding<Int>, in range: ClosedRange<Int>) -> some View {
-        HStack(spacing: 8) {
-            Text("\(size.wrappedValue) 磅").monospacedDigit()
-            Stepper(label, value: size, in: range).labelsHidden()
-        }.frame(width: 104, alignment: .trailing)
     }
 
     private func preview(_ selection: Binding<NoteTheme>, dark: Bool) -> some View {
@@ -191,8 +155,46 @@ struct AppearancePreferences: View {
     }
 }
 
-struct ReadingPreferences: View {
+struct FontPreferences: View {
     @Binding var style: ReadingStyle
+    private var interface = InterfacePreferences()
+
+    var body: some View {
+        ReadingSample(style: style)
+        SettingsGroup("字体") {
+            HStack {
+                FontPicker(label: "界面字体", family: interface.$family)
+                sizeControl("界面字号", interface.$size, in: 11...17)
+            }
+            HStack {
+                FontPicker(label: "正文字体", family: $style.family)
+                sizeControl("正文字号", $style.size, in: ReadingStyle.sizes)
+            }
+            HStack {
+                FontPicker(label: "代码字体", family: $style.codeFamily, monospaced: true)
+                Text("随正文大小").interfaceFont(.callout).foregroundStyle(.secondary)
+                    .frame(width: 104, alignment: .trailing)
+            }
+        }
+        let standard = ReadingStyle(lineHeight: style.lineHeight, paragraphSpacing: style.paragraphSpacing, width: style.width)
+        Button("恢复默认字体") {
+            style = standard
+            interface.family = ""
+            interface.size = InterfacePreferences.standardSize
+        }
+        .disabled(style == standard && interface.isDefault)
+    }
+
+    private func sizeControl(_ label: String, _ size: Binding<Int>, in range: ClosedRange<Int>) -> some View {
+        HStack(spacing: 8) {
+            Text("\(size.wrappedValue) 磅").monospacedDigit()
+            Stepper(label, value: size, in: range).labelsHidden()
+        }.frame(width: 104, alignment: .trailing)
+    }
+}
+
+private struct ReadingSample: View {
+    let style: ReadingStyle
     private var themes = ThemeChoice()
 
     var body: some View {
@@ -211,6 +213,14 @@ struct ReadingPreferences: View {
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: 104)
         .background(palette.background, in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+struct ReadingPreferences: View {
+    @Binding var style: ReadingStyle
+
+    var body: some View {
+        ReadingSample(style: style)
         SettingsGroup("正文布局") {
             LabeledContent("行距") {
                 Picker("行距", selection: $style.lineHeight) {

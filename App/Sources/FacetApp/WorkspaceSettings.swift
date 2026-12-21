@@ -2,7 +2,7 @@ import EventKit
 import FacetCore
 import SwiftUI
 
-struct LibrarySettings: View {
+struct WorkspacePreferences: View {
     let browser: BrowserModel
 
     var body: some View {
@@ -26,6 +26,13 @@ struct LibrarySettings: View {
             }
             if let message = browser.message { Text(message).foregroundStyle(.secondary).textSelection(.enabled) }
         }
+    }
+}
+
+struct LibrarySettings: View {
+    let browser: BrowserModel
+
+    var body: some View {
         SettingsGroup("已加载的知识库（\(browser.libraries.count)）") {
             ForEach(browser.libraries, id: \.id) { library in
                 HStack {
@@ -46,7 +53,7 @@ struct StudySettings: View {
     @AppStorage(DefaultsKey.historyDays) private var days = 0
 
     var body: some View {
-        SettingsGroup("每日学习") {
+        SettingsGroup("时间与记录") {
             HStack {
                 Text("时间预算")
                 Spacer()
@@ -71,7 +78,7 @@ struct StudySettings: View {
                         .foregroundStyle(.secondary).textSelection(.enabled)
                 }
             }
-            Text("按各库 facet.yaml 的 study_area 分组。可以在「知识库」中定位配置文件。")
+            Text("按各库 facet.yaml 的 study_area 分组。可以在「笔记与知识库 → 知识库目录」中定位配置文件。")
                 .interfaceFont(.callout).foregroundStyle(.secondary)
         }
     }
@@ -79,16 +86,23 @@ struct StudySettings: View {
 
 struct AgentSettings: View {
     let model: TodayModel
-    @State private var reloadMessage: String?
 
     var body: some View {
-        let folder = model.root.appendingPathComponent(".facet/presets")
-        SettingsGroup("Agent 与模型") {
+        SettingsGroup("模型选择") {
             LabeledContent("默认 Agent") { AgentChoice(model: model, preset: model.preset) }
             Text("跟随预设时，各任务使用自己的 Agent。指定模型 ID 后，所有使用该 Agent 的预设都会生效。")
                 .interfaceFont(.callout).foregroundStyle(.secondary)
         }
-        SettingsGroup("任务预设") {
+    }
+}
+
+struct PresetSettings: View {
+    let model: TodayModel
+    @State private var reloadMessage: String?
+
+    var body: some View {
+        let folder = model.root.appendingPathComponent(".facet/presets")
+        SettingsGroup(nil) {
             HStack {
                 FileLocation(label: "预设目录", url: folder)
                 Button("重新加载") { reloadMessage = model.loadPresets() ?? "已重新加载预设。" }.disabled(model.busy)
@@ -150,23 +164,37 @@ struct DeliverySettings: View {
     }
 }
 
-struct IntegrationSettings: View {
-    let browser: BrowserModel
-    @State private var scope = ""
+struct PermissionSettings: View {
     @State private var eventAccess = EKEventStore.authorizationStatus(for: .event)
     @State private var reminderAccess = EKEventStore.authorizationStatus(for: .reminder)
 
     var body: some View {
-        SettingsGroup("系统权限") {
+        SettingsGroup("日历与提醒事项") {
             permission("日历", eventAccess, pane: "Calendars")
             permission("提醒事项", reminderAccess, pane: "Reminders")
-            Text("首次授权请在控制台点按「允许访问」。在通用设置中可以隐藏日程和提醒事项。")
+            Text("首次授权请在控制台点按「允许访问」。在「通用 → 启动与控制台」中可以隐藏日程和提醒事项。")
                 .interfaceFont(.callout).foregroundStyle(.secondary)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             eventAccess = EKEventStore.authorizationStatus(for: .event)
             reminderAccess = EKEventStore.authorizationStatus(for: .reminder)
         }
+    }
+
+    private func permission(_ name: String, _ status: EKAuthorizationStatus, pane: String) -> some View {
+        LabeledContent(name) {
+            Text(status == .fullAccess ? "已授权" : status == .notDetermined ? "未请求" : "无完整访问权限")
+                .foregroundStyle(.secondary)
+            Link("系统设置…", destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)")!)
+        }
+    }
+}
+
+struct MCPSettings: View {
+    let browser: BrowserModel
+    @State private var scope = ""
+
+    var body: some View {
         SettingsGroup("只读 MCP 服务") {
             let scopes = browser.libraries.map(\.id) + (browser.index?.workspace.scopes.keys.sorted() ?? [])
             if let first = scopes.first {
@@ -192,14 +220,6 @@ struct IntegrationSettings: View {
                 Text("在 MCP 客户端中配置此服务。切换范围只更新上方示例。")
                     .interfaceFont(.callout).foregroundStyle(.secondary)
             } else { Text("加载知识库后可以选择检索范围。") }
-        }
-    }
-
-    private func permission(_ name: String, _ status: EKAuthorizationStatus, pane: String) -> some View {
-        LabeledContent(name) {
-            Text(status == .fullAccess ? "已授权" : status == .notDetermined ? "未请求" : "无完整访问权限")
-                .foregroundStyle(.secondary)
-            Link("系统设置…", destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)")!)
         }
     }
 }

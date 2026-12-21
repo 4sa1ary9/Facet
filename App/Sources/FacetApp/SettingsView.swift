@@ -1,42 +1,47 @@
 import FacetCore
 import SwiftUI
 
-private enum SettingsPage: String, CaseIterable {
-    case general = "通用", appearance = "外观", interface = "界面", editor = "编辑与链接", reading = "阅读排版"
-    case library = "知识库", study = "学习", agent = "Agent", delivery = "投递与处理"
-    case integrations = "系统集成", shortcuts = "快捷键", about = "关于"
+private enum SettingsSection: String, CaseIterable {
+    case all = "全部设置", general = "通用", appearance = "外观", notes = "笔记与知识库"
+    case learning = "学习与 Agent", services = "投递与集成"
 
     var symbol: String {
         switch self {
+        case .all: "square.grid.2x2"
         case .general: "gearshape"
         case .appearance: "paintpalette"
-        case .interface: "sidebar.left"
-        case .editor: "square.and.pencil"
-        case .reading: "text.alignleft"
-        case .library: "books.vertical"
-        case .study: "graduationcap"
-        case .agent: "bubble.left.and.bubble.right"
-        case .delivery: "tray.and.arrow.down"
-        case .integrations: "puzzlepiece.extension"
-        case .shortcuts: "keyboard"
-        case .about: "info.circle"
+        case .notes: "books.vertical"
+        case .learning: "graduationcap"
+        case .services: "puzzlepiece.extension"
         }
     }
+}
 
-    var keywords: String {
+private enum SettingsPage: String, CaseIterable {
+    case startup = "启动与控制台", shortcuts = "快捷键", about = "关于 Facet"
+    case theme = "主题", fonts = "字体与字号", interface = "侧栏与工具栏", reading = "阅读排版"
+    case editor = "编辑与链接", workspace = "工作区与索引", library = "知识库目录"
+    case study = "每日学习", agent = "Agent 与模型", presets = "任务预设"
+    case delivery = "Clewline 投递", permissions = "系统权限", mcp = "MCP 服务"
+
+    var info: (section: SettingsSection, symbol: String, subtitle: String, keywords: String) {
         switch self {
-        case .general: "启动时打开 登录时打开 开机自启 上次阅读的笔记 控制台 最近打开 显示日程和提醒事项 日历"
-        case .appearance: "界面模式 跟随系统 浅色主题 深色主题 字体 字号 界面字体 正文字体 代码字体 等宽字体 font"
-        case .interface: "显示侧栏 侧栏宽度 边栏 笔记名称 文件名 笔记标题 PDF 配图 自定义工具栏"
-        case .editor: "默认文档模式 源码 实时预览 阅读 编辑器 属性 frontmatter 拼写检查 文本替换 新建笔记位置 文件夹 双向链接 自动补全 wikilink"
-        case .reading: "行距 行高 段间距 正文宽度 列宽 窄 随窗口"
-        case .library: "工作区 路径 清单 配置 文件 目录 索引 刷新 链接 断链 workspace.json facet.yaml"
-        case .study: "每天 分钟 时间预算 学习记录 知识点 课题 个人积累 复习"
-        case .agent: "模型 ID 预设 权限 工具 提示词 Claude Code Codex Antigravity OpenCode"
-        case .delivery: "Clewline 记录库 自动处理到期投递 队列 稍后读 记忆 Agent 模型"
-        case .integrations: "控制台 日程 日历 提醒事项 权限 MCP 检索范围 CLI 命令行"
-        case .shortcuts: "键盘 命令 快速打开 搜索 查找 大纲 反向链接 标签页 保存 前进 后退 放大 缩小"
-        case .about: "Facet 版本 应用位置"
+        case .startup: (.general, "power", "登录时打开、启动页面、日程和最近打开的笔记", "开机自启 上次阅读的笔记 控制台 显示日程和提醒事项 日历")
+        case .shortcuts: (.general, "keyboard", "按命令或按键查找默认快捷键", "键盘 快速打开 搜索 查找 大纲 反向链接 标签页 保存 前进 后退 放大 缩小")
+        case .about: (.general, "info.circle", "版本、应用位置和本机数据", "工作区 应用数据")
+        case .theme: (.appearance, "circle.lefthalf.filled", "界面模式、浅色主题和深色主题", "跟随系统 配色")
+        case .fonts: (.appearance, "textformat.size", "界面、正文和代码的字体与大小", "界面字体 正文字体 代码字体 等宽字体 界面字号 正文字号 font")
+        case .interface: (.appearance, "sidebar.left", "笔记名称、PDF 配图和工作台布局", "显示侧栏 侧栏宽度 边栏 文件名 笔记标题 自定义工具栏 界面")
+        case .reading: (.appearance, "text.alignleft", "行距、段间距和正文宽度", "行高 列宽 窄 随窗口")
+        case .editor: (.notes, "square.and.pencil", "默认文档模式、输入辅助和新建笔记位置", "源码 实时预览 阅读 编辑器 属性 frontmatter 拼写检查 文本替换 文件夹 双向链接 自动补全 wikilink")
+        case .workspace: (.notes, "externaldrive", "工作区清单、刷新索引和检查链接", "路径 目录 配置 断链 workspace.json")
+        case .library: (.notes, "folder", "查看各库的文件位置和配置文件", "路径 清单 facet.yaml")
+        case .study: (.learning, "clock", "时间预算、学习记录和推荐范围", "每天 分钟 知识点 课题 个人积累 复习")
+        case .agent: (.learning, "bubble.left.and.bubble.right", "默认 Agent 和模型 ID", "Claude Code Codex Antigravity OpenCode")
+        case .presets: (.learning, "list.bullet.rectangle", "查看任务的权限、工具和提示词", "模型 范围 只读 重新加载")
+        case .delivery: (.services, "tray.and.arrow.down", "自动处理到期投递、队列和处理状态", "投递与处理 记录库 稍后读 记忆 Agent 模型")
+        case .permissions: (.services, "hand.raised", "日历和提醒事项的访问权限", "系统集成 控制台 日程 授权")
+        case .mcp: (.services, "terminal", "选择检索范围并复制只读服务配置", "系统集成 CLI 命令行")
         }
     }
 }
@@ -44,78 +49,140 @@ private enum SettingsPage: String, CaseIterable {
 struct SettingsView: View {
     @Bindable var browser: BrowserModel
     let today: TodayModel
-    @State private var page = SettingsPage.general
+    @State private var section = SettingsSection.all
+    @State private var page: SettingsPage?
     @State private var query = ""
+    @FocusState private var searching: Bool
+
+    private var terms: [Substring] { query.split(whereSeparator: \.isWhitespace) }
+    private var title: String { terms.isEmpty ? section.rawValue : "搜索结果" }
 
     private var results: [SettingsPage] {
-        let terms = query.split(whereSeparator: \.isWhitespace)
-        return SettingsPage.allCases.filter { item in
-            let searchable = item.rawValue + " " + item.keywords
-            return terms.allSatisfy { searchable.localizedStandardContains(String($0)) }
+        let words = terms
+        return SettingsPage.allCases.filter { page in
+            let info = page.info
+            if words.isEmpty { return section == .all || section == info.section }
+            let text = [info.section.rawValue, page.rawValue, info.subtitle, info.keywords].joined(separator: " ")
+            return words.allSatisfy { text.localizedStandardContains(String($0)) }
         }
     }
 
     var body: some View {
-        let pages = results
-        let active = pages.contains(page) ? page : pages.first
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("搜索设置", text: $query).textFieldStyle(.plain)
+                    TextField("搜索设置", text: $query).textFieldStyle(.plain).focused($searching)
+                        .onSubmit { if !terms.isEmpty { open(results.first) } }
                     if !query.isEmpty {
                         Button("清除搜索", systemImage: "xmark.circle.fill") { query = "" }
                             .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
                     }
                 }
                 .padding(8).background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8)).padding(12)
-                List(selection: Binding(get: { active }, set: { if let value = $0 { page = value } })) {
-                    ForEach(pages, id: \.self) { item in
-                        if item == .library || item == .integrations, pages.count == SettingsPage.allCases.count {
-                            Divider().selectionDisabled().accessibilityHidden(true)
-                        }
-                        Label(item.rawValue, systemImage: item.symbol).interfaceFont(.body)
-                            .lineLimit(1).padding(.vertical, 3).tag(item)
+                List(SettingsSection.allCases, id: \.self, selection: Binding(
+                    get: { terms.isEmpty ? section : nil },
+                    set: { value in
+                        guard let value else { return }
+                        query = ""
+                        section = value
+                        page = nil
                     }
+                )) { item in
+                    Label(item.rawValue, systemImage: item.symbol).interfaceFont(.body)
+                        .lineLimit(1).padding(.vertical, 5).tag(item)
                 }
                 .listStyle(.sidebar)
             }
             .frame(width: 196).background(.regularMaterial)
             Divider()
-            if let active {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-                        Text(active.rawValue).interfaceFont(.title2).fontWeight(.semibold).accessibilityAddTraits(.isHeader)
-                        detail(active)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 10) {
+                    if page != nil {
+                        Button("返回" + title, systemImage: "chevron.left") { page = nil }
+                            .labelStyle(.iconOnly).buttonStyle(.borderless)
+                            .keyboardShortcut("[", modifiers: .command).help("返回" + title + " (⌘[)")
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 32).padding(.vertical, 26)
-                    .labeledContentStyle(PreferenceRow()).toggleStyle(.switch)
-                }.id(active)
-            } else {
-                ContentUnavailableView("未找到相关设置", systemImage: "magnifyingglass")
+                    Text(page?.rawValue ?? title).interfaceFont(.title2).fontWeight(.semibold)
+                        .accessibilityAddTraits(.isHeader)
+                    if let page {
+                        Spacer()
+                        Text(page.info.section.rawValue).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 30).padding(.top, 24).padding(.bottom, 18)
+                // 进入详情时保留原列表，返回时仍在打开条目的位置。
+                ZStack {
+                    overview.id(section).id(query)
+                        .opacity(page == nil ? 1 : 0)
+                        .disabled(page != nil).accessibilityHidden(page != nil)
+                    if let page {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 22) { detail(page) }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 30).padding(.bottom, 26)
+                                .labeledContentStyle(PreferenceRow()).toggleStyle(.switch)
+                        }
+                    }
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .interfaceFont(.body)
         .frame(width: 816, height: 596)
+        .onChange(of: query) { page = nil }
+    }
+
+    private func open(_ item: SettingsPage?) {
+        guard let item else { return }
+        searching = false
+        page = item
+    }
+
+    @ViewBuilder private var overview: some View {
+        let matches = results
+        if matches.isEmpty {
+            ContentUnavailableView("未找到相关设置", systemImage: "magnifyingglass")
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    ForEach(SettingsSection.allCases.dropFirst(), id: \.self) { group in
+                        let items = matches.filter { $0.info.section == group }
+                        if !items.isEmpty {
+                            SettingsGroup(group == section && terms.isEmpty ? nil : group.rawValue, padding: 0) {
+                                ForEach(items, id: \.self) { item in
+                                    if item != items.first { Divider().padding(.leading, 48) }
+                                    SettingsLink(item: item) { open(item) }
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 30).padding(.bottom, 26)
+            }
+        }
     }
 
     @ViewBuilder private func detail(_ page: SettingsPage) -> some View {
         switch page {
-        case .general:
+        case .startup:
             SettingsGroup("启动") { GeneralPreferences() }
             DashboardSettings()
-        case .appearance: AppearancePreferences(style: $browser.reading)
+        case .theme: AppearancePreferences(style: $browser.reading)
+        case .fonts: FontPreferences(style: $browser.reading)
         case .interface:
             SidebarSettings()
             ToolbarSettings(browser: browser)
         case .editor: EditorSettings(browser: browser)
         case .reading: ReadingPreferences(style: $browser.reading)
+        case .workspace: WorkspacePreferences(browser: browser)
         case .library: LibrarySettings(browser: browser)
         case .study: StudySettings(browser: browser, model: today)
         case .agent: AgentSettings(model: today)
+        case .presets: PresetSettings(model: today)
         case .delivery: DeliverySettings(browser: browser, model: today)
-        case .integrations: IntegrationSettings(browser: browser)
+        case .permissions: PermissionSettings()
+        case .mcp: MCPSettings(browser: browser)
         case .shortcuts: ShortcutSettings()
         case .about:
             HStack(spacing: 14) {
@@ -136,21 +203,50 @@ struct SettingsView: View {
     }
 }
 
+private struct SettingsLink: View {
+    let item: SettingsPage
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: item.info.symbol).frame(width: 20).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.rawValue).fontWeight(.medium)
+                    Text(item.info.subtitle).interfaceFont(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").interfaceFont(.caption).fontWeight(.semibold)
+                    .foregroundStyle(.tertiary).accessibilityHidden(true)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            .contentShape(Rectangle())
+            .background(.primary.opacity(hovered ? 0.045 : 0))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+    }
+}
+
 struct SettingsGroup<Content: View>: View {
-    let title: String
+    let title: String?
+    let padding: CGFloat
     let content: Content
 
-    init(_ title: String, @ViewBuilder content: () -> Content) {
+    init(_ title: String?, padding: CGFloat = 16, @ViewBuilder content: () -> Content) {
         self.title = title
+        self.padding = padding
         self.content = content()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text(title).interfaceFont(.headline).accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 16) { content }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-                .background(.background, in: RoundedRectangle(cornerRadius: 10))
+            if let title { Text(title).interfaceFont(.headline).accessibilityAddTraits(.isHeader) }
+            VStack(alignment: .leading, spacing: padding) { content }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(padding)
+                .background(.background).clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.separator.opacity(0.4)) }
         }
     }

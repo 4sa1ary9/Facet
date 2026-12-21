@@ -38,6 +38,21 @@ struct IndexTests {
         }
     }
 
+    @Test func markdownModes() {
+        let state = EditorState("# 标题\n**重点** [[笔记]]\n\n| A | B |\n| --- | --- |\n| 1 | 2 |", selection: .cursor(0))
+        let live = RenderPlanner.plan(state)
+        let source = RenderPlanner.plan(state, mode: .source)
+        let preview = RenderPlanner.plan(state, mode: .preview)
+        #expect(live.style(at: 0).hidden == .margin(visible: true))
+        #expect(source.style(at: 0).hidden == nil)
+        #expect(source.widgets.isEmpty)
+        #expect(preview.style(at: 0).hidden == .margin(visible: false))
+        #expect(preview.widgets.count == 2)
+        let inside = EditorState(doc: state.doc, selection: .cursor(14))
+        #expect(RenderPlanner.plan(inside, mode: .preview).widgets.count == 2)
+        #expect(RenderPlanner.plan(inside).widgets.count == 1)
+    }
+
     @Test func editableFrontmatter() {
         let source = "---\ntitle: \"CAPE\"\ntags:\n  - 图像\nrelated: \"[[示例]]\"\n---\n\n```yaml\ntitle: example\n```"
         let state = EditorState(source, selection: .cursor(source.utf16.count))
@@ -493,5 +508,31 @@ struct IndexTests {
             #expect(Set(results.prefix(3).map(\.path)).count == 2)
             #expect(try index.search("video", path: "wiki/Video.md").count == 3)
         }
+    }
+}
+
+extension IndexTests {
+    @Test func complexPaperMarkupPreservesSource() throws {
+        let table = #"""
+        | 公式 | 引用 |
+        | --- | --- |
+        | $x_i^2 + \alpha$ | [[论文#结论\|出处]] |
+        | `$x$` | ![[附件.pdf#page=2\|300]] |
+        """#
+        let source = "> [!info]\n> 内容\n\n> [!warning]- 注意\n> 证据\n\n" + table + "\n"
+        let state = EditorState(source)
+        let plan = RenderPlanner.plan(state, mode: .preview)
+        #expect(plan.lines[0].calloutTitle && plan.lines[1].calloutEnd)
+        #expect(plan.lines[3].callout == "warning" && plan.lines[4].calloutEnd)
+        let parsed = try #require(ParsedTable.parse(table))
+        #expect(CellMarkdown.parse(parsed.rows[0][0]) == [.math(#"x_i^2 + \alpha"#)])
+        #expect(CellMarkdown.parse(parsed.rows[1][0]) == [
+            .element(tag: .code, className: "cm-inline-code", href: nil, wikiTarget: nil, children: [.text("$x$")])
+        ])
+        #expect(CellMarkdown.parse(parsed.rows[1][1]) == [.image(target: "附件.pdf#page=2", wiki: true, width: 300, alt: "附件.pdf#page=2")])
+        var grid = try #require(TableGrid(markdown: table))
+        grid.setCell(1, 0, editable: "$y_i^2$")
+        #expect(grid.markdown == table.replacing(#"$x_i^2 + \alpha$"#, with: "$y_i^2$"))
+        #expect(state.doc.string == source)
     }
 }

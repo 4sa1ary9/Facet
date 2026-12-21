@@ -74,6 +74,7 @@ public indirect enum CellInline: Hashable {
     public enum Tag: String, Hashable { case strong, em, code, s, span }
     case text(String)
     case lineBreak
+    case math(String)
     case image(target: String, wiki: Bool, width: Int?, alt: String)
     case element(tag: Tag, className: String?, href: String?, wikiTarget: String?, children: [CellInline])
 }
@@ -194,6 +195,9 @@ public enum CellMarkdown {
             case "StrongEmphasis": return el(.strong, children(n))
             case "Emphasis": return el(.em, children(n))
             case "Strikethrough": return el(.s, children(n))
+            case "Math":
+                guard let formula = n.children.first(where: { $0.name == "MathFormula" }) else { return [.text(slice(n.from, n.to))] }
+                return [.math(slice(formula.from, formula.to).replacingOccurrences(of: "\\|", with: "|"))]
             case "InlineCode": return el(.code, children(n), cls: "cm-inline-code")
             case "Link", "Autolink": return link(n)
             case "URL":

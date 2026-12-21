@@ -1,13 +1,14 @@
 import AppKit
 import FloCore
 import ImageIO
+import PDFKit
 
 /// A resolved image: CSS treats bitmap pixels as CSS px, so sizes are in
 /// pixels (not NSImage points, which follow DPI metadata).
 final class LoadedImage {
     let url: URL
     let pixelSize: CGSize
-    /// Set for PDFs: drawn as a one-page card (first page + page count + Quick Look).
+    /// Set for PDFs: drawn as a one-page card (selected page + page count + Quick Look).
     let pdfPageCount: Int?
     private var _image: NSImage?
     init(url: URL, pixelSize: CGSize, pdfPageCount: Int? = nil) { self.url = url; self.pixelSize = pixelSize; self.pdfPageCount = pdfPageCount }
@@ -18,7 +19,13 @@ final class LoadedImage {
             let side = max(pixelSize.width, pixelSize.height) * min(1, 1600 / max(pixelSize.width, 1))
             let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                            kCGImageSourceThumbnailMaxPixelSize: Int(side.rounded(.up))] as CFDictionary
-            if !isPDF, let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+            if isPDF {
+                let number = WikiLinks.pdfPage(in: url.absoluteString) ?? 1
+                let file = URL(fileURLWithPath: url.path)
+                guard let page = PDFDocument(url: file)?.page(at: number - 1) else { return nil }
+                let scale = min(2, 1600 / max(pixelSize.width, pixelSize.height))
+                _image = page.thumbnail(of: CGSize(width: pixelSize.width * scale, height: pixelSize.height * scale), for: .cropBox)
+            } else if let src = CGImageSourceCreateWithURL(url as CFURL, nil),
                let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, options) {
                 _image = NSImage(cgImage: cg, size: pixelSize)
             } else {
@@ -40,20 +47,23 @@ final class ImageStore {
 
     func invalidate() { cache.removeAll() }
 
-    func load(absolutePath: String) -> LoadedImage? {
-        if let hit = cache[absolutePath] { return hit }
+    func load(absolutePath: String, pageNumber: Int = 1) -> LoadedImage? {
+        let key = "\(pageNumber):" + absolutePath
+        if let hit = cache[key] { return hit }
         var result: LoadedImage? = nil
         let url = URL(fileURLWithPath: absolutePath)
         if url.pathExtension.lowercased() == "pdf" {
-            // first page, sized in points (= CSS px); NSImage draws that page as vectors
-            if let doc = CGPDFDocument(url as CFURL), doc.numberOfPages > 0, let page = doc.page(at: 1) {
+            if let doc = CGPDFDocument(url as CFURL), pageNumber > 0, pageNumber <= doc.numberOfPages,
+               let page = doc.page(at: pageNumber) {
                 var box = page.getBoxRect(.cropBox)
                 if page.rotationAngle % 180 != 0 { box.size = CGSize(width: box.height, height: box.width) }
                 if box.width > 0, box.height > 0 {
-                    result = LoadedImage(url: url, pixelSize: box.size, pdfPageCount: doc.numberOfPages)
+                    var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+                    components?.fragment = "page=\(pageNumber)"
+                    result = LoadedImage(url: components?.url ?? url, pixelSize: box.size, pdfPageCount: doc.numberOfPages)
                 }
             }
-            cache[absolutePath] = result
+            cache[key] = result
             return result
         }
         if let src = CGImageSourceCreateWithURL(url as CFURL, nil),
@@ -67,13 +77,13 @@ final class ImageStore {
             // SVG and friends: intrinsic size in CSS px = points
             result = LoadedImage(url: url, pixelSize: img.size)
         }
-        cache[absolutePath] = result
+        cache[key] = result
         return result
     }
 
     /// `![alt](src)`
     func resolve(markdownSource src: String) -> LoadedImage? {
-        if let resolvePath { return resolvePath(.href(src)).flatMap { load(absolutePath: $0.path) } }
+        if let resolvePath { return resolvePath(.href(src)).flatMap { load(absolutePath: $0.path, pageNumber: WikiLinks.pdfPage(in: src) ?? 1) } }
         guard let doc = documentPath else { return nil }
         if src.hasPrefix("http://") || src.hasPrefix("https://") || src.hasPrefix("data:") { return nil }
         let path = LinkPaths.resolveImagePath(src, markdownDir: LinkPaths.getParentDir(doc))
@@ -82,7 +92,7 @@ final class ImageStore {
 
     /// `![[target]]`
     func resolve(embed target: String) -> LoadedImage? {
-        if let resolvePath { return resolvePath(.wiki(target)).flatMap { load(absolutePath: $0.path) } }
+        if let resolvePath { return resolvePath(.wiki(target)).flatMap { load(absolutePath: $0.path, pageNumber: WikiLinks.pdfPage(in: target) ?? 1) } }
         let fm = FileManager.default
         let path = WikiLinkResolver.resolveImage(target, workspaceRoot: workspaceRoot, currentFilePath: documentPath,
                                                  fileExists: { fm.fileExists(atPath: $0) },
@@ -113,7 +123,7 @@ extension WidgetBox {
     }
 }
 
-/// Rendered PDFs: the first page on a white card, a page count, and a Quick Look button. The geometry is
+/// Rendered PDFs: the selected page on a white card, a page count, and a Quick Look button. The geometry is
 /// shared by drawing and hit-testing, so the button's clickable area is always exactly what is drawn.
 enum PDFCard {
     static let defaultWidth: CGFloat = 360
@@ -148,7 +158,7 @@ enum PDFCard {
     }
 
     /// Page count (bottom-left) and the icon-only Quick Look button (bottom-right), shown on hover.
-    static func drawControls(pages: Int, in rect: CGRect) {
+    static func drawControls(page: Int, pages: Int, in rect: CGRect) {
         let ink = NSColor(white: 0.18, alpha: 1)
         let chip = { (r: CGRect) in
             NSGraphicsContext.saveGraphicsState()
@@ -166,7 +176,7 @@ enum PDFCard {
         // page count, bottom-left
         if pages > 1 {
             let attrs: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: ink]
-            let label = L("%d pages", pages) as NSString
+            let label = "\(page) / \(pages)" as NSString
             let size = label.size(withAttributes: attrs)
             let r = CGRect(x: rect.minX + inset, y: rect.maxY - inset - buttonHeight, width: ceil(size.width) + 18, height: buttonHeight)
             if r.maxX < quickLookRect(in: rect).minX - 6 {

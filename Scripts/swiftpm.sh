@@ -30,9 +30,9 @@ case $command in
             esac
         done
         check_imports App/Sources/FacetCLI 6 Foundation FacetCore ArgumentParser MCP
-        check_imports App/Sources/FacetApp 6 Foundation Observation SwiftUI AppKit CoreServices EventKit ServiceManagement FacetCore FloCore FloKit
+        check_imports App/Sources/FacetApp 6 Foundation Observation SwiftUI AppKit PDFKit CoreServices EventKit ServiceManagement FacetCore FloCore FloKit
         check_imports App/Vendor/flo-state/Sources/FloCore 5 Foundation JavaScriptCore
-        check_imports App/Vendor/flo-state/Sources/FloKit 5 Foundation AppKit Quartz WebKit ImageIO UniformTypeIdentifiers CoreText FloCore
+        check_imports App/Vendor/flo-state/Sources/FloKit 5 Foundation AppKit Quartz PDFKit WebKit ImageIO UniformTypeIdentifiers CoreText FloCore
         if [[ "$sdk" == /Library/Developer/CommandLineTools/* ]]; then
             args+=(--disable-sandbox -Xswiftc -load-plugin-library -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib)
         fi

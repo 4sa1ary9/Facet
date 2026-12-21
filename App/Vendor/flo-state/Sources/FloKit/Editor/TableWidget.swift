@@ -53,6 +53,7 @@ final class TableLayout {
     static let obliqueKey = NSAttributedString.Key("flo.table.oblique")
     static let emojiKey = NSAttributedString.Key("flo.table.emoji")
 
+    static let mathKey = NSAttributedString.Key("flo.table.math")
     static let imageKey = NSAttributedString.Key("flo.table.image")
     static let advanceKey = NSAttributedString.Key(kCTRunDelegateAttributeName as String)
 
@@ -112,6 +113,14 @@ final class TableLayout {
                 switch n {
                 case .text(let t): append(t, c)
                 case .lineBreak: append("\n", c)
+                case .math(let formula):
+                    let key = AttributeApplier.mathKey(formula: formula, display: false, theme: theme)
+                    guard let math = MainActor.assumeIsolated({ MathRenderer.shared.result(key) }) else {
+                        append("$\(formula)$", c)
+                        continue
+                    }
+                    append("\u{FFFC}", c)
+                    out.addAttributes([mathKey: math, advanceKey: advance(math.width)], range: NSRange(location: out.length - 1, length: 1))
                 case .image(let target, let wiki, let width, let alt):
                     var link = c
                     if wiki { link.wiki = target } else { link.href = target }
@@ -193,6 +202,10 @@ final class TableLayout {
         // with a fixed line-height only elements' primary fonts count, not fallback (emoji) fonts
         if range.length > 0 {
             s.enumerateAttributes(in: range) { attrs, _, _ in
+                if let math = attrs[mathKey] as? MathRenderer.Result {
+                    above = max(above, math.baseline)
+                    below = max(below, math.lineHeight - math.baseline)
+                }
                 if let picture = attrs[imageKey] as? Picture { above = max(above, ceil(picture.size.height)) }
                 if attrs[emojiKey] == nil, let f = attrs[.font] as? NSFont { add(f) }
             }
@@ -468,6 +481,13 @@ final class TableLayout {
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         for run in (CTLineGetGlyphRuns(l.line) as? [CTRun]) ?? [] {
             let attrs = CTRunGetAttributes(run) as NSDictionary
+            if let math = attrs[Self.mathKey] as? MathRenderer.Result {
+                let left = x + offset(CTRunGetStringRange(run).location - base)
+                let rect = CGRect(x: left - math.pad, y: baseline - math.baseline - math.pad,
+                                  width: math.width + 2 * math.pad, height: math.lineHeight + 2 * math.pad)
+                math.image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                continue
+            }
             if let picture = attrs[Self.imageKey] as? Picture {
                 let left = x + offset(CTRunGetStringRange(run).location - base)
                 let rect = CGRect(x: left, y: baseline - picture.size.height, width: picture.size.width, height: picture.size.height)
@@ -513,6 +533,10 @@ final class TableLayout {
 /// Table layouts keyed by source + available width (theme changes recreate the applier).
 final class TableCache {
     private var cache: [String: TableLayout] = [:]
+    func invalidate(source: String) {
+        cache = cache.filter { !$0.key.hasSuffix("|" + source) }
+    }
+
     func layout(source: String, theme: EditorTheme, available: CGFloat, images: ImageStore) -> TableLayout? {
         let key = "\(available)|\(source)"
         if let hit = cache[key] { return hit }

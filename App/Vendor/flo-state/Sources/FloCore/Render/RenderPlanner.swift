@@ -5,6 +5,8 @@ import Foundation
 /// heading-decorations.ts, list/index.ts decorations, hide/*.ts rules,
 /// blockQuote.ts, codeFenceExtension.ts and the fold widgets.
 public enum RenderPlanner {
+    public enum Mode: Sendable { case live, source, preview }
+
     public struct Settings {
         public var headingSpaceBefore: Double = 0
         public var headingSpaceAfter: Double = 8
@@ -16,8 +18,8 @@ public enum RenderPlanner {
 
     /// `markdownTables`: start offsets of tables shown as markdown source; every other table is
     /// the table editor (rendered whatever the selection).
-    public static func plan(_ state: EditorState, markdownTables: Set<Int> = []) -> RenderPlan {
-        var p = Planner(state: state, from: 0, to: state.doc.length)
+    public static func plan(_ state: EditorState, markdownTables: Set<Int> = [], mode: Mode = .live) -> RenderPlan {
+        var p = Planner(state: state, from: 0, to: state.doc.length, mode: mode)
         p.markdownTables = markdownTables
         p.run()
         return p.finish()
@@ -26,8 +28,8 @@ public enum RenderPlanner {
     /// Plan only [from, to) — both at line starts (or doc end) on top-level
     /// block boundaries, where planning is independent of the rest. Runs and
     /// widgets use document positions; `lines` holds the region's lines only.
-    public static func plan(_ state: EditorState, from: Int, to: Int, markdownTables: Set<Int> = []) -> RenderPlan {
-        var p = Planner(state: state, from: from, to: to)
+    public static func plan(_ state: EditorState, from: Int, to: Int, markdownTables: Set<Int> = [], mode: Mode = .live) -> RenderPlan {
+        var p = Planner(state: state, from: from, to: to, mode: mode)
         p.markdownTables = markdownTables
         p.run()
         return p.finish()
@@ -62,7 +64,10 @@ struct Planner {
     /// Line numbers touched by any selection range.
     let selectionLines: [(Int, Int)]
 
-    init(state: EditorState, from: Int, to: Int) {
+    let mode: RenderPlanner.Mode
+
+    init(state: EditorState, from: Int, to: Int, mode: RenderPlanner.Mode) {
+        self.mode = mode
         self.state = state
         doc = state.doc
         tree = state.tree
@@ -71,7 +76,7 @@ struct Planner {
         lastLine = to >= doc.length ? doc.lines : max(firstLine, doc.lineAt(to).number - (doc.lineAt(to).from == to ? 1 : 0))
         styles = Window(base: from, items: Array(repeating: CharStyle(), count: max(0, to - from)), fallback: CharStyle())
         lines = Window(base: firstLine - 1, items: Array(repeating: LineStyle(), count: lastLine - firstLine + 1), fallback: LineStyle())
-        selectionLines = state.selection.ranges.map { (state.doc.lineAt($0.from).number, state.doc.lineAt($0.to).number) }
+        selectionLines = mode == .preview ? [] : state.selection.ranges.map { (state.doc.lineAt($0.from).number, state.doc.lineAt($0.to).number) }
     }
 
     // MARK: helpers
@@ -83,7 +88,7 @@ struct Planner {
     }
 
     func selectionTouches(_ from: Int, _ to: Int) -> Bool {
-        state.selection.ranges.contains { $0.from <= to && $0.to >= from }
+        mode != .preview && state.selection.ranges.contains { $0.from <= to && $0.to >= from }
     }
 
     mutating func apply(_ from: Int, _ to: Int, _ f: (inout CharStyle) -> Void) {
@@ -111,6 +116,8 @@ struct Planner {
     mutating func run() {
         highlight()
         nestedHighlight()
+        guard mode != .source else { return }
+        if mode == .preview { markdownTables.removeAll() }
         headingsAndLines()
         listDecorations()
         hideRules()
@@ -339,15 +346,23 @@ struct Planner {
                 let first = doc.lineAt(n.from).number, last = doc.lineAt(n.to).number
                 for l in first...last { lines[l - 1].blockquoteDepth += 1 }
                 let header = doc.line(first)
-                if let match = header.text.firstMatch(of: #/^>\s*\[!([a-zA-Z-]+)\]\s+(?=\S)/#) {
+                if let match = header.text.firstMatch(of: #/^ {0,3}>\s*\[!([a-zA-Z-]+)\][+-]?(?:\s+|$)/#) {
                     let kind = match.1.lowercased()
                     for l in first...last { lines[l - 1].callout = kind }
                     lines[last - 1].calloutEnd = true
                     if !selectionSharesLine(header.from, header.to) {
                         lines[first - 1].calloutTitle = true
                         let title = header.from + match.0.utf16.count
-                        apply(header.from, title) { $0.hidden = .removed }
-                        apply(title, header.to) { $0.weight = 600; $0.color = .primary }
+                        if title < header.to {
+                            apply(header.from, title) { $0.hidden = .removed }
+                            apply(title, header.to) { $0.weight = 600; $0.color = .primary }
+                        } else {
+                            let start = header.from + match.1.startIndex.utf16Offset(in: header.text)
+                            let end = start + match.1.utf16.count
+                            apply(header.from, start) { $0.hidden = .removed }
+                            apply(start, end) { $0.weight = 600; $0.color = .primary }
+                            apply(end, header.to) { $0.hidden = .removed }
+                        }
                     }
                 }
             }
@@ -597,7 +612,7 @@ struct Planner {
             if code.contains(start) { continue }
             // inside a block widget (rendered table): the widget owns the text
             if blocks.contains(where: { $0.from <= start && end <= $0.to }) { continue }
-            let cursorInside = state.selection.ranges.contains {
+            let cursorInside = mode != .preview && state.selection.ranges.contains {
                 $0.empty ? ($0.head > start && $0.head < end) : ($0.from >= start && $0.to <= end)
             }
             if cursorInside {

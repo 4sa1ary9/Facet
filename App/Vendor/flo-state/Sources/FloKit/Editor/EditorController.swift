@@ -34,7 +34,22 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         set { applier.images.resolvePath = newValue }
     }
 
-    @MainActor public var editingTableCell: Bool { textView.window?.firstResponder is CellEditor }
+    @MainActor public var editingTableCell: Bool {
+        guard let cell = textView.window?.firstResponder as? CellEditor else { return false }
+        return cell.isDescendant(of: scrollView)
+    }
+
+    @MainActor package func setMode(_ mode: RenderPlanner.Mode) {
+        guard mode != planCache.mode else { return }
+        commitTableCell()
+        let anchor = scrollAnchor()
+        planCache.mode = mode
+        if mode == .source { folds.removeAll() }
+        render(force: true)
+        layoutColumn()
+        if let anchor { restoreScrollAnchor(anchor) }
+        refreshViewport()
+    }
 
     @MainActor package func commitTableCell() {
         if editingTableCell { textView.window?.makeFirstResponder(textView) }
@@ -159,9 +174,10 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
     /// (parse, plan, signatures, apply) seconds per render when PERF_TRACE is set
     public var perfLog: [(Double, Double, Double, Double)] = []
 
-    public init(theme: EditorTheme = EditorTheme()) {
+    public init(theme: EditorTheme = EditorTheme(), isExcerpt: Bool = false) {
+        self.isExcerpt = isExcerpt
         self.theme = theme
-        applier = AttributeApplier(theme: theme, gutter: 48)
+        applier = AttributeApplier(theme: theme, gutter: isExcerpt ? 12 : 48)
         session = EditorSession(state: EditorState(""))
         textView = FloTextView(usingTextLayoutManager: true)
         scrollView = NSScrollView()
@@ -221,6 +237,8 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
     /// width is applied once, when the slide ends.
     public static var holdsColumnWidth = false
 
+    private let isExcerpt: Bool
+
     public func layoutColumn() {
         let oldInset = textView.textContainerInset, oldW = textView.textContainer?.size.width
         var anchor: (offset: Int, dy: CGFloat)?
@@ -230,7 +248,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
             if imageOverlay.hit != nil, oldInset != textView.textContainerInset || oldW != textView.textContainer?.size.width { imageOverlay.show(nil) }
         }
         let w = scrollView.contentSize.width
-        let sidePad = min(64, max(24, 0.04 * (scrollView.window?.frame.width ?? w)))
+        let sidePad = isExcerpt ? 12 : min(64, max(48, 0.04 * w))
         var textW = max(100, min(theme.maxTextWidth, w - 2 * sidePad))
         if Self.holdsColumnWidth, let held = oldW, held > applier.gutter { textW = held - applier.gutter }
         let left = (w - textW) / 2 - applier.gutter
@@ -260,7 +278,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         let minSize = NSSize(width: w, height: scrollView.contentSize.height)
         if textView.minSize != minSize { textView.minSize = minSize }
         // bottom padding 40vh
-        let bottom = 0.4 * (scrollView.window?.frame.height ?? 800)
+        let bottom = isExcerpt ? 4 : 0.4 * (scrollView.window?.frame.height ?? 800)
         if textView.bottomPadding != bottom { textView.bottomPadding = bottom }
     }
 
@@ -1022,7 +1040,7 @@ public final class FloTextView: NSTextView {
            c.toggleCheckbox(at: convert(event.locationInWindow, from: nil)) { return }
         if let c = controller, !event.modifierFlags.contains(.shift),
            let pdf = c.pdfQuickLookURL(at: convert(event.locationInWindow, from: nil)) {
-            c.previewPDF(pdf)
+            c.openImageFile(pdf)
             return
         }
         if let c = controller, let line = chevronLine(at: convert(event.locationInWindow, from: nil)) {
@@ -1244,7 +1262,7 @@ public final class FloTextView: NSTextView {
 
     /// Bottom of the laid-out text in view coordinates (never an estimate
     /// smaller than what is actually laid out).
-    func contentHeight() -> CGFloat? {
+    package func contentHeight() -> CGFloat? {
         guard let tlm = textLayoutManager else { return nil }
         var lastMaxY: CGFloat = 0
         tlm.enumerateTextLayoutFragments(from: tlm.documentRange.endLocation, options: [.reverse]) { f in

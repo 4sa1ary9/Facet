@@ -45,6 +45,14 @@ package enum WikiLinks {
         return fallback
     }
 
+    package static func pdfPage(in target: String) -> Int? {
+        guard let fragment = target.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).dropFirst().first else { return nil }
+        for field in fragment.split(separator: "&") where field.hasPrefix("page=") {
+            return Int(field.dropFirst(5))
+        }
+        return nil
+    }
+
     static func imageEmbedTarget(_ raw: String) -> String? {
         let (target, _) = splitAlias(raw.trimmingCharacters(in: .whitespacesAndNewlines))
         let path = unescape(target).prefix { $0 != "#" }

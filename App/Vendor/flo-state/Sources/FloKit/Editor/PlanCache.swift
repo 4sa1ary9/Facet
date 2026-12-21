@@ -10,6 +10,7 @@ final class PlanCache {
     private var last: EditorState?
     /// Set to force the next update to plan the whole document.
     var invalidated = false
+    var mode = RenderPlanner.Mode.live
 
     struct Update {
         let plan: RenderPlan
@@ -36,14 +37,14 @@ final class PlanCache {
         fullReason = nil
         guard !invalidated, let old = plan, let prev = last, prev.markdown == state.markdown else {
             fullReason = "no previous plan"
-            let p = RenderPlanner.plan(state, markdownTables: markdownTables)
+            let p = RenderPlanner.plan(state, markdownTables: markdownTables, mode: mode)
             plan = p
             return Update(plan: p, dirtyLines: nil, lineShift: nil,
                           change: last.flatMap { Self.diff($0.doc.units, state.doc.units) })
         }
         let doc = state.doc
         let change = Self.diff(prev.doc.units, doc.units)
-        if change == nil && prev.selection == state.selection { return Update(plan: old, dirtyLines: [], lineShift: nil) }
+        if change == nil && (mode != .live || prev.selection == state.selection) { return Update(plan: old, dirtyLines: [], lineShift: nil) }
         let delta = change.map { $0.bNew - $0.bOld } ?? 0
         func mapPos(_ p: Int) -> Int {
             guard let c = change else { return p }
@@ -99,7 +100,7 @@ final class PlanCache {
         // A change must sit inside one region (the splice maps old->new around it).
         if let c = change, !merged.contains(where: { $0.0 <= c.a && $0.1 >= c.bNew }) {
             fullReason = "change outside regions \(merged) change \(c)"
-            let p = RenderPlanner.plan(state, markdownTables: markdownTables)
+            let p = RenderPlanner.plan(state, markdownTables: markdownTables, mode: mode)
             plan = p
             return Update(plan: p, dirtyLines: nil, lineShift: nil, change: change)
         }
@@ -153,7 +154,7 @@ final class PlanCache {
         }
         for (rs, re) in merged {
             keep(cursor, rs)
-            let p = RenderPlanner.plan(state, from: rs, to: re, markdownTables: markdownTables)
+            let p = RenderPlanner.plan(state, from: rs, to: re, markdownTables: markdownTables, mode: mode)
             for r in p.runs { appendRun(&runs, r) }
             let firstLine = doc.lineAt(rs).number - 1
             lines.append(contentsOf: p.lines)
@@ -168,13 +169,13 @@ final class PlanCache {
         guard lines.count == doc.lines else {
             // should not happen; stay correct
             fullReason = "line count \(lines.count) != \(doc.lines) regions=\(merged) change=\(String(describing: change)) oldLen=\(prev.doc.length) newLen=\(doc.length) text=\(doc.string.suffix(40).debugDescription)"
-            let p = RenderPlanner.plan(state, markdownTables: markdownTables)
+            let p = RenderPlanner.plan(state, markdownTables: markdownTables, mode: mode)
             plan = p
             return Update(plan: p, dirtyLines: nil, lineShift: nil, change: change)
         }
         let p = RenderPlan(runs: runs, lines: lines, widgets: widgets, lineNumbersWithRevealedHash: hashes)
         plan = p
-        if Self.verify { Self.check(p, against: RenderPlanner.plan(state, markdownTables: markdownTables), state: state, regions: merged) }
+        if Self.verify { Self.check(p, against: RenderPlanner.plan(state, markdownTables: markdownTables, mode: mode), state: state, regions: merged) }
         var shiftInfo: (Int, Int, Int, Int, Int)? = nil
         if let c = change {
             let oldFirst = oldDoc.lineAt(c.a).number - 1

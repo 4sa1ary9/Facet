@@ -183,8 +183,9 @@ final class ImageResizeOverlay: NSView {
         // PDF cards: their page count and Quick Look button appear while hovered (here, not in the text:
         // a text layout fragment isn't repainted by a hover redraw)
         if previewWidth == nil, let url = hit?.url, url.pathExtension.lowercased() == "pdf",
-           let pages = controller?.applier.images.load(absolutePath: url.path)?.pdfPageCount {
-            PDFCard.drawControls(pages: pages, in: shown)
+           let page = WikiLinks.pdfPage(in: url.absoluteString),
+           let pages = controller?.applier.images.load(absolutePath: url.path, pageNumber: page)?.pdfPageCount {
+            PDFCard.drawControls(page: page, pages: pages, in: shown)
         }
         let h = NSBezierPath(roundedRect: handleRect, xRadius: 3, yRadius: 3)
         NSColor.white.setFill(); h.fill()

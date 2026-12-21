@@ -84,6 +84,11 @@ extension EditorController {
             switch w.kind {
             case .math(let formula, _):
                 if let formulas, !formulas.contains(formula) { continue }
+            case .table(let source):
+                guard source.contains("$"), let formulas,
+                      formulas.contains(where: { source.contains($0) || source.replacingOccurrences(of: "\\|", with: "|").contains($0) })
+                else { continue }
+                applier.tables.invalidate(source: source)
             case .mermaid, .htmlBlock:
                 if formulas != nil { continue }
             default: continue

@@ -171,6 +171,10 @@ final class AttributeApplier {
     /// KaTeX render key: the widget inherits the line's font size and colour.
     func mathKey(_ w: Widget, plan: RenderPlan, index: Int) -> MathRenderer.Key? {
         guard case .math(let formula, let display) = w.kind else { return nil }
+        return Self.mathKey(formula: formula, display: display, theme: theme)
+    }
+
+    static func mathKey(formula: String, display: Bool, theme: EditorTheme) -> MathRenderer.Key {
         // widgets sit outside the highlight marks: the line's own font (body size, text colour), even in headings
         let size = theme.baseSize
         let color = theme.textColor
@@ -390,9 +394,9 @@ final class AttributeApplier {
                         box.caption = (text, ceil(bounds.height))
                     }
                 } else {
-                    let raw = String(utf16CodeUnits: Array(state_units[w.from..<w.to]), count: w.to - w.from)
-                    box = WidgetBox(w, width: (raw as NSString).size(withAttributes: [.font: font]).width)
-                    box.placeholder = raw
+                    let label = "附件 · " + (display as NSString).lastPathComponent
+                    box = WidgetBox(w, width: (label as NSString).size(withAttributes: [.font: font]).width)
+                    box.placeholder = label
                     storage.addAttribute(.kern, value: box.width, range: NSRange(location: w.from, length: 1))
                 }
                 storage.addAttribute(.floWidget, value: box, range: NSRange(location: w.from, length: 1))

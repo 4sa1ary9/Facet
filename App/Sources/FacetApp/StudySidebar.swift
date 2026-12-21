@@ -197,7 +197,7 @@ private struct CardButton: View {
             if point.block == nil && browser.favorites.contains(point.path) {
                 Button("移出置顶笔记") { browser.toggleFavorite(point.path) }
             }
-            Button("打开笔记") { browser.open(point.path, line: point.line) }
+            Button("打开笔记") { browser.resume(point.path, line: point.line) }
         }
         .popover(isPresented: $showing, arrowEdge: .trailing) {
             let selected = today.learning?.selected.first { $0.id == point.id }

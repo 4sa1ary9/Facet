@@ -21,6 +21,8 @@ struct ReadingPlanTests {
             try plan.offer(article, at: start + 2)
             try study(3).generate([StudyTask.readingID(article)], at: start + 3)
             let ready = try study(4)
+            #expect(throws: FacetError.self) { try ready.offerReading(model, next: true, at: start + 4) }
+            #expect(throws: FacetError.self) { try ready.offerReading(article, next: true, at: start + 4) }
             #expect(ready.documentStatus(page) == .unplanned)
             #expect(throws: FacetError.self) { try ready.finishDocument(model, status: .unplanned, at: start + 4) }
             try ready.finishDocument(page, status: .unplanned, at: start + 4)
@@ -522,6 +524,7 @@ struct ReadingPlanTests {
             let article = try #require(box.candidates.first { $0.article?.path == main })
             try box.generate([article.id], at: start + 1)
             let study = try Learning(index, at: start + 1, preview: false)
+            #expect(throws: FacetError.self) { try study.offerReading(path, next: true, at: start + 2) }
             try study.confirm(study.material(path, finish: true), chosen: [], at: start + 2)
             plan = try ReadingPlan(index)
             #expect(plan.selection([.init(path: original, reason: "重复")], day: study.day).accepted.isEmpty)

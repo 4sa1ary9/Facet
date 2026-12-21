@@ -135,7 +135,7 @@ struct ReadingSection: View {
                         ForEach((study.history[date] ?? []).sorted(), id: \.self) { id in
                             if let point = study.points[id] {
                                 HStack {
-                                    Button(point.title) { browser.open(point.path, line: point.line) }
+                                    Button(point.title) { browser.resume(point.path, line: point.line) }
                                         .buttonStyle(.borderless).pointerStyle(.link)
                                     if point.block == nil, let minutes = study.actualMinutes(on: date, path: point.path) {
                                         Text("\(minutes) 分钟").foregroundStyle(.secondary)
@@ -406,8 +406,7 @@ struct StudyRow: View {
     }
 
     private func open() {
-        if let point = task.point { browser.open(point.path, line: point.line) }
-        else { browser.resume(task.path) }
+        browser.resume(task.path, line: task.point?.line)
     }
 
     private func enterStudy() {

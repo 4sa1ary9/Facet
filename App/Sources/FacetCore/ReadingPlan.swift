@@ -229,7 +229,7 @@ package struct ReadingPlan: Sendable {
                         actualMinutes: actualMinutes, direct: true)], points: points)
     }
 
-    package mutating func offer(_ path: String, at: Date = .now) throws {
+    mutating func offer(_ path: String, at: Date = .now) throws {
         let physical = try file(for: path)
         let day = localDay(at)
         guard latest[physical]?.excludesRecommendation(on: day) != true else {
@@ -238,7 +238,7 @@ package struct ReadingPlan: Sendable {
         try save([PlannedReading(at: at, path: physical, day: day, reason: "手动选读", action: .add)])
     }
 
-    package mutating func readNext(_ path: String, at: Date = .now) throws {
+    mutating func readNext(_ path: String, at: Date = .now) throws {
         let physical = try file(for: path)
         let day = localDay(Calendar.current.date(byAdding: .day, value: 1, to: at)!)
         try save([PlannedReading(at: at, path: physical, day: day, reason: "下次学习时再读", action: .next)])

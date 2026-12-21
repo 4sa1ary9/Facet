@@ -267,26 +267,10 @@ extension TodayModel {
         try change(current)
     }
 
-    func offerReading(_ path: String, browser: BrowserModel) {
+    func offerReading(_ path: String, browser: BrowserModel, next: Bool = false) {
         do {
-            try updateStudy(browser.index) { study in
-                guard !study.selected.contains(where: { $0.block == nil && $0.path == study.plan.canonical(path) }) else {
-                    throw FacetError("该概念页已在今日待办中。")
-                }
-                var plan = study.plan
-                try plan.offer(path)
-            }
-            browser.message = "已加入控制台的阅读候选。"
-        } catch { browser.message = error.localizedDescription }
-    }
-
-    func readNext(_ path: String, browser: BrowserModel) {
-        do {
-            try updateStudy(browser.index) { study in
-                var plan = study.plan
-                try plan.readNext(path)
-            }
-            browser.message = "下次学习 \(path.prefix { $0 != "/" }) 时，这篇文章会出现在候选区。"
+            try updateStudy(browser.index) { try $0.offerReading(path, next: next) }
+            browser.message = next ? "下次学习 \(path.prefix { $0 != "/" }) 时，这篇文章会出现在候选区。" : "已加入控制台的阅读候选。"
         } catch { browser.message = error.localizedDescription }
     }
 

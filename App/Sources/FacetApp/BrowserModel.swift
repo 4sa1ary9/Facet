@@ -174,16 +174,20 @@ final class BrowserModel {
         defaults.set(readingLines, forKey: readingKey)
     }
 
-    func resume(_ path: String) {
+    func resume(_ path: String, line: Int? = nil) {
+        if let line {
+            open(path, line: line)
+            return
+        }
         if let tab = documents.first(where: { $0.path == path && $0.pdf == nil }) {
             showDocument(tab)
             return
         }
         guard open(path), let line = readingLines[path] else { return }
         // 首次从首页打开时，等窗口结束布局再定位，避免初始滚动覆盖阅读位置。
-        DispatchQueue.main.async {
-            guard self.path == path else { return }
-            self.editor.revealLine(line)
+        DispatchQueue.main.async { [active] in
+            guard self.active === active else { return }
+            active.editor.revealLine(line)
         }
     }
     private(set) var notes = [String: LinkDestination]()

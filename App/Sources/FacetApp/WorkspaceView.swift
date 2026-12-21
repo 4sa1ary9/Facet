@@ -306,7 +306,7 @@ struct WorkspaceView: View {
                     Button("设为参考资料…", systemImage: "pin") { today.presentMaterial(path, browser: model) }
                     if assignment == nil {
                         Button("下次学 \(path.prefix { $0 != "/" }) 时读", systemImage: "bookmark") {
-                            today.readNext(path, browser: model)
+                            today.offerReading(path, browser: model, next: true)
                         }
                     }
                     if let study = today.learning, assignment?.point?.due != nil {

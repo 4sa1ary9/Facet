@@ -129,8 +129,7 @@ struct CandidateSection: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Button {
-                        if let point = item.point { browser.open(point.path, line: point.line) }
-                        else { browser.resume(item.path) }
+                        browser.resume(item.path, line: item.point?.line)
                     } label: {
                         Text(verbatim: title).fontWeight(.semibold).foregroundStyle(.tint)
                             .multilineTextAlignment(.leading).lineLimit(2)

@@ -113,10 +113,7 @@ struct WorkspaceTests {
         #expect(throws: FacetError.self) {
             try model.updateStudy(nil) { _ in Issue.record("索引未就绪时不应写入") }
         }
-        try model.updateStudy(index) { study in
-            var plan = study.plan
-            try plan.readNext(path)
-        }
+        try model.updateStudy(index) { try $0.offerReading(path, next: true) }
         let item = try #require(model.plan?.items.first)
         let broken = root.appendingPathComponent(".facet/log/2026-01/broken.jsonl")
         try fm.createDirectory(at: broken.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -308,6 +305,7 @@ extension WorkspaceTests {
         }
         let files = ["甲", "乙", "丙", "丁"].map { wiki.appendingPathComponent($0 + ".md") }
         for file in files { try Data(file.lastPathComponent.utf8).write(to: file) }
+        try Data("标题\n题块 ^q".utf8).write(to: files[1])
         let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
         browser.refresh()
         while browser.refreshing { await Task.yield() }
@@ -337,6 +335,10 @@ extension WorkspaceTests {
         browser.showDashboard(browser.library)
         browser.resume("a/wiki/乙.md")
         #expect(browser.left === home.current && browser.right?.file == files[1])
+        browser.resume("a/wiki/乙.md", line: 1)
+        #expect(browser.editor.textView.selectedRange().location == 3)
+        browser.resume("a/wiki/乙.md")
+        #expect(browser.editor.textView.selectedRange().location == 3)
         browser.activate(right)
         browser.activate(home.current)
         browser.activate(left)

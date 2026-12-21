@@ -387,6 +387,15 @@ extension Learning {
         }
     }
 
+    package func offerReading(_ path: String, next: Bool = false, at: Date = .now) throws {
+        guard day == localDay(at), scheduledTask(for: path) == nil else {
+            throw FacetError("今日待办已变化，请刷新。")
+        }
+        var plan = plan
+        if next { try plan.readNext(path, at: at) }
+        else { try plan.offer(path, at: at) }
+    }
+
     package func returnToCandidates(_ task: StudyTask, at: Date = .now) throws {
         guard day == localDay(at), let current = today.first(where: { $0.matchesAssignment(task) }) else {
             throw FacetError("今日待办已变化，请刷新。")

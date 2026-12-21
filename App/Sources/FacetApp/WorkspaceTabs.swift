@@ -2,7 +2,27 @@ import enum FloCore.RenderPlanner
 import FloKit
 import SwiftUI
 
+// 标题栏与正文由不同的 SwiftUI 根视图托管，标签的位置要经窗口换算到工作区。
+struct TabAnchor: NSViewRepresentable {
+    private let view = NSView()
+
+    func makeNSView(context: Context) -> NSView { view }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    func inWorkspace(_ point: CGPoint) -> CGPoint? {
+        guard let window = view.window else { return nil }
+        let position = view.convert(CGPoint(x: point.x, y: view.bounds.height - point.y), to: nil)
+        return CGPoint(x: position.x, y: window.contentLayoutRect.maxY - position.y)
+    }
+}
+
 extension WorkspaceView {
+    private var compactToolbar: Bool { windowWidth < 760 }
+
+    private func needsHeader(_ tab: WorkspaceDocument) -> Bool {
+        compactToolbar || model.companion != nil || tab.conflict || tab.pdf != nil || model.paper(for: tab) != nil
+    }
+
     var tabBar: some View {
         HStack(spacing: 8) {
             ScrollViewReader { reader in
@@ -11,18 +31,23 @@ extension WorkspaceView {
                         ForEach(model.tabs) { tab in label(tab) }
                     }
                 }
-                .scrollIndicators(.hidden)
+                .scrollIndicators(.never)
                 .onChange(of: model.active.id, initial: true) { reader.scrollTo(model.activeTab.id) }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in reader.scrollTo(model.activeTab.id) }
+            }
+            if model.isNote, !needsHeader(model.active) {
+                completion(model.active)
             }
             Button("新建笔记", systemImage: "plus", action: model.newNote)
                 .labelStyle(.iconOnly).disabled(model.newNoteFolder == nil).help("新建笔记 (⌘T)")
             if model.isNote {
-                Picker("文档模式", selection: Binding(get: { model.active.mode }, set: model.active.setMode)) {
+                let mode = Picker("文档模式", selection: Binding(get: { model.active.mode }, set: model.active.setMode)) {
                     Text("源码").tag(RenderPlanner.Mode.source)
                     Text("实时").tag(RenderPlanner.Mode.live)
                     Text("阅读").tag(RenderPlanner.Mode.preview)
-                }.labelsHidden().pickerStyle(.segmented).fixedSize().controlSize(.small)
+                }.labelsHidden().fixedSize().controlSize(.small)
                     .help("源码编辑、实时预览或只读阅读")
+                if compactToolbar { mode.pickerStyle(.menu) } else { mode.pickerStyle(.segmented) }
             }
             if model.companion != nil {
                 Button("合并分屏", systemImage: "rectangle") { model.unsplit() }
@@ -34,6 +59,10 @@ extension WorkspaceView {
             }
         }
         .buttonStyle(.borderless)
+        // 居中的标签区两侧各留 190 pt，容纳窗口按钮和默认工具。
+        .frame(width: max(250, windowWidth - 380), height: 32)
+        .background(tabAnchor)
+        .coordinateSpace(name: "tabs")
     }
 
     var panes: some View {
@@ -41,10 +70,10 @@ extension WorkspaceView {
             pane(model.left)
             if let right = model.right { pane(right) }
         }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("tabs")) } action: { contentFrame = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("workspace")) } action: { contentFrame = $0 }
         .overlay {
-            if let drag, contentFrame.contains(drag) {
-                let right = drag.x >= contentFrame.midX
+            if let drag, let point = tabAnchor.inWorkspace(drag), contentFrame.contains(point) {
+                let right = point.x >= contentFrame.midX
                 Text(right ? "在右侧分屏" : "在左侧分屏")
                     .interfaceFont(.headline).padding(12).background(.regularMaterial, in: Capsule())
                     .frame(width: contentFrame.width / 2 - 16, height: contentFrame.height - 16)
@@ -109,10 +138,9 @@ extension WorkspaceView {
                 if model.tabs.count > 1 { point = value.location }
             }
             .onEnded { value in
-                let point = value.location
-                if contentFrame.contains(point) {
+                if let point = tabAnchor.inWorkspace(value.location), contentFrame.contains(point) {
                     model.split(tab, onRight: point.x >= contentFrame.midX)
-                } else if let target = model.tabs.first(where: { tabFrames[$0.id]?.contains(point) == true }) {
+                } else if let target = model.tabs.first(where: { tabFrames[$0.id]?.contains(value.location) == true }) {
                     model.move(group, to: target)
                 }
             })
@@ -132,7 +160,8 @@ extension WorkspaceView {
     }
 
     @ViewBuilder var paperSwitcher: some View {
-        if let id = paperMenu, let frame = tabFrames[id], let group = model.tabs.first(where: { $0.id == id }),
+        if let id = paperMenu, let frame = tabFrames[id], let origin = tabAnchor.inWorkspace(frame.origin),
+           let group = model.tabs.first(where: { $0.id == id }),
            let paper = model.paper(for: group.current), !model.agentPage, model.picker == nil, drag == nil {
             GeometryReader { window in
                 let width: CGFloat = paper.pdfs.count > 1 ? 252 : 184
@@ -144,10 +173,55 @@ extension WorkspaceView {
                         if inside { hoveredTab = id }
                         else if hoveredTab == id { hoveredTab = nil }
                     }
-                    .frame(maxHeight: min(296, window.size.height - frame.maxY - 8), alignment: .top)
-                    .offset(x: min(max(6, frame.midX - width / 2), window.size.width - width - 6), y: frame.maxY)
+                    .frame(maxHeight: min(296, window.size.height - 8), alignment: .top)
+                    .offset(x: min(max(6, origin.x + (frame.width - width) / 2), window.size.width - width - 6))
             }
         }
+    }
+
+    @ViewBuilder private func completion(_ tab: WorkspaceDocument) -> some View {
+        if let path = model.readingTarget(for: tab), let study = today.learning {
+            DocumentCompletion(path: path, study: study, model: today, browser: model)
+                .labelStyle(.titleAndIcon).controlSize(.small)
+        }
+    }
+
+    private func documentHeader(_ tab: WorkspaceDocument) -> some View {
+        HStack {
+            Text(tab.path ?? "").lineLimit(1).truncationMode(.middle)
+            Spacer()
+            if tab.conflict {
+                Label("保存冲突", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                Button("另存副本…") { model.saveCopy(tab) }.controlSize(.small)
+            } else if tab.modified { Text("未保存") }
+            if let pdf = tab.pdf {
+                let sources = model.paperChoices(for: tab)
+                if sources.count > 1 {
+                    Menu(model.paper(for: tab) == nil ? "选择论文" : "关联论文") {
+                        ForEach(sources, id: \.path) { paper in
+                            let duplicate = sources.contains { $0.path != paper.path && $0.title == paper.title }
+                            let title = duplicate ? "\(paper.title) · \(paper.path)" : paper.title
+                            Button {
+                                model.focus(tab)
+                                tab.paperPath = paper.path
+                            } label: {
+                                if tab.paperPath == paper.path { Label(title, systemImage: "checkmark") }
+                                else { Text(title) }
+                            }
+                        }
+                    }.fixedSize().controlSize(.small)
+                }
+                Stepper("第 \(tab.page) / \(pdf.pageCount) 页", value: Binding(get: { tab.page }, set: { tab.page = $0 }),
+                        in: 1...pdf.pageCount).fixedSize().controlSize(.small)
+            } else if !tab.editable { Text("只读") }
+            if let paper = model.paper(for: tab), paper.original != nil || paper.understanding != nil || !paper.pdfs.isEmpty {
+                PaperComparison(paper: paper, tab: tab, model: model)
+            }
+            completion(tab)
+        }
+        .interfaceFont(.callout).foregroundStyle(.secondary)
+        .padding(.horizontal, 20)
+        .workspaceHeader()
     }
 
     private func pane(_ tab: WorkspaceDocument) -> some View {
@@ -155,44 +229,7 @@ extension WorkspaceView {
             if tab.file == nil {
                 TodayView(model: today, browser: model)
             } else {
-                HStack {
-                    Text(tab.path ?? "").lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    if tab.conflict {
-                        Label("保存冲突", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                        Button("另存副本…") { model.saveCopy(tab) }.controlSize(.small)
-                    } else if tab.modified { Text("未保存") }
-                    if let pdf = tab.pdf {
-                        let sources = model.paperChoices(for: tab)
-                        if sources.count > 1 {
-                            Menu(model.paper(for: tab) == nil ? "选择论文" : "关联论文") {
-                                ForEach(sources, id: \.path) { paper in
-                                    let duplicate = sources.contains { $0.path != paper.path && $0.title == paper.title }
-                                    let title = duplicate ? "\(paper.title) · \(paper.path)" : paper.title
-                                    Button {
-                                        model.focus(tab)
-                                        tab.paperPath = paper.path
-                                    } label: {
-                                        if tab.paperPath == paper.path { Label(title, systemImage: "checkmark") }
-                                        else { Text(title) }
-                                    }
-                                }
-                            }.fixedSize().controlSize(.small)
-                        }
-                        Stepper("第 \(tab.page) / \(pdf.pageCount) 页", value: Binding(get: { tab.page }, set: { tab.page = $0 }),
-                                in: 1...pdf.pageCount).fixedSize().controlSize(.small)
-                    } else if !tab.editable { Text("只读") }
-                    if let paper = model.paper(for: tab), paper.original != nil || paper.understanding != nil || !paper.pdfs.isEmpty {
-                        PaperComparison(paper: paper, tab: tab, model: model)
-                    }
-                    if let path = model.readingTarget(for: tab), let study = today.learning {
-                        DocumentCompletion(path: path, study: study, model: today, browser: model)
-                            .controlSize(.small)
-                    }
-                }
-                .interfaceFont(.callout).foregroundStyle(.secondary)
-                .padding(.horizontal, 20)
-                .workspaceHeader()
+                if needsHeader(tab) { documentHeader(tab) }
                 if let pdf = tab.pdf {
                     PaperPDF(document: pdf, tab: tab)
                 } else {

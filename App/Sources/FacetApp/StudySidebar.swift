@@ -86,12 +86,8 @@ struct StudySidebar: View {
 
     var body: some View {
         let career = browser.section == .career
-        VStack(spacing: 3) {
-            if browser.focusOnly {
-                Button("打开控制台", systemImage: "rectangle.grid.2x2") { browser.showDashboard(browser.library) }
-                    .buttonStyle(.borderless).pointerStyle(.link)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
+        if !browser.focusOnly {
+            VStack(spacing: 6) {
                 TextField(career ? "公司、JD 或题目" : "搜索标题、库或分类", text: $query)
                     .textFieldStyle(.roundedBorder)
                 if career, let notes = today.learning?.careerNotes, !notes.isEmpty {
@@ -100,10 +96,8 @@ struct StudySidebar: View {
                         ForEach(notes, id: \.self) { path in Text(browser.notes[path]?.title ?? path).tag(path) }
                     }.labelsHidden().controlSize(.small)
                 }
-            }
+            }.padding(.horizontal, 12).padding(.vertical, 8)
         }
-        .padding(.horizontal, 12)
-        .workspaceHeader()
         List {
             FocusItems(browser: browser, today: today)
             if browser.focusOnly {

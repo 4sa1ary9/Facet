@@ -7,6 +7,8 @@ struct WorkspaceView: View {
     @Bindable var today: TodayModel
     var themes = ThemeChoice()
     @GestureState var drag: CGPoint?
+    @State var tabAnchor = TabAnchor()
+    @State var windowWidth: CGFloat = 0
     @State var tabFrames = [UUID: CGRect]()
     @State var contentFrame = CGRect.zero
     @State var hoveredTab: UUID?
@@ -22,14 +24,13 @@ struct WorkspaceView: View {
                 }
             }
         } label: {
-            Label(model.library?.id ?? "选择库", systemImage: "books.vertical.fill")
-                .labelStyle(.titleAndIcon).fontWeight(.medium).lineLimit(1)
+            Text(model.library?.id ?? "选择库")
+                .fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .menuStyle(.borderlessButton)
         .pointerStyle(.link)
-        .padding(.horizontal, 14)
-        .help("切换知识库")
+        .help("切换知识库 · " + (model.library?.id ?? ""))
         .contextMenu {
             if let library = model.library {
                 NewItems(folder: library.root, library: library, model: model)
@@ -38,26 +39,26 @@ struct WorkspaceView: View {
     }
 
     private var sidebarControls: some View {
-        HStack(spacing: 0) {
+        let files = model.section == .files && !model.focusOnly
+        return HStack(spacing: 8) {
             Menu {
                 ForEach(StudySection.allCases, id: \.self) { section in
                     Button(section.rawValue, systemImage: section.symbol) { model.section = section; model.focusOnly = false }
                 }
             } label: {
-                Label(model.section.rawValue, systemImage: model.section.symbol).labelStyle(.titleAndIcon)
-            }.menuStyle(.borderlessButton).fixedSize()
-            Spacer(minLength: 0)
+                let label = Label(model.section.rawValue, systemImage: model.section.symbol)
+                if files { label.labelStyle(.iconOnly) } else { label.labelStyle(.titleAndIcon) }
+            }.menuStyle(.borderlessButton).fixedSize().help("切换侧栏 · " + model.section.rawValue)
+            if files { libraryMenu } else { Spacer(minLength: 0) }
             Toggle(isOn: Binding(get: { model.focusOnly }, set: { model.focusOnly = $0 })) {
-                ViewThatFits(in: .horizontal) {
-                    Label("专注区", systemImage: "scope")
-                    Label("专注区", systemImage: "scope").labelStyle(.iconOnly)
-                }
-                .workspaceTab(background: model.focusOnly ? themes.active.palette.accent.opacity(0.18) : Color.primary.opacity(0.08))
+                Label("专注区", systemImage: "scope").labelStyle(.iconOnly)
+                    .foregroundStyle(model.focusOnly ? themes.active.palette.accent : Color.secondary)
+                    .workspaceTab(background: themes.active.palette.accent.opacity(model.focusOnly ? 0.16 : 0))
             }
             .toggleStyle(.button).buttonStyle(.plain)
             .help("只看专注区和今日待办")
         }
-        .padding(.leading, 14)
+        .padding(.horizontal, 12)
     }
 
     private var sidebar: some View {
@@ -68,23 +69,21 @@ struct WorkspaceView: View {
                 }
                 .disabled(today.busy)
                 Button("重新加载预设") { today.loadPresets() }.pointerStyle(.link).disabled(today.busy).padding()
-            } else if model.focusOnly || model.section != .files {
-                StudySidebar(browser: model, today: today)
-            } else if let library = model.library {
-                libraryMenu.workspaceHeader()
-                NoteList(library: library, model: model, today: today).id(library.root)
-            } else { List { } }
+            } else {
+                sidebarControls.workspaceHeader()
+                if model.focusOnly || model.section != .files {
+                    StudySidebar(browser: model, today: today)
+                } else if let library = model.library {
+                    NoteList(library: library, model: model, today: today).id(library.root)
+                } else { List { } }
+            }
         }
         .listStyle(.sidebar)
     }
 
     private var workspace: some View {
-        WorkspaceLayout(sidebarVisible: model.sidebarVisible, showsTabs: !model.agentPage,
+        WorkspaceLayout(sidebarVisible: model.sidebarVisible,
                         minimumDetailWidth: model.companion == nil || model.agentPage ? 460 : 762) {
-            behindPicker(sidebarControls)
-        } tabs: {
-            behindPicker(tabBar)
-        } sidebar: {
             behindPicker(sidebar)
         } detail: {
             behindPicker(Group {
@@ -107,9 +106,9 @@ struct WorkspaceView: View {
                 }
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
         .background(themes.active.palette.background)
         .overlay(alignment: .topLeading) { paperSwitcher }
-        .coordinateSpace(name: "tabs")
         .task(id: hoveredTab) {
             // 留出从标签移入浮层的时间，拖动或快速经过标签时不弹出。
             try? await Task.sleep(for: .milliseconds(hoveredTab == nil ? 180 : 120))
@@ -130,6 +129,7 @@ struct WorkspaceView: View {
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
         .toolbar(id: "Facet.workspace") { actions }
+        .windowToolbarFullScreenVisibility(.visible)
         .tint(themes.active.palette.accent)
         .focusedSceneValue(model)
         .windowDismissBehavior(model.tabs.contains(where: \.modified) ? .disabled : .automatic)
@@ -186,32 +186,32 @@ struct WorkspaceView: View {
     }
 
     @ToolbarContentBuilder private var actions: some CustomizableToolbarContent {
-        ToolbarItem(id: "sidebar", placement: .primaryAction) {
+        ToolbarItem(id: "sidebar", placement: .navigation) {
             Button(model.sidebarVisible ? "隐藏边栏" : "显示边栏", systemImage: "sidebar.left") {
                 model.sidebarVisible.toggle()
             }.help(model.sidebarVisible ? "隐藏边栏 (⌃⌘S)" : "显示边栏 (⌃⌘S)").pointerStyle(.link)
         }
-        ToolbarItem(id: "back", placement: .primaryAction) {
+        ToolbarItem(id: "back", placement: .navigation) {
             Button("后退", systemImage: "chevron.left") { model.navigate(backwards: true) }
                 .help("后退 (⌘[)").disabled(!model.canGoBack)
         }.defaultCustomization(.hidden)
-        ToolbarItem(id: "forward", placement: .primaryAction) {
+        ToolbarItem(id: "forward", placement: .navigation) {
             Button("前进", systemImage: "chevron.right") { model.navigate(backwards: false) }
                 .help("前进 (⌘])").disabled(!model.canGoForward)
         }.defaultCustomization(.hidden)
-        ToolbarItem(id: "open", placement: .primaryAction) {
+        ToolbarItem(id: "open", placement: .navigation) {
             Button("快速打开", systemImage: "magnifyingglass") { model.present(.notes) }
                 .help(model.file == nil ? "快速打开 (⌘O) · 全文搜索" : "快速打开 (⌘O) · 全文搜索 · 大纲 · 反向链接")
                 .pointerStyle(.link)
         }
-        ToolbarItem(id: "dashboard", placement: .primaryAction) {
+        ToolbarItem(id: "dashboard", placement: .navigation) {
             Button("控制台", systemImage: "rectangle.grid.2x2") { model.showDashboard(model.library) }
                 .help("控制台").pointerStyle(.link)
         }
-        if #available(macOS 26, *) {
-            ToolbarSpacer(.flexible, placement: .primaryAction)
-        } else {
-            ToolbarItem(id: "space", placement: .primaryAction) { Spacer() }
+        if !model.agentPage {
+            ToolbarItem(id: "tabs", placement: .principal) {
+                behindPicker(tabBar)
+            }.customizationBehavior(.disabled)
         }
         ToolbarItem(id: "search", placement: .primaryAction) {
             Button("全文搜索", systemImage: "text.magnifyingglass") { model.present(.fullText) }

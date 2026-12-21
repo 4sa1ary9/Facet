@@ -15,6 +15,8 @@ struct WorkspaceView: View {
     @State var contentFrame = CGRect.zero
     @State var hoveredTab: UUID?
     @State var paperMenu: UUID?
+    @FocusState private var composing: Bool
+    @State private var restoreComposer: NSRange?
     @Environment(\.openSettings) private var openSettings
 
     private var libraryMenu: some View {
@@ -82,6 +84,7 @@ struct WorkspaceView: View {
     private func toggle(_ target: BrowserModel.Panel) {
         model.picker = nil
         model.rightPanel = panel == target ? nil : target
+        restoreComposer = panel == .agent ? NSRange(location: today.draft.utf16.count, length: 0) : nil
         if panel == .agent { today.loadPresets() }
     }
 
@@ -92,7 +95,8 @@ struct WorkspaceView: View {
         } detail: {
             behindPicker(panes).overlay {
                 if let mode = model.picker {
-                    LinkPicker(model: model, mode: mode, accent: themes.active.palette.accent)
+                    LinkPicker(model: model, mode: mode, accent: themes.active.palette.accent,
+                               onChoose: { restoreComposer = nil })
                         .frame(maxWidth: 580, maxHeight: 488)
                         .background {
                             RoundedRectangle(cornerRadius: 16)
@@ -110,7 +114,8 @@ struct WorkspaceView: View {
                 let covered = !fits && model.picker != nil
                 behindPicker(Group {
                     switch panel {
-                    case .agent: AgentSidebar(model: today, browser: model)
+                    case .agent:
+                        AgentSidebar(model: today, browser: model, composing: $composing)
                     case .dashboard: TodayView(model: today, browser: model)
                     }
                 })
@@ -152,11 +157,30 @@ struct WorkspaceView: View {
         .tint(themes.active.palette.accent)
         .focusedSceneValue(model)
         .windowDismissBehavior(model.tabs.contains(where: \.modified) ? .disabled : .automatic)
-        .onChange(of: model.picker) { _, mode in
-            guard mode == nil else { return }
-            // 回车提交后 SwiftUI 还会结束搜索框的编辑，等它释放焦点再交给正文。
+        .onChange(of: composing) { _, focused in
+            guard focused, let range = restoreComposer else { return }
+            restoreComposer = nil
+            // macOS 重新聚焦文本栏会全选。等输入框成为第一响应者后恢复插入点或选区。
             DispatchQueue.main.async {
-                guard model.picker == nil, model.isNote, !model.editor.features.isFindOpen else { return }
+                guard composing, model.picker == nil, let field = NSApp.keyWindow?.firstResponder as? NSTextView,
+                      field !== model.editor.textView, field.string == today.draft,
+                      !field.hasMarkedText(), NSMaxRange(range) <= field.string.utf16.count else { return }
+                field.setSelectedRange(range)
+            }
+        }
+        .onChange(of: model.picker) { previous, mode in
+            if previous == nil {
+                restoreComposer = composing ? model.selectionBeforePicker : nil
+            }
+            guard mode == nil else { return }
+            // 等搜索框释放焦点。取消时回到原输入框，选中结果时交给正文。
+            DispatchQueue.main.async {
+                guard model.picker == nil else { return }
+                if restoreComposer != nil && panel == .agent {
+                    composing = true
+                    return
+                }
+                guard model.isNote, !model.editor.features.isFindOpen else { return }
                 let view = model.editor.textView
                 view.window?.makeFirstResponder(view)
             }

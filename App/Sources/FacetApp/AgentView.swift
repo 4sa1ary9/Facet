@@ -162,7 +162,7 @@ struct AgentSidebar: View {
     let browser: BrowserModel
     @State private var include = false
     @State private var selection = NSRange()
-    @FocusState private var composing: Bool
+    @FocusState.Binding var composing: Bool
 
     var body: some View {
         VStack(spacing: 0) {

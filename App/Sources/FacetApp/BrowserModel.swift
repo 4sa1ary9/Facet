@@ -213,6 +213,7 @@ final class BrowserModel {
         } catch { message = error.localizedDescription }
     }
     var picker: PickerMode?
+    @ObservationIgnored private(set) var selectionBeforePicker: NSRange?
     @ObservationIgnored var lastSearch: (term: String, path: String, line: Int?)?
     func title(of tab: WorkspaceDocument) -> String {
         guard let path = tab.path else { return "控制台" }
@@ -261,6 +262,9 @@ final class BrowserModel {
 
     func present(_ mode: PickerMode) {
         if picker == mode { picker = nil; return }
+        if picker == nil {
+            selectionBeforePicker = (NSApp.keyWindow?.firstResponder as? NSTextView)?.selectedRange()
+        }
         editor.features.closeFind()
         editor.textView.window?.makeFirstResponder(nil)
         picker = mode

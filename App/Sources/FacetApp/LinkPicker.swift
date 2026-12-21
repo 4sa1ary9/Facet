@@ -85,6 +85,7 @@ struct LinkPicker: View {
     let model: BrowserModel
     let mode: PickerMode
     let accent: Color
+    let onChoose: () -> Void
     @FocusState private var focused: Bool
     @State private var query = ""
     @State private var selection: TextSelection?
@@ -287,6 +288,7 @@ struct LinkPicker: View {
 
     private func choose(_ item: ResultRow) {
         guard !loading, model.picker == mode else { return }
+        onChoose()
         focused = false
         model.picker = nil
         if mode == .notes, term.isEmpty {

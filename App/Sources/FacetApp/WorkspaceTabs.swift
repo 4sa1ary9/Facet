@@ -2,6 +2,16 @@ import enum FloCore.RenderPlanner
 import FloKit
 import SwiftUI
 
+private extension RenderPlanner.Mode {
+    var title: String {
+        switch self {
+        case .source: "源码"
+        case .live: "实时"
+        case .preview: "阅读"
+        }
+    }
+}
+
 // 标题栏与正文由不同的 SwiftUI 根视图托管，标签的位置要经窗口换算到工作区。
 struct TabAnchor: NSViewRepresentable {
     private let view = NSView()
@@ -17,18 +27,42 @@ struct TabAnchor: NSViewRepresentable {
 }
 
 extension WorkspaceView {
-    private var compactToolbar: Bool { windowWidth < 760 }
-
     private func needsHeader(_ tab: WorkspaceDocument) -> Bool {
-        compactToolbar || model.companion != nil || tab.conflict || tab.pdf != nil || model.paper(for: tab) != nil
+        windowWidth < 760 || model.companion != nil || tab.conflict || tab.pdf != nil || model.paper(for: tab) != nil
+    }
+
+    var dashboardButton: some View {
+        Button { model.showDashboard(model.library) } label: {
+            Image(systemName: "rectangle.grid.2x2")
+                .foregroundStyle(.secondary).workspaceTab(background: Color.clear)
+        }
+        .buttonStyle(.plain).accessibilityLabel("控制台").help("控制台")
+    }
+
+    private var modeButton: some View {
+        let tab = model.active
+        let next: RenderPlanner.Mode = switch tab.mode {
+        case .source: .live
+        case .live: .preview
+        case .preview: .source
+        }
+        return Button(tab.mode.title) { tab.setMode(next) }
+            .buttonStyle(.bordered).controlSize(.small).fixedSize().pointerStyle(.link)
+            .accessibilityLabel("文档模式").accessibilityValue(tab.mode.title)
+            .help("点按切换到\(next.title)模式")
     }
 
     var tabBar: some View {
         HStack(spacing: 8) {
+            if let home = model.tabs.first(where: { $0.current.file == nil }) {
+                label(home)
+            } else {
+                dashboardButton
+            }
             ScrollViewReader { reader in
                 ScrollView(.horizontal) {
                     HStack(spacing: 4) {
-                        ForEach(model.tabs) { tab in label(tab) }
+                        ForEach(model.tabs.filter { $0.current.file != nil }) { tab in label(tab) }
                     }
                 }
                 .scrollIndicators(.never)
@@ -38,29 +72,15 @@ extension WorkspaceView {
             if model.isNote, !needsHeader(model.active) {
                 completion(model.active)
             }
-            Button("新建笔记", systemImage: "plus", action: model.newNote)
-                .labelStyle(.iconOnly).disabled(model.newNoteFolder == nil).help("新建笔记 (⌘T)")
-            if model.isNote {
-                let mode = Picker("文档模式", selection: Binding(get: { model.active.mode }, set: model.active.setMode)) {
-                    Text("源码").tag(RenderPlanner.Mode.source)
-                    Text("实时").tag(RenderPlanner.Mode.live)
-                    Text("阅读").tag(RenderPlanner.Mode.preview)
-                }.labelsHidden().fixedSize().controlSize(.small)
-                    .help("源码编辑、实时预览或只读阅读")
-                if compactToolbar { mode.pickerStyle(.menu) } else { mode.pickerStyle(.segmented) }
-            }
+            if model.isNote { modeButton }
             if model.companion != nil {
                 Button("合并分屏", systemImage: "rectangle") { model.unsplit() }
                     .labelStyle(.iconOnly).help("合并分屏，保留所有标签页")
-            } else if model.tabs.count > 1 {
-                Button("左右分屏", systemImage: "rectangle.split.2x1") {
-                    model.split(model.active, onRight: model.file != nil)
-                }.labelStyle(.iconOnly).help("左右分屏，也可以拖动标签页到正文左侧或右侧")
             }
         }
         .buttonStyle(.borderless)
-        // 居中的标签区两侧各留 190 pt，容纳窗口按钮和默认工具。
-        .frame(width: max(250, windowWidth - 380), height: 32)
+        // 居中的标签区两侧各留 160 pt，容纳窗口按钮和默认工具。
+        .frame(width: max(250, windowWidth - 320), height: 32)
         .background(tabAnchor)
         .coordinateSpace(name: "tabs")
     }
@@ -90,28 +110,29 @@ extension WorkspaceView {
         let paper = model.paper(for: tab)
         let active = tab === model.active
         let title = paper?.title ?? model.title(of: tab)
-        let symbol = if tab.file == nil { "rectangle.grid.2x2" }
+        let dashboard = tab.file == nil
+        let symbol = if dashboard { "rectangle.grid.2x2" }
                      else if paper != nil || tab.editable { "doc.text" }
                      else if tab.pdf != nil { "doc.richtext" }
                      else { "lock" }
-        let closable = tab.file != nil || model.tabs.count > 1
         return Button {
             model.activate(tab)
             if paper != nil { paperMenu = group.id } else { dismissPaperMenu() }
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: symbol)
-                Text(title).lineLimit(1).truncationMode(.middle).frame(maxWidth: 170)
+                if !dashboard { Text(title).lineLimit(1).truncationMode(.middle).frame(maxWidth: 170) }
             }
-            .padding(.trailing, closable ? 22 : 0)
+            .padding(.trailing, dashboard ? 0 : 22)
             .foregroundStyle(active ? .primary : .secondary)
             .workspaceTab(background: .tint.opacity(active ? 0.14 : tab === model.companion ? 0.06 : 0))
         }
+        .accessibilityLabel(title)
         .accessibilityAddTraits(active ? .isSelected : [])
         .help(paper == nil ? tab.path ?? title : "")
         .accessibilityHint(paper == nil ? tab.path ?? title : "悬停或点击切换论文文档")
         .overlay(alignment: .trailing) {
-            if closable {
+            if !dashboard {
                 Button { model.close(tab) } label: {
                     Image(systemName: group.modified ? "circle.fill" : "xmark")
                         .font(.caption2).frame(width: 28).frame(maxHeight: .infinity).contentShape(Rectangle())
@@ -140,7 +161,9 @@ extension WorkspaceView {
             .onEnded { value in
                 if let point = tabAnchor.inWorkspace(value.location), contentFrame.contains(point) {
                     model.split(tab, onRight: point.x >= contentFrame.midX)
-                } else if let target = model.tabs.first(where: { tabFrames[$0.id]?.contains(value.location) == true }) {
+                } else if !dashboard, let target = model.tabs.first(where: {
+                    $0.current.file != nil && tabFrames[$0.id]?.contains(value.location) == true
+                }) {
                     model.move(group, to: target)
                 }
             })
@@ -150,7 +173,7 @@ extension WorkspaceView {
                 Button("在右侧分屏", systemImage: "rectangle.righthalf.inset.filled") { model.split(tab, onRight: true) }
             }
             if model.companion != nil { Button("合并分屏") { model.unsplit() } }
-            if closable { Button("关闭标签页") { model.close(tab) } }
+            if !dashboard || model.tabs.count > 1 { Button("关闭标签页") { model.close(tab) } }
         }
     }
 

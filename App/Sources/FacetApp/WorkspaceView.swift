@@ -204,11 +204,9 @@ struct WorkspaceView: View {
                 .help(model.file == nil ? "快速打开 (⌘O) · 全文搜索" : "快速打开 (⌘O) · 全文搜索 · 大纲 · 反向链接")
                 .pointerStyle(.link)
         }
-        ToolbarItem(id: "dashboard", placement: .navigation) {
-            Button("控制台", systemImage: "rectangle.grid.2x2") { model.showDashboard(model.library) }
-                .help("控制台").pointerStyle(.link)
-        }
-        if !model.agentPage {
+        if model.agentPage {
+            ToolbarItem(id: "dashboard", placement: .navigation) { dashboardButton }
+        } else {
             ToolbarItem(id: "tabs", placement: .principal) {
                 behindPicker(tabBar)
             }.customizationBehavior(.disabled)
@@ -247,6 +245,11 @@ struct WorkspaceView: View {
         }
         ToolbarItem(id: "more", placement: .primaryAction) {
             Menu("更多", systemImage: "ellipsis.circle") {
+                if !model.agentPage, model.companion == nil, model.tabs.count > 1 {
+                    Button("左右分屏", systemImage: "rectangle.split.2x1") {
+                        model.split(model.active, onRight: model.file != nil)
+                    }
+                }
                 if let path = model.readingTarget {
                     FavoriteButton(browser: model, id: path)
                     let task = today.learning?.activeTask(for: path)

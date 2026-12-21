@@ -21,6 +21,7 @@ private struct Row: Identifiable {
 struct TodayView: View {
     let model: TodayModel
     let browser: BrowserModel
+    var showingAgent = false
     @State private var now = Date()
     @AppStorage(DefaultsKey.showAgenda) private var showAgenda = true
     @AppStorage(DefaultsKey.recentCount) private var recentCount = 5
@@ -39,7 +40,7 @@ struct TodayView: View {
                 HStack(alignment: .top, spacing: 0) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
-                            if !model.recommending && (model.busy || model.pending != nil || model.selectionMessage != nil || !model.conversation.isEmpty) {
+                            if !showingAgent && !model.recommending && (model.busy || model.pending != nil || model.selectionMessage != nil || !model.conversation.isEmpty) {
                                 AgentResult(model: model, browser: browser, compact: true).dashboardCard()
                             }
                             ReadingSection(model: model, browser: browser, now: now)

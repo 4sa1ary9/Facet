@@ -176,6 +176,9 @@ final class BrowserModel {
     var newNotesAtRoot: Bool {
         didSet { defaults.set(newNotesAtRoot, forKey: DefaultsKey.newNotesAtRoot) }
     }
+    enum Panel { case agent, dashboard }
+    var rightPanel: Panel?
+    var windowWidth: CGFloat = 0
     var sidebarVisible: Bool {
         didSet { defaults.set(sidebarVisible, forKey: DefaultsKey.sidebarVisible) }
     }
@@ -191,7 +194,6 @@ final class BrowserModel {
             favorites = updated
         } catch { message = error.localizedDescription }
     }
-    var agentPage = false
     var picker: PickerMode?
     @ObservationIgnored var lastSearch: (term: String, path: String, line: Int?)?
     func title(of tab: WorkspaceDocument) -> String {
@@ -233,7 +235,6 @@ final class BrowserModel {
 
     func find() {
         picker = nil
-        agentPage = false
         editor.features.openFind()
     }
 
@@ -501,11 +502,8 @@ final class BrowserModel {
     }
 
     func showDashboard(_ library: FacetCore.Library?) {
-        let home = tabs.first { $0.current.file == nil }?.current ?? WorkspaceDocument()
-        if tabs.allSatisfy({ $0.current !== home }) {
-            configure(home)
-            tabs.insert(WorkspaceTab(home), at: 0)
-        }
+        // 首个标签固定为控制台，不参与文档的关闭和重排。
+        let home = tabs[0].current
         home.library = library
         activate(home)
     }
@@ -523,7 +521,6 @@ final class BrowserModel {
 
     func activate(_ tab: WorkspaceDocument, history: Bool = true) {
         picker = nil
-        agentPage = false
         guard tab !== active, let owner = tabs.first(where: { $0.contains(tab) }) else { return }
         editor.commitTableCell()
         rememberReadingLine(active)
@@ -558,7 +555,7 @@ final class BrowserModel {
 
     func move(_ tab: WorkspaceTab, to destination: WorkspaceTab) {
         guard let start = tabs.firstIndex(where: { $0 === tab }),
-              let end = tabs.firstIndex(where: { $0 === destination }), start != end else { return }
+              let end = tabs.firstIndex(where: { $0 === destination }), start != end, start > 0, end > 0 else { return }
         tabs.remove(at: start)
         tabs.insert(tab, at: end)
     }
@@ -572,16 +569,14 @@ final class BrowserModel {
     }
 
     func close(_ tab: WorkspaceDocument) {
-        guard let i = tabs.firstIndex(where: { $0.current === tab }) else { return }
+        guard let i = tabs.firstIndex(where: { $0.current === tab }), i > 0 else { return }
         let group = tabs[i]
         guard group.documents.allSatisfy({ canLeave($0) }) else { return }
         group.documents.forEach { rememberReadingLine($0) }
         if tab === companion { unsplit() }
         if tab === active {
             if let companion { focus(companion); unsplit() }
-            else if tabs.count > 1 { activate(tabs[i == 0 ? 1 : i - 1].current, history: false) }
-            else if tab.file != nil { showDashboard(library) }
-            else { return }
+            else { activate(tabs[i - 1].current, history: false) }
         }
         tabs.removeAll { $0 === group }
     }
@@ -762,7 +757,6 @@ final class BrowserModel {
         }
         if isPDF, let sourcePath { tab.paperPath = sourcePath }
         if beside {
-            if tabs.count == 1 { showDashboard(library) }
             split(tab, onRight: true, beside: active)
         } else {
             if position == nil, file == nil, tab !== companion, let companion { focus(companion) }

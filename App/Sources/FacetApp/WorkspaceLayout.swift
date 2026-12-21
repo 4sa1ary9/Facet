@@ -2,6 +2,21 @@ import SwiftUI
 
 // 拖动区域向两边各延伸 4 pt，分屏的点击监听应让出这一段。
 let sidebarResizeInset: CGFloat = 4
+private let sidebarWidths = 190.0...450.0
+let rightPanelWidth: CGFloat = 392
+
+extension BrowserModel {
+    var minimumDetailWidth: CGFloat { companion != nil ? 762 : rightPanel == nil ? 460 : 376 }
+    private var compact: Bool { windowWidth < minimumDetailWidth + rightPanelWidth + sidebarWidths.lowerBound }
+
+    // 窄窗优先展示刚打开的一侧，临时收起文件栏不改写用户偏好。
+    var showsSidebar: Bool { sidebarVisible && (rightPanel == nil || !compact) }
+
+    func toggleSidebar() {
+        sidebarVisible = !showsSidebar
+        if sidebarVisible && compact { rightPanel = nil }
+    }
+}
 
 struct WorkspaceLayout<Sidebar: View, Detail: View>: View {
     let sidebarVisible: Bool
@@ -10,12 +25,11 @@ struct WorkspaceLayout<Sidebar: View, Detail: View>: View {
     @ViewBuilder let detail: () -> Detail
 
     @AppStorage(DefaultsKey.sidebarWidth) private var sidebarWidth = 240.0
-    private let widths = 190.0...450.0
 
     var body: some View {
         GeometryReader { window in
-            let limit = max(widths.lowerBound, min(widths.upperBound, window.size.width - minimumDetailWidth))
-            let width = max(widths.lowerBound, min(sidebarWidth, limit))
+            let limit = max(sidebarWidths.lowerBound, min(sidebarWidths.upperBound, window.size.width - minimumDetailWidth))
+            let width = max(sidebarWidths.lowerBound, min(sidebarWidth, limit))
             HStack(spacing: 0) {
                 if sidebarVisible { sidebar().frame(width: width) }
                 detail().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -29,13 +43,13 @@ struct WorkspaceLayout<Sidebar: View, Detail: View>: View {
                 }
             }
         }
-        .frame(minWidth: minimumDetailWidth + (sidebarVisible ? widths.lowerBound : 0), minHeight: 350)
+        .frame(minWidth: minimumDetailWidth + (sidebarVisible ? sidebarWidths.lowerBound : 0), minHeight: 350)
         .coordinateSpace(name: "workspace")
     }
 
     private func resizeHandle(width: CGFloat, limit: CGFloat) -> some View {
         func resize(to value: CGFloat) {
-            sidebarWidth = min(limit, max(widths.lowerBound, value.rounded()))
+            sidebarWidth = min(limit, max(sidebarWidths.lowerBound, value.rounded()))
         }
         return HStack { Divider() }
             .frame(width: 2 * sidebarResizeInset)

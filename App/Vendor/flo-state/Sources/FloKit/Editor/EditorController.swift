@@ -829,6 +829,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
 public final class FloTextView: NSTextView {
     weak var controller: EditorController?
     var bottomPadding: CGFloat = 0
+    package weak var footer: NSView? { didSet { needsLayout = true } }
     /// Height of window chrome (tabs, drag strip) overlapping the top of the editor, in window points.
     public var topChromeHeight: CGFloat = 0 { didSet { window?.invalidateCursorRects(for: self) } }
 
@@ -1314,5 +1315,9 @@ public final class FloTextView: NSTextView {
         guard let h = contentHeight() else { return }
         let want = max(minSize.height, h + bottomPadding)
         if abs(frame.height - want) > 0.5 { super.setFrameSize(NSSize(width: frame.width, height: want)) }
+        // 末行下的操作随正文滚动，不参与文本排版或选区。
+        if let footer {
+            footer.setFrameOrigin(NSPoint(x: ((bounds.width - footer.frame.width) / 2).rounded(), y: h + 16))
+        }
     }
 }

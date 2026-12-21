@@ -141,75 +141,100 @@ struct AgentResult: View {
     }
 }
 
-struct AgentPage: View {
+struct AgentSidebar: View {
     @Bindable var model: TodayModel
     let browser: BrowserModel
     @State private var include = false
-    @State private var selection = ""
+    @State private var selection = NSRange()
     @FocusState private var composing: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                if let role = model.preset {
-                    Label(role.name, systemImage: role.icon).interfaceFont(.title2).bold().lineLimit(1).help(role.name)
-                }
-                Spacer()
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Menu {
+                    ForEach(model.presets, id: \.id) { role in
+                        Button(role.name, systemImage: role.id == model.presetID ? "checkmark" : role.icon) {
+                            model.selectPreset(role.id)
+                        }
+                    }
+                    Divider()
+                    Button("重新加载预设") { model.loadPresets() }
+                } label: {
+                    Label(model.preset?.name ?? "选择预设", systemImage: model.preset?.icon ?? "bubble.left")
+                        .labelStyle(.titleAndIcon).lineLimit(1).fontWeight(.medium)
+                }.menuStyle(.borderlessButton).disabled(model.busy).help("切换 Agent 预设")
+                Spacer(minLength: 0)
                 AgentChoice(model: model, preset: model.preset)
                 if model.preset?.output == .text, model.session == nil, let previous = model.lastSession {
-                    Button("续接上次") { model.newChat(resuming: previous) }.disabled(model.busy)
+                    Button("续接上次", systemImage: "clock.arrow.circlepath") {
+                        model.newChat(resuming: previous)
+                    }.disabled(model.busy).help("续接上次对话")
                 }
-                Button("新对话") { model.newChat() }.disabled(model.busy)
+                Button("新对话", systemImage: "square.and.pencil") { model.newChat() }
+                    .disabled(model.busy).help("新对话")
             }
-            if let role = model.preset {
-                Text(role.body).foregroundStyle(.secondary).lineLimit(3).help(role.body)
-                DisclosureGroup("范围、技能与工具") {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("范围  " + role.scope)
-                        if !role.skills.isEmpty { Text("技能  " + role.skills.joined(separator: "、")) }
-                        Text("工具  " + role.tools.joined(separator: "、"))
-                    }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-                }.interfaceFont(.callout).foregroundStyle(.secondary)
-                Divider()
-                ScrollViewReader { reader in
-                    ScrollView {
+            .buttonStyle(.borderless).labelStyle(.iconOnly).padding(.horizontal, 14).workspaceHeader()
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if let role = model.preset {
+                            if model.conversation.isEmpty {
+                                Text(role.body).foregroundStyle(.secondary).lineLimit(3).help(role.body)
+                            }
+                            DisclosureGroup("范围、技能与工具") {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("范围  " + role.scope)
+                                    if !role.skills.isEmpty { Text("技能  " + role.skills.joined(separator: "、")) }
+                                    Text("工具  " + role.tools.joined(separator: "、"))
+                                }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                            }.interfaceFont(.callout).foregroundStyle(.secondary)
+                        }
                         AgentResult(model: model, browser: browser)
                         Color.clear.frame(height: 1).id("end")
-                    }
-                    .onChange(of: model.conversation.count) { reader.scrollTo("end") }
+                    }.padding(16)
                 }
-                if role.output == .text, browser.isNote, let path = browser.path {
-                    Toggle(selection.isEmpty ? "附上当前笔记 · \(path)" : "附上选区 · \(selection.count) 字", isOn: $include)
-                        .lineLimit(1)
+                .onChange(of: model.conversation.count, initial: true) {
+                    if !model.conversation.isEmpty { reader.scrollTo("end") }
                 }
-                HStack(alignment: .bottom) {
-                    if role.output != .records {
-                        TextField("输入指令，⌘↩ 发送", text: $model.draft, axis: .vertical)
-                            .lineLimit(1...6).textFieldStyle(.roundedBorder)
-                            .focused($composing)
-                            .onAppear { composing = true }
-                            .onChange(of: browser.picker) { if browser.picker == nil { composing = true } }
+            }
+            if let role = model.preset {
+                Divider()
+                VStack(alignment: .leading, spacing: 10) {
+                    if role.output == .text, browser.isNote, let path = browser.path {
+                        Toggle(selection.length == 0 ? "附上当前笔记 · " + browser.title : "附上选区", isOn: $include)
+                            .lineLimit(1).truncationMode(.middle).help(path)
                     }
-                    Button(role.output == .text ? "发送" : role.name) {
-                        var context = ""
-                        if include && role.output == .text, browser.isNote, let path = browser.path {
-                            context = "\n资料 [[@\(path)]]\n" + (selection.isEmpty ? browser.editor.textView.string : selection)
+                    HStack(alignment: .bottom) {
+                        if role.output == .records {
+                            Spacer()
+                        } else {
+                            TextField("输入指令，⌘↩ 发送", text: $model.draft, axis: .vertical)
+                                .lineLimit(1...6).textFieldStyle(.roundedBorder)
+                                .focused($composing).onAppear { composing = true }
                         }
-                        model.send(role, browser: browser, instruction: model.draft, context: context)
-                        model.draft = ""
-                    }.keyboardShortcut(.return, modifiers: .command).buttonStyle(.borderedProminent).help("执行当前操作 (⌘↩)")
-                }.disabled(model.busy)
-            } else {
-                Text(model.selectionMessage ?? "请加载预设。").foregroundStyle(.secondary)
-                Spacer()
+                        Button(role.output == .text ? "发送" : role.name) {
+                            var context = ""
+                            if include && role.output == .text, browser.isNote, let path = browser.path {
+                                let view = browser.editor.textView
+                                let range = view.selectedRange()
+                                let text = range.length == 0 ? view.string : (view.string as NSString).substring(with: range)
+                                context = "\n资料 [[@\(path)]]\n" + text
+                            }
+                            model.send(role, browser: browser, instruction: model.draft, context: context)
+                            model.draft = ""
+                        }.keyboardShortcut(.return, modifiers: .command).buttonStyle(.borderedProminent).help("执行当前操作 (⌘↩)")
+                    }.disabled(model.busy)
+                }.padding(14)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.horizontal, 25).padding(.vertical, 16)
-        .onAppear {
-            let view = browser.editor.textView
-            let range = view.selectedRange()
-            if range.length > 0 { selection = (view.string as NSString).substring(with: range) }
+        .onChange(of: browser.active.id, initial: true) {
+            include = false
+            selection = browser.editor.textView.selectedRange()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification, object: browser.editor.textView)) { _ in
+            let range = browser.editor.textView.selectedRange()
+            if range != selection { include = false }
+            selection = range
         }
     }
 }

@@ -7,8 +7,8 @@ struct WorkspaceView: View {
     @Bindable var today: TodayModel
     var themes = ThemeChoice()
     @GestureState var drag: CGPoint?
+    var panel: BrowserModel.Panel? { model.rightPanel }
     @State var tabAnchor = TabAnchor()
-    @State var windowWidth: CGFloat = 0
     @State var tabFrames = [UUID: CGRect]()
     @State var contentFrame = CGRect.zero
     @State var hoveredTab: UUID?
@@ -63,36 +63,32 @@ struct WorkspaceView: View {
 
     private var sidebar: some View {
         VStack(spacing: 0) {
-            if model.agentPage {
-                List(today.presets, selection: Binding(get: { today.presetID }, set: today.selectPreset)) { role in
-                    Label(role.name, systemImage: role.icon).interfaceFont(.body).pointerStyle(.link).tag(role.id)
-                }
-                .disabled(today.busy)
-                Button("重新加载预设") { today.loadPresets() }.pointerStyle(.link).disabled(today.busy).padding()
-            } else {
-                sidebarControls.workspaceHeader()
-                if model.focusOnly || model.section != .files {
-                    StudySidebar(browser: model, today: today)
-                } else if let library = model.library {
-                    NoteList(library: library, model: model, today: today).id(library.root)
-                } else { List { } }
-            }
+            sidebarControls.workspaceHeader()
+            if model.focusOnly || model.section != .files {
+                StudySidebar(browser: model, today: today)
+            } else if let library = model.library {
+                NoteList(library: library, model: model, today: today).id(library.root)
+            } else { List { } }
         }
         .listStyle(.sidebar)
     }
 
+    private var showsDashboard: Bool {
+        model.file == nil || model.companion.map { $0.file == nil } == true
+    }
+
+    private func toggle(_ target: BrowserModel.Panel) {
+        model.picker = nil
+        model.rightPanel = panel == target ? nil : target
+        if panel == .agent { today.loadPresets() }
+    }
+
     private var workspace: some View {
-        WorkspaceLayout(sidebarVisible: model.sidebarVisible,
-                        minimumDetailWidth: model.companion == nil || model.agentPage ? 460 : 762) {
+        let fits = model.windowWidth >= model.minimumDetailWidth + rightPanelWidth
+        return WorkspaceLayout(sidebarVisible: model.showsSidebar, minimumDetailWidth: model.minimumDetailWidth) {
             behindPicker(sidebar)
         } detail: {
-            behindPicker(Group {
-                if model.agentPage {
-                    AgentPage(model: today, browser: model)
-                } else {
-                    panes
-                }
-            }).overlay {
+            behindPicker(panes).overlay {
                 if let mode = model.picker {
                     LinkPicker(model: model, mode: mode, accent: themes.active.palette.accent)
                         .frame(maxWidth: 580, maxHeight: 488)
@@ -106,7 +102,24 @@ struct WorkspaceView: View {
                 }
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+        .padding(.trailing, panel != nil && fits ? rightPanelWidth : 0)
+        .overlay(alignment: .trailing) {
+            if let panel, fits || model.picker == nil {
+                behindPicker(Group {
+                    switch panel {
+                    case .agent: AgentSidebar(model: today, browser: model)
+                    case .dashboard: TodayView(model: today, browser: model)
+                    }
+                })
+                .frame(width: rightPanelWidth)
+                .background(.background)
+                .overlay(alignment: .leading) { Rectangle().fill(.separator).frame(width: 1) }
+            }
+        }
+        .onChange(of: showsDashboard) {
+            if showsDashboard && panel == .dashboard { model.rightPanel = nil }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { model.windowWidth = $0 }
         .background(themes.active.palette.background)
         .overlay(alignment: .topLeading) { paperSwitcher }
         .task(id: hoveredTab) {
@@ -115,17 +128,16 @@ struct WorkspaceView: View {
             guard !Task.isCancelled, drag == nil else { return }
             paperMenu = hoveredTab
         }
-        .onChange(of: drag != nil || model.agentPage || model.picker != nil) { _, blocked in
+        .onChange(of: drag != nil || model.picker != nil) { _, blocked in
             if blocked { dismissPaperMenu() }
         }
         .onExitCommand(perform: paperMenu == nil ? nil : { dismissPaperMenu() })
     }
 
     var body: some View {
-        let reading = model.file != nil && !model.agentPage
         workspace
-        .navigationTitle(model.agentPage ? "Agent" : model.title)
-        .navigationSubtitle(reading ? subtitle : "")
+        .navigationTitle(model.title)
+        .navigationSubtitle(model.file == nil ? "" : subtitle)
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
         .toolbar(id: "Facet.workspace") { actions }
@@ -137,7 +149,7 @@ struct WorkspaceView: View {
             guard mode == nil else { return }
             // 回车提交后 SwiftUI 还会结束搜索框的编辑，等它释放焦点再交给正文。
             DispatchQueue.main.async {
-                guard model.picker == nil, !model.agentPage, model.isNote, !model.editor.features.isFindOpen else { return }
+                guard model.picker == nil, model.isNote, !model.editor.features.isFindOpen else { return }
                 let view = model.editor.textView
                 view.window?.makeFirstResponder(view)
             }
@@ -185,11 +197,10 @@ struct WorkspaceView: View {
         }
     }
 
-    @ToolbarContentBuilder private var actions: some CustomizableToolbarContent {
+    @ToolbarContentBuilder private var navigation: some CustomizableToolbarContent {
         ToolbarItem(id: "sidebar", placement: .navigation) {
-            Button(model.sidebarVisible ? "隐藏边栏" : "显示边栏", systemImage: "sidebar.left") {
-                model.sidebarVisible.toggle()
-            }.help(model.sidebarVisible ? "隐藏边栏 (⌃⌘S)" : "显示边栏 (⌃⌘S)").pointerStyle(.link)
+            Button(model.showsSidebar ? "隐藏边栏" : "显示边栏", systemImage: "sidebar.left", action: model.toggleSidebar)
+                .help(model.showsSidebar ? "隐藏边栏 (⌃⌘S)" : "显示边栏 (⌃⌘S)").pointerStyle(.link)
         }
         ToolbarItem(id: "back", placement: .navigation) {
             Button("后退", systemImage: "chevron.left") { model.navigate(backwards: true) }
@@ -204,18 +215,35 @@ struct WorkspaceView: View {
                 .help(model.file == nil ? "快速打开 (⌘O) · 全文搜索" : "快速打开 (⌘O) · 全文搜索 · 大纲 · 反向链接")
                 .pointerStyle(.link)
         }
-        if model.agentPage {
-            ToolbarItem(id: "dashboard", placement: .navigation) { dashboardButton }
+        ToolbarItem(id: "dashboard", placement: .navigation) {
+            Button("控制台", systemImage: model.file == nil ? "rectangle.grid.2x2.fill" : "rectangle.grid.2x2") {
+                model.showDashboard(model.library)
+            }.help("完整控制台").pointerStyle(.link)
+                .accessibilityAddTraits(model.file == nil ? .isSelected : [])
+        }.customizationBehavior(.disabled)
+        ToolbarItem(id: "tabs", placement: .navigation) {
+            behindPicker(tabBar)
+        }.customizationBehavior(.disabled)
+    }
+
+    @ToolbarContentBuilder private var actions: some CustomizableToolbarContent {
+        navigation
+        if #available(macOS 26, *) {
+            ToolbarSpacer(.flexible, placement: .primaryAction)
         } else {
-            ToolbarItem(id: "tabs", placement: .principal) {
-                behindPicker(tabBar)
-            }.customizationBehavior(.disabled)
+            ToolbarItem(id: "space", placement: .primaryAction) { Spacer() }
         }
         ToolbarItem(id: "search", placement: .primaryAction) {
             Button("全文搜索", systemImage: "text.magnifyingglass") { model.present(.fullText) }
                 .help("全文搜索 (⇧⌘F)").pointerStyle(.link)
         }.defaultCustomization(.hidden)
-        if model.isNote && !model.agentPage {
+        if model.companion != nil {
+            ToolbarItem(id: "unsplit", placement: .primaryAction) {
+                Button("合并分屏", systemImage: "rectangle") { model.unsplit() }
+                    .help("合并分屏，保留所有标签页")
+            }
+        }
+        if model.isNote {
             ToolbarItem(id: "outline", placement: .primaryAction) {
                 Button("大纲", systemImage: "list.bullet") { model.present(.outline) }
                     .help("笔记大纲 (⇧⌘O)").pointerStyle(.link)
@@ -229,23 +257,32 @@ struct WorkspaceView: View {
                     Button(Copy.save, action: model.save).help("保存 (⌘S)").pointerStyle(.link)
                 }
             }
-        } else if model.file == nil && !model.agentPage {
+            ToolbarItem(id: "mode", placement: .primaryAction) { modeButton }
+                .customizationBehavior(.disabled)
+        } else if model.file == nil {
             ToolbarItem(id: "process", placement: .primaryAction) {
                 Button("处理投递", systemImage: "play", action: today.process)
-                    .labelStyle(.titleAndIcon).keyboardShortcut("r").disabled(today.busy)
+                    .help("处理投递 (⌘R)").keyboardShortcut("r").disabled(today.busy)
             }
         }
         ToolbarItem(id: "agent", placement: .primaryAction) {
-            Button(model.agentPage ? "返回工作台" : "Agent",
-                   systemImage: model.agentPage ? "arrow.uturn.backward" : "bubble.left.and.bubble.right") {
-                model.picker = nil
-                model.agentPage.toggle()
-                if model.agentPage { today.loadPresets() }
-            }.help(model.agentPage ? "返回工作台" : "Agent").pointerStyle(.link)
+            Button("Agent", systemImage: panel == .agent ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right") {
+                toggle(.agent)
+            }.help(panel == .agent ? "收起 Agent" : "打开 Agent 侧栏").pointerStyle(.link)
+                .accessibilityAddTraits(panel == .agent ? .isSelected : [])
+        }
+        ToolbarItem(id: "today", placement: .primaryAction) {
+            Button("控制台侧栏", systemImage: "sidebar.right") {
+                toggle(.dashboard)
+            }
+            .foregroundStyle(panel == .dashboard ? themes.active.palette.accent : Color.primary)
+            .disabled(showsDashboard)
+            .help(showsDashboard ? "已显示完整控制台" : panel == .dashboard ? "收起控制台侧栏" : "打开控制台侧栏")
+            .accessibilityAddTraits(panel == .dashboard ? .isSelected : [])
         }
         ToolbarItem(id: "more", placement: .primaryAction) {
             Menu("更多", systemImage: "ellipsis.circle") {
-                if !model.agentPage, model.companion == nil, model.tabs.count > 1 {
+                if model.companion == nil, model.tabs.count > 1 {
                     Button("左右分屏", systemImage: "rectangle.split.2x1") {
                         model.split(model.active, onRight: model.file != nil)
                     }

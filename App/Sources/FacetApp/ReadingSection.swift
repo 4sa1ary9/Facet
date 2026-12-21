@@ -350,7 +350,7 @@ struct DocumentCompletion: View {
                 Button(status == .unplanned ? "读完" : "完成", systemImage: "checkmark.circle") {
                     finish(status)
                 }
-                .buttonStyle(.bordered).pointerStyle(.link)
+                .buttonStyle(.borderedProminent).pointerStyle(.link)
                 .fixedSize()
                 .help(status == .unplanned ? "只记录这篇文档的阅读" : "完成这篇文档的今日待办")
             case .review:
@@ -361,21 +361,17 @@ struct DocumentCompletion: View {
                     }
                 }.fixedSize().help("自评后完成今日复习")
             case .read, .completed:
-                let next = study.nextDocument(after: path)
-                let actions = HStack {
-                    // 完成状态留在原按钮位置，连点时不会误跳到下一篇。
-                    if let next {
-                        Button("下一篇", systemImage: "arrow.right") { browser.resume(next.path) }
-                            .buttonStyle(.bordered).pointerStyle(.link)
-                            .help([next.status, next.title, next.path].compactMap { $0 }.joined(separator: "\n"))
-                            .accessibilityHint(next.title)
+                // 状态留在原按钮位置，避免连点时误跳到下一篇。
+                Label(status == .read ? "已读完" : "已完成", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.secondary).frame(width: 280)
+                    .overlay(alignment: .trailing) {
+                        if let next = study.nextDocument(after: path) {
+                            Button("下一篇", systemImage: "arrow.right") { browser.resume(next.path) }
+                                .buttonStyle(.bordered).pointerStyle(.link)
+                                .help([next.status, next.title, next.path].compactMap { $0 }.joined(separator: "\n"))
+                                .accessibilityHint(next.title)
+                        }
                     }
-                    Label(status == .read ? "已读完" : "已完成", systemImage: "checkmark.circle.fill")
-                }
-                ViewThatFits(in: .horizontal) {
-                    actions
-                    actions.labelStyle(.iconOnly)
-                }
             }
         }
     }

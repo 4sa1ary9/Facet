@@ -366,7 +366,6 @@ extension TodayModel {
         let input = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         let request = (input.isEmpty ? role.name : input) + context
         let origin = browser.path
-        let fromAgentPage = browser.agentPage
         let recent = browser.recent
         let key = sessionKey
         let previous = role.output == .text ? session : nil
@@ -403,8 +402,7 @@ extension TodayModel {
                     let missing = picks.count + skipped.count - result.count
                     var notice = date > preview.day ? "已安排 \(result.count) 项，明天进入候选区。" : ""
                     if missing > 0 { notice += "已跳过 \(missing) 项重复、无效或超量的推荐。" }
-                    candidateNotice = notice.isEmpty ? nil : notice
-                    if fromAgentPage && browser.agentPage { browser.showDashboard(browser.library) }
+                    candidateNotice = notice.isEmpty ? "已将 \(result.count) 项推荐加入候选区。" : notice
                     return
                 }
                 var prompt = request

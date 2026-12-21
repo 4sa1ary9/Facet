@@ -221,6 +221,10 @@ extension WorkspaceTests {
         browser.refresh()
         while browser.refreshing { await Task.yield() }
         browser.openNote(files[0])
+        let home = try #require(browser.tabs.first)
+        browser.close(home.current)
+        browser.move(browser.activeTab, to: home)
+        #expect(browser.tabs.count == 2 && browser.tabs.first === home && home.current.file == nil)
         browser.openBeside(files[1])
         let left = browser.left
         browser.openNote(files[2])

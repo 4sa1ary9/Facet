@@ -34,7 +34,7 @@ private struct WorkspaceCommands: Commands {
             Button("关闭标签页") {
                 if let model { model.close(model.active) }
             }.keyboardShortcut("w", modifiers: [.command, .option])
-                .disabled(model == nil || (model?.tabs.count == 1 && model?.file == nil))
+                .disabled(model?.file == nil)
             Divider()
             Button("快速打开…") { model?.present(.notes) }.keyboardShortcut("o").disabled(model == nil)
             Button("全文搜索…") { model?.present(.fullText) }.keyboardShortcut("f", modifiers: [.command, .shift]).disabled(model == nil)
@@ -49,7 +49,7 @@ private struct WorkspaceCommands: Commands {
         }
         CommandGroup(replacing: .sidebar) {
             if let model {
-                Button(model.sidebarVisible ? "隐藏边栏" : "显示边栏") { model.sidebarVisible.toggle() }
+                Button(model.showsSidebar ? "隐藏边栏" : "显示边栏", action: model.toggleSidebar)
                     .keyboardShortcut("s", modifiers: [.control, .command])
                 Divider()
                 TextSizeCommands(model: model)

@@ -351,7 +351,7 @@ private struct EditorSettings: View {
                     Text("当前库根目录").tag(true)
                 }.labelsHidden().frame(width: 170)
             }
-            Text("适用于工具栏和 ⌘T。在侧栏右键新建时使用选中的文件夹。")
+            Text("从「笔记」菜单或按 ⌘T 新建时使用此位置。在侧栏右键新建时使用选中的文件夹。")
                 .interfaceFont(.callout).foregroundStyle(.secondary)
         }
     }

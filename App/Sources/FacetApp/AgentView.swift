@@ -56,7 +56,6 @@ struct AgentChoice: View {
 }
 
 struct AgentResult: View {
-    @State private var skipped = Set<String>()
     let model: TodayModel
     let browser: BrowserModel
     var compact = false
@@ -105,23 +104,23 @@ struct AgentResult: View {
                             ForEach(group.materials, id: \.self) { path in Button(path) { browser.resume(path) } }
                         }
                     }
-                case let .reminders(titles, day):
-                    Text("提醒事项候选 · \(day) 到期 · 生成后写入默认列表").bold()
-                    ForEach(titles, id: \.self) { title in
-                        Toggle(title, isOn: Binding(get: { !skipped.contains(title) }, set: { enabled in
-                            if enabled { skipped.remove(title) } else { skipped.insert(title) }
+                case .reminders(let reminders):
+                    Text("提醒事项候选 · \(reminders.day) 到期 · 生成后写入默认列表").bold()
+                    ForEach(reminders.titles, id: \.self) { title in
+                        Toggle(title, isOn: Binding(get: { !reminders.skipped.contains(title) }, set: { enabled in
+                            if enabled { reminders.skipped.remove(title) } else { reminders.skipped.insert(title) }
                         }))
-                    }.onAppear { skipped.removeAll() }
+                    }
                 }
                 HStack {
                     switch pending {
-                    case let .reminders(titles, day):
-                        let chosen = titles.filter { !skipped.contains($0) }
-                        Button("生成今日提醒事项（\(chosen.count)）") {
-                            model.confirm(.reminders(chosen, day), browser: browser)
-                        }.disabled(chosen.isEmpty).buttonStyle(.borderedProminent)
+                    case .reminders(let reminders):
+                        let count = reminders.chosen.count
+                        Button("生成今日提醒事项（\(count)）") {
+                            model.confirmPending(browser: browser)
+                        }.disabled(count == 0).buttonStyle(.borderedProminent)
                     case .study:
-                        Button("采用自测题和重点") { model.confirm(pending, browser: browser) }.buttonStyle(.borderedProminent)
+                        Button("采用自测题和重点") { model.confirmPending(browser: browser) }.buttonStyle(.borderedProminent)
                     }
                     Button("放弃") { model.discardProposal() }
                 }.disabled(model.busy)
@@ -217,16 +216,22 @@ struct AgentSidebar: View {
                             if include && role.output == .text, browser.isNote, let path = browser.path {
                                 let view = browser.editor.textView
                                 let range = view.selectedRange()
+                                guard range == selection else {
+                                    include = false
+                                    model.selectionMessage = "选区已变化，请重新选择要附上的内容。"
+                                    return
+                                }
                                 let text = range.length == 0 ? view.string : (view.string as NSString).substring(with: range)
                                 context = "\n资料 [[@\(path)]]\n" + text
                             }
-                            model.send(role, browser: browser, instruction: model.draft, context: context)
-                            model.draft = ""
+                            model.send(role, browser: browser, input: .draft(context: context))
+                            include = false
                         }.keyboardShortcut(.return, modifiers: .command).buttonStyle(.borderedProminent).help("执行当前操作 (⌘↩)")
                     }.disabled(model.busy)
                 }.padding(14)
             }
         }
+        .onChange(of: model.presetID) { include = false }
         .onChange(of: browser.active.id, initial: true) {
             include = false
             selection = browser.editor.textView.selectedRange()

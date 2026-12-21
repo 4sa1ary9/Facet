@@ -10,7 +10,20 @@ struct Turn: Identifiable {
 
 enum Proposal {
     case study(StudyAdvice, String)
-    case reminders([String], String)
+    case reminders(ReminderProposal)
+}
+
+@Observable @MainActor
+final class ReminderProposal {
+    let titles: [String]
+    let day: String
+    var skipped = Set<String>()
+    var chosen: [String] { titles.filter { !skipped.contains($0) } }
+
+    init(_ titles: [String], day: String) {
+        self.titles = titles
+        self.day = day
+    }
 }
 
 struct AgentPreferences: Equatable {
@@ -47,6 +60,7 @@ final class TodayModel {
     var checkedCandidates = Set<String>()
     private(set) var recommending = false
     private(set) var learning: Learning?
+    private(set) var studyError: String?
     private(set) var handwritten = [Plan.Item]()
     var minutes: Int {
         didSet { defaults.set(minutes, forKey: "studyMinutes") }
@@ -221,7 +235,7 @@ final class TodayModel {
 extension TodayModel {
     func refreshStudy(_ browser: BrowserModel) {
         handwritten = []
-        guard let index = browser.index else { learning = nil; return }
+        guard let index = browser.index else { learning = nil; studyError = nil; return }
         refreshLearning(index)
         do { handwritten = try index.handwritten(on: localDay(.now), local: true) }
         catch { browser.message = "手写计划读取失败。\(error.localizedDescription)" }
@@ -237,9 +251,10 @@ extension TodayModel {
                 checkedCandidates.formIntersection(updated.candidates.map(\.id))
             }
             learning = updated
+            studyError = nil
         } catch {
             learning = nil
-            selectionMessage = error.localizedDescription
+            studyError = error.localizedDescription
         }
     }
 
@@ -293,7 +308,7 @@ extension TodayModel {
     func presentMaterial(_ path: String, browser: BrowserModel, finish: Bool = false, pointID: String? = nil) {
         refreshStudy(browser)
         guard let learning else {
-            browser.message = selectionMessage ?? "请先打开已索引的工作区笔记。"
+            browser.message = studyError ?? "请先打开已索引的工作区笔记。"
             return
         }
         do { materials = try learning.material(path, finish: finish, pointID: pointID) }
@@ -348,23 +363,33 @@ extension TodayModel {
         if id != nil { selectionMessage = "下一条消息将续接上次会话。" }
     }
 
-    func send(_ role: AgentPreset, browser: BrowserModel, instruction: String = "", context: String = "", next: Bool = false) {
+    enum Input {
+        case quick
+        case draft(context: String)
+        case topic(String, tomorrow: Bool)
+    }
+
+    func send(_ role: AgentPreset, browser: BrowserModel, input: Input = .quick) {
         guard !busy else { return }
         selectPreset(role.id)
-        pending = nil
         if role.output == .records { process(); return }
         if role.output == .study { refreshStudy(browser) }
         let index = browser.index
         let learning = self.learning
         if role.output == .study && learning == nil {
-            selectionMessage = selectionMessage ?? "正在准备索引，请稍后重试。"
+            selectionMessage = studyError ?? "正在准备索引，请稍后重试。"
             return
         }
         let (agent, model) = agentPreferences.choice(role)
         let current = ProcessingRun()
+        let (instruction, context, next) = switch input {
+        case .quick: ("", "", false)
+        case .draft(let attachment): (draft, role.output == .text ? attachment : "", false)
+        case .topic(let topic, let tomorrow): (topic, "", tomorrow)
+        }
         let date = next ? localDay(Calendar.current.date(byAdding: .day, value: 1, to: .now)!) : localDay(.now)
-        let input = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
-        let request = (input.isEmpty ? role.name : input) + context
+        let text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        let request = (text.isEmpty ? role.name : text) + context
         let origin = browser.path
         let recent = browser.recent
         let key = sessionKey
@@ -379,7 +404,7 @@ extension TodayModel {
                 if role.output == .picks {
                     guard let index else { throw FacetError("正在准备索引，请稍后重试。") }
                     let budget = minutes
-                    let wish = input.isEmpty ? nil : input
+                    let wish = text.isEmpty ? nil : text
                     let (picks, skipped) = try await Task.detached(priority: .userInitiated) {
                         let preview = try Learning.recommendationPreview(index, minutes: budget)
                         let plan = preview.plan
@@ -397,44 +422,42 @@ extension TodayModel {
                     var plan = preview.plan
                     let result = try plan.add(picks, day: date, wish: wish, preview: preview, keeping: checkedCandidates)
                     guard result.count > 0 else { throw FacetError("推荐已过期或重复，已保留原候选。") }
-                    if wish == self.wish.trimmingCharacters(in: .whitespacesAndNewlines) { self.wish = "" }
+                    if case .topic = input, wish == self.wish.trimmingCharacters(in: .whitespacesAndNewlines) { self.wish = "" }
                     refreshStudy(browser)
                     let missing = picks.count + skipped.count - result.count
                     var notice = date > preview.day ? "已安排 \(result.count) 项，明天进入候选区。" : ""
                     if missing > 0 { notice += "已跳过 \(missing) 项重复、无效或超量的推荐。" }
                     candidateNotice = notice.isEmpty ? "已将 \(result.count) 项推荐加入候选区。" : notice
-                    return
+                } else {
+                    var prompt = request
+                    if role.output == .reminders {
+                        prompt += "\n" + (try await Agenda().context())
+                        prompt += "\n" + ReminderAdvice.instruction
+                    }
+                    let response = try await Task.detached(priority: .userInitiated) { [prompt, root] in
+                        var prompt = prompt
+                        if role.output == .study, let learning, let index { prompt += "\n" + (try index.studyPrompt(learning)) }
+                        return try current.ask(agent, workspace: root, preset: role, prompt: prompt, model: model, session: previous)
+                    }.value
+                    guard !current.cancelled else { throw CancellationError() }
+                    selectionMessage = nil
+                    switch role.output {
+                    case .study:
+                        let advice = try response.decode(StudyAdvice.self)
+                        guard let learning else { throw FacetError("学习计划不可用。") }
+                        try advice.validate(learning)
+                        pending = .study(advice, date)
+                    case .reminders:
+                        try proposeReminders(response.decode(ReminderAdvice.self), day: date)
+                    case .text:
+                        session = response.session
+                        defaults.set(session, forKey: key)
+                        if session == nil { selectionMessage = "没有收到会话 ID，下次将新开会话。" }
+                        conversation.append(Turn(prompt: request, reply: response.text, links: index?.citations(response.text, from: origin) ?? []))
+                    case .picks, .records: break
+                    }
                 }
-                var prompt = request
-                if role.output == .reminders {
-                    prompt += "\n" + (try await Agenda().context())
-                    prompt += "\n" + ReminderAdvice.instruction
-                }
-                let response = try await Task.detached(priority: .userInitiated) { [prompt, root] in
-                    var prompt = prompt
-                    if role.output == .study, let learning, let index { prompt += "\n" + (try index.studyPrompt(learning)) }
-                    return try current.ask(agent, workspace: root, preset: role, prompt: prompt, model: model, session: previous)
-                }.value
-                guard !current.cancelled else { throw CancellationError() }
-                selectionMessage = nil
-                switch role.output {
-                case .study:
-                    let advice = try response.decode(StudyAdvice.self)
-                    guard let learning else { throw FacetError("学习计划不可用。") }
-                    try advice.validate(learning)
-                    pending = .study(advice, date)
-                case .reminders:
-                    let tasks = try response.decode(ReminderAdvice.self)
-                    try tasks.validate()
-                    if tasks.reminders.isEmpty { selectionMessage = "没有建议新增的待办。" }
-                    else { pending = .reminders(tasks.reminders, date) }
-                case .text:
-                    session = response.session
-                    defaults.set(session, forKey: key)
-                    if session == nil { selectionMessage = "没有收到会话 ID，下次将新开会话。" }
-                    conversation.append(Turn(prompt: request, reply: response.text, links: index?.citations(response.text, from: origin) ?? []))
-                case .picks, .records: break
-                }
+                if case .draft = input, draft == instruction { draft = "" }
             } catch {
                 if recommending {
                     candidateNotice = current.cancelled ? "已取消推荐，原候选已保留。" : error.localizedDescription
@@ -445,16 +468,29 @@ extension TodayModel {
         }
     }
 
-    func confirm(_ proposal: Proposal, browser: BrowserModel) {
+    func proposeReminders(_ advice: ReminderAdvice, day: String) throws {
+        try advice.validate()
+        if advice.reminders.isEmpty {
+            pending = nil
+            selectionMessage = "没有建议新增的待办。"
+        } else {
+            pending = .reminders(ReminderProposal(advice.reminders, day: day))
+        }
+    }
+
+    func confirmPending(browser: BrowserModel, addReminders: @MainActor ([String]) throws -> Void = Agenda.addReminders) {
+        guard !busy, let proposal = pending else { return }
         do {
             switch proposal {
             case let .study(advice, day):
                 guard day == localDay(.now) else { throw FacetError("日期已过，请重新规划。") }
                 try updateStudy(browser.index) { try $0.confirm(advice) }
                 selectionMessage = "已保存自测题和重点。可从候选区勾选加入今日待办。"
-            case let .reminders(titles, day):
-                guard day == localDay(.now) else { throw FacetError("日期已过，请重新规划。") }
-                try Agenda.addReminders(titles)
+            case .reminders(let reminders):
+                guard reminders.day == localDay(.now) else { throw FacetError("日期已过，请重新规划。") }
+                let titles = reminders.chosen
+                guard !titles.isEmpty else { return }
+                try addReminders(titles)
                 selectionMessage = "已添加 \(titles.count) 条提醒事项。"
             }
             pending = nil

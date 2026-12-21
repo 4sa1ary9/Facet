@@ -175,6 +175,11 @@ struct ReadingSection: View {
                 StudyBudget(model: model)
                     .fixedSize().controlSize(.small).foregroundStyle(.secondary)
             }
+            if let error = model.studyError {
+                Label("无法加载学习记录", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                Text(error).textSelection(.enabled).foregroundStyle(.secondary)
+                Button("重新加载") { model.refreshStudy(browser) }
+            }
             if !model.handwritten.isEmpty {
                 let detail = handwrittenDone == 0 ? "\(pending) 项" : "\(pending) 项待办 · 已完成 \(handwrittenDone) 项"
                 taskGroup("手写计划", detail) { handwrittenRows }

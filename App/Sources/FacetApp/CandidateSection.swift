@@ -46,7 +46,7 @@ struct CandidateSection: View {
         let canRecommend = !model.busy && (!model.choosingTopic || !topic.isEmpty)
         let recommend = {
             guard let role, canRecommend else { return }
-            model.send(role, browser: browser, instruction: topic, next: model.choosingTopic && model.tomorrow)
+            model.send(role, browser: browser, input: .topic(topic, tomorrow: model.choosingTopic && model.tomorrow))
         }
         HStack {
             Text("候选区").interfaceFont(.headline)

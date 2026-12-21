@@ -136,6 +136,37 @@ struct WorkspaceTests {
         #expect(try ReadingPlan(index).items.map(\.action) == [.today])
     }
 
+    @Test func reminderSelectionSurvivesPanelChangesAndFailedConfirmation() throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let model = TodayModel(root: root, defaults: defaults)
+        let browser = BrowserModel(root: root, defaults: defaults)
+        let advice = try JSONDecoder().decode(ReminderAdvice.self, from: Data(#"{"reminders":["甲","乙","丙"]}"#.utf8))
+        try model.proposeReminders(advice, day: localDay(.now))
+        guard case .reminders(let sidebar) = model.pending else { Issue.record("缺少待确认建议"); return }
+        sidebar.skipped.insert("乙")
+        model.confirmPending(browser: browser) { titles in
+            #expect(titles == ["甲", "丙"])
+            throw FacetError("无法保存")
+        }
+        guard case .reminders(let dashboard) = model.pending else { Issue.record("重试时丢失建议"); return }
+        #expect(dashboard.chosen == ["甲", "丙"])
+        dashboard.skipped.insert("甲")
+        var written = [String]()
+        model.confirmPending(browser: browser) { written += $0 }
+        model.confirmPending(browser: browser) { written += $0 }
+        #expect(written == ["丙"] && model.pending == nil)
+        try model.proposeReminders(advice, day: localDay(.now))
+        guard case .reminders(let updated) = model.pending else { Issue.record("新建议未生效"); return }
+        #expect(updated.chosen == advice.reminders)
+    }
+
     @Test func effectiveModelOwnsTheConversation() throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))

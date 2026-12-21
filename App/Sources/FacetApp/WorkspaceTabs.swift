@@ -31,17 +31,15 @@ extension WorkspaceView {
         model.windowWidth < 760 || model.companion != nil || tab.conflict || tab.pdf != nil || model.paper(for: tab) != nil
     }
 
-    var modeButton: some View {
+    var modePicker: some View {
         let tab = model.active
-        let next: RenderPlanner.Mode = switch tab.mode {
-        case .source: .live
-        case .live: .preview
-        case .preview: .source
+        return Picker("文档模式", selection: Binding(get: { tab.mode }, set: tab.setMode)) {
+            ForEach([RenderPlanner.Mode.live, .source, .preview], id: \.self) { mode in
+                Text(mode.title).tag(mode)
+            }
         }
-        return Button(tab.mode.title) { tab.setMode(next) }
-            .fixedSize().pointerStyle(.link)
-            .accessibilityLabel("文档模式").accessibilityValue(tab.mode.title)
-            .help("点按切换到\(next.title)模式")
+        .labelsHidden().pickerStyle(.menu).fixedSize()
+        .help("选择文档模式")
     }
 
     var tabBar: some View {

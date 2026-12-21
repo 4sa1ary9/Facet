@@ -12,7 +12,28 @@ private extension Widget {
     }
 }
 
+// 选区按每行实际文字宽度绘制，不延伸到行尾、段距或左侧折叠栏。
+private final class EditorLayoutManager: NSTextLayoutManager {
+    override func enumerateTextSegments(in range: NSTextRange, type: SegmentType, options: SegmentOptions,
+                                        using block: (NSTextRange?, CGRect, CGFloat, NSTextContainer) -> Bool) {
+        guard type == .selection, !range.isEmpty else {
+            super.enumerateTextSegments(in: range, type: type, options: options, using: block)
+            return
+        }
+        let trimmed = options.subtracting([.headSegmentExtended, .tailSegmentExtended, .middleFragmentsExcluded])
+        var hasText = false
+        super.enumerateTextSegments(in: range, type: .standard, options: trimmed) { segment, rect, baseline, container in
+            var highlight = rect.insetBy(dx: 0, dy: rect.height * 0.08)
+            // 单独选中换行时也要看得见。
+            if !hasText && rect.width == 0 { highlight.size.width = min(6, rect.height / 4) }
+            if rect.width > 0 { hasText = true }
+            return block(segment, highlight, baseline, container)
+        }
+    }
+}
+
 public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerDelegate, NSTextStorageDelegate {
+    private let contentStorage = NSTextContentStorage()
     public let theme: EditorTheme
     let applier: AttributeApplier
     public let textView: FloTextView
@@ -179,7 +200,11 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         self.theme = theme
         applier = AttributeApplier(theme: theme, gutter: isExcerpt ? 12 : 48)
         session = EditorSession(state: EditorState(""))
-        textView = FloTextView(usingTextLayoutManager: true)
+        let manager = EditorLayoutManager()
+        let container = NSTextContainer()
+        contentStorage.addTextLayoutManager(manager)
+        manager.textContainer = container
+        textView = FloTextView(frame: .zero, textContainer: container)
         scrollView = NSScrollView()
         super.init()
         layout.controller = self

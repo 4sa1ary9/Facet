@@ -257,7 +257,7 @@ struct WorkspaceView: View {
                     Button(Copy.save, action: model.save).help("保存 (⌘S)").pointerStyle(.link)
                 }
             }
-            ToolbarItem(id: "mode", placement: .primaryAction) { modeButton }
+            ToolbarItem(id: "mode", placement: .primaryAction) { modePicker }
                 .customizationBehavior(.disabled)
         } else if model.file == nil {
             ToolbarItem(id: "process", placement: .primaryAction) {
@@ -272,12 +272,11 @@ struct WorkspaceView: View {
                 .accessibilityAddTraits(panel == .agent ? .isSelected : [])
         }
         ToolbarItem(id: "today", placement: .primaryAction) {
-            Button("控制台侧栏", systemImage: "sidebar.right") {
+            Button("右侧控制台", systemImage: panel == .dashboard ? "square.grid.2x2.fill" : "square.grid.2x2") {
                 toggle(.dashboard)
             }
-            .foregroundStyle(panel == .dashboard ? themes.active.palette.accent : Color.primary)
             .disabled(showsDashboard)
-            .help(showsDashboard ? "已显示完整控制台" : panel == .dashboard ? "收起控制台侧栏" : "打开控制台侧栏")
+            .help(showsDashboard ? "已显示完整控制台" : panel == .dashboard ? "收起右侧控制台" : "在右侧打开控制台")
             .accessibilityAddTraits(panel == .dashboard ? .isSelected : [])
         }
         ToolbarItem(id: "more", placement: .primaryAction) {

@@ -71,6 +71,13 @@ private struct ResultRow: Sendable {
 }
 
 struct LinkPicker: View {
+    private struct Search: Equatable {
+        let mode: PickerMode
+        let term: String
+        let revision: Int
+        let path: String?
+    }
+
     let model: BrowserModel
     let mode: PickerMode
     let accent: Color
@@ -79,10 +86,13 @@ struct LinkPicker: View {
     @State private var selection: TextSelection?
     @State private var selected = 0
     @State private var items = [ResultRow]()
-    @State private var loading = false
+    @State private var displayed: Search?
+    @State private var submitted: Search?
     @State private var error: String?
 
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var request: Search { Search(mode: mode, term: term, revision: model.revision, path: model.path) }
+    private var loading: Bool { displayed != request }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -90,7 +100,11 @@ struct LinkPicker: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField(mode.prompt, text: $query, selection: $selection)
                     .textFieldStyle(.plain).interfaceFont(.title3).focused($focused)
-                    .onSubmit { if !loading, items.indices.contains(selected) { choose(items[selected]) } }
+                    .onSubmit {
+                        // 全文检索有输入延迟，回车只对这一轮结果生效。
+                        if loading { submitted = request }
+                        else if items.indices.contains(selected) { choose(items[selected]) }
+                    }
                 if loading { ProgressView().controlSize(.small) }
                 Button("关闭", systemImage: "xmark.circle.fill") { model.picker = nil }
                     .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary).help("关闭 (Esc)")
@@ -113,7 +127,7 @@ struct LinkPicker: View {
                 Text("↑ ↓ 选择     ↩ 打开     esc 关闭")
             }.interfaceFont(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 8)
         }
-        .task(id: [mode.rawValue, term, String(model.revision), model.path ?? ""]) { await search() }
+        .task(id: request) { [request] in await search(request) }
         .onAppear {
             if mode == .fullText, let last = model.lastSearch {
                 query = last.term
@@ -127,6 +141,7 @@ struct LinkPicker: View {
             focused = true
         }
         .onKeyPress(keys: [.upArrow, .downArrow]) { key in
+            guard !loading else { return .ignored }
             selected = max(0, min(selected + (key.key == .upArrow ? -1 : 1), items.count - 1))
             return .handled
         }
@@ -197,10 +212,10 @@ struct LinkPicker: View {
         return Text(value)
     }
 
-    private func search() async {
+    private func search(_ search: Search) async {
+        guard !Task.isCancelled, request == search else { return }
+        if submitted != search { submitted = nil }
         error = nil
-        loading = true
-        defer { if !Task.isCancelled { loading = false } }
         var rows = [ResultRow]()
         var initial = 0
         switch mode {
@@ -208,7 +223,7 @@ struct LinkPicker: View {
             rows = model.recent.filter { $0 != model.path }.compactMap { model.notes[$0] }.map(ResultRow.note)
             if rows.isEmpty { rows = model.destinations.lazy.filter { $0.isNote && $0.path != model.path }.prefix(60).map(ResultRow.note) }
         case .outline:
-            guard let path = model.path else { return }
+            guard let path = model.path else { break }
             let headings = await model.outline()
             guard !Task.isCancelled else { return }
             rows = headings.compactMap { heading in
@@ -238,9 +253,14 @@ struct LinkPicker: View {
                 initial = rows.firstIndex { $0.path == last.path && $0.line == last.line } ?? 0
             }
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, request == search, model.picker == mode else { return }
         selected = initial
         items = rows
+        displayed = search
+        if submitted == search {
+            submitted = nil
+            if rows.indices.contains(initial) { choose(rows[initial]) }
+        }
     }
 
     @concurrent private static func lookup(_ mode: PickerMode, _ term: String, _ candidates: [LinkDestination],
@@ -260,6 +280,7 @@ struct LinkPicker: View {
     }
 
     private func choose(_ item: ResultRow) {
+        guard !loading, model.picker == mode else { return }
         focused = false
         model.picker = nil
         if mode == .notes, term.isEmpty {
@@ -268,7 +289,11 @@ struct LinkPicker: View {
         }
         if model.open(item.path, line: item.line), mode == .fullText, let snippet = item.snippet {
             model.lastSearch = (term, item.path, item.line)
-            model.editor.revealMatch(term, in: snippet, startingAt: item.line ?? 0)
+            let document = model.active
+            DispatchQueue.main.async { [term] in
+                guard model.active === document, model.picker == nil else { return }
+                document.editor.revealMatch(term, in: snippet, startingAt: item.line ?? 0)
+            }
         }
     }
 }

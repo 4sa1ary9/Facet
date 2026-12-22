@@ -27,7 +27,8 @@ final class MathRenderer: NSObject, WKNavigationDelegate {
 
     /// A rendered formula. Inline: `width` of the widget, the line box it
     /// makes (`lineHeight`, `baseline` from the top). Display: the whole
-    /// merged line (`lineHeight`) drawn full width. `image` covers
+    /// merged line (`lineHeight`), as wide as the formula and its `\tag`, so
+    /// the column can change without rendering again. `image` covers
     /// [-pad, width + pad] × [-pad, lineHeight + pad] around the widget box.
     final class Result {
         let image: NSImage
@@ -35,15 +36,30 @@ final class MathRenderer: NSObject, WKNavigationDelegate {
         let lineHeight: CGFloat
         let baseline: CGFloat
         let pad: CGFloat
-        init(image: NSImage, width: CGFloat, lineHeight: CGFloat, baseline: CGFloat, pad: CGFloat) {
-            self.image = image; self.width = width; self.lineHeight = lineHeight; self.baseline = baseline; self.pad = pad
+        /// 块级公式右端 `\tag` 编号连同它与公式间隔（2 × pad）的宽度，没有编号时为 0。
+        let tag: CGFloat
+        init(image: NSImage, width: CGFloat, lineHeight: CGFloat, baseline: CGFloat, pad: CGFloat, tag: CGFloat) {
+            self.image = image; self.width = width; self.lineHeight = lineHeight; self.baseline = baseline; self.pad = pad; self.tag = tag
         }
 
         /// Shrunk to `available` when the formula is wider than a whole line.
         func fitting(_ available: CGFloat) -> Result {
             guard width > available, available > 0 else { return self }
             let k = available / width
-            return Result(image: image, width: available, lineHeight: lineHeight * k, baseline: baseline * k, pad: pad * k)
+            return Result(image: image, width: available, lineHeight: lineHeight * k, baseline: baseline * k, pad: pad * k, tag: tag * k)
+        }
+
+        /// 块级公式在正文列里居中，编号靠右；两者会相碰时公式左移让开。
+        func drawDisplay(from left: CGFloat, to right: CGFloat, top: CGFloat) {
+            let split = width - tag + 2 * pad, k = image.size.width / (width + 2 * pad)
+            func draw(_ from: CGFloat, _ to: CGFloat, at x: CGFloat) {
+                image.draw(in: CGRect(x: x, y: top - pad, width: to - from, height: lineHeight + 2 * pad),
+                           from: CGRect(x: from * k, y: 0, width: (to - from) * k, height: image.size.height),
+                           operation: .sourceOver, fraction: 1, respectFlipped: true,
+                           hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            }
+            draw(0, split, at: min((left + right - width + tag) / 2, right - width) - pad)
+            if tag > 0 { draw(split, width + 2 * pad, at: right - tag + pad) }
         }
     }
 
@@ -118,10 +134,19 @@ final class MathRenderer: NSObject, WKNavigationDelegate {
           void l.offsetHeight;  // lay out so the KaTeX fonts start loading
           await document.fonts.ready;
           void l.offsetHeight;
+          // 块级公式按自身宽度截图：容器两侧各留出编号的位置，公式居中后左边距正好等于编号宽度
+          const h = o.display && span.querySelector('.katex-html');
+          let wide = 0, tag = 0;
+          if (h) {
+            const b = [...h.querySelectorAll(':scope > .base')].map(e => e.getBoundingClientRect()), t = h.querySelector(':scope > .tag');
+            if (b.length) wide = Math.ceil(Math.max(...b.map(r => r.right)) - Math.min(...b.map(r => r.left)));
+            if (t) tag = Math.ceil(t.getBoundingClientRect().width) + 2 * o.pad;
+            c.style.width = (wide + 2 * tag) + 'px';
+          }
           const lr = l.getBoundingClientRect(), sr = span.getBoundingClientRect(), zr = z.getBoundingClientRect();
           if (window.floLastError && window.floDebug) console.log(window.floLastError);
           const dbg = [...l.querySelectorAll('img,.katex-display,.katex')].map(e => { const r = e.getBoundingClientRect(); return e.className + ':' + (r.top - lr.top) + '/' + r.height }).join(' ');
-          return JSON.stringify([sr.width, lr.height, zr.bottom - lr.top, sr.left - lr.left, (window.floLastError || '') + dbg]);
+          return JSON.stringify([h ? wide + tag : sr.width, lr.height, zr.bottom - lr.top, h ? tag : sr.left - lr.left, tag, (window.floLastError || '') + dbg]);
         };
         </script></body></html>
         """
@@ -163,24 +188,21 @@ final class MathRenderer: NSObject, WKNavigationDelegate {
         guard loaded, !busy, let web = web, !queue.isEmpty else { return }
         let key = queue.removeFirst()
         busy = true
-        let width: CGFloat = 734
         let args: [String: Any] = ["formula": key.formula, "display": key.display, "fontSize": key.fontSize, "lineHeight": key.lineHeight,
-                                   "color": key.color, "fontFamily": key.fontFamily, "width": width,
+                                   "color": key.color, "fontFamily": key.fontFamily, "width": 734, "pad": Self.pad,
                                    "errorColor": key.errorColor, "codeBackground": key.codeBackground,
                                    "before": key.bufferBefore, "after": key.bufferAfter]
         web.callAsyncJavaScript("return await floRender(o)", arguments: ["o": args], in: nil, in: .page) { r in
             MainActor.assumeIsolated {
                 guard case .success(let v) = r, let s = v as? String,
-                      let raw = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [Any], raw.count == 5 else {
+                      let raw = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [Any], raw.count == 6 else {
                     self.finish(key, nil); return
                 }
                 if ProcessInfo.processInfo.environment["FLO_DEBUG_MATH"] != nil { NSLog("math %@ -> %@", key.formula, s) }
-                let a = raw.prefix(4).map { ($0 as? NSNumber)?.doubleValue ?? 0 }
+                let a = raw.prefix(5).map { ($0 as? NSNumber)?.doubleValue ?? 0 }
                 let w = CGFloat(a[0]), lh = CGFloat(a[1]), base = CGFloat(a[2]), left = CGFloat(a[3])
                 let pad = Self.pad
-                let rect = key.display
-                    ? CGRect(x: 0, y: 0, width: width, height: lh)
-                    : CGRect(x: left - pad, y: -pad, width: w + 2 * pad, height: lh + 2 * pad)
+                let rect = CGRect(x: left - pad, y: -pad, width: w + 2 * pad, height: lh + 2 * pad)
                 // 截图只含视图内的部分，超宽公式先把视图撑开，排版宽度由页面里的容器决定，不受影响。
                 if rect.maxX + pad > web.frame.width { web.setFrameSize(NSSize(width: rect.maxX + pad, height: web.frame.height)) }
                 // shift the page so the padded rect is inside the view
@@ -192,8 +214,7 @@ final class MathRenderer: NSObject, WKNavigationDelegate {
                         web.takeSnapshot(with: cfg) { img, _ in
                             MainActor.assumeIsolated {
                                 if let img = img {
-                                    self.finish(key, Result(image: img, width: key.display ? width : w, lineHeight: lh, baseline: base,
-                                                            pad: key.display ? 0 : pad))
+                                    self.finish(key, Result(image: img, width: w, lineHeight: lh, baseline: base, pad: pad, tag: CGFloat(a[4])))
                                 } else { self.finish(key, nil) }
                             }
                         }

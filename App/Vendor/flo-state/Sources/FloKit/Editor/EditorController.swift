@@ -307,7 +307,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
                     switch widget.kind {
                     case .table, .image, .wikiLink(_, true):
                         forceLines.insert(state.doc.lineAt(widget.from).number - 1)
-                    case .math(_, false):
+                    case .math:
                         // 不到半列的公式总能放下，不必重排。
                         guard let storage = textView.textStorage, widget.from < storage.length,
                               let box = storage.attribute(.floWidget, at: widget.from, effectiveRange: nil) as? WidgetBox,

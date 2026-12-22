@@ -242,6 +242,22 @@ struct WorkspaceTests {
         #expect(document.editor.text == text)
     }
 
+    /// 把视图画成位图，返回查询某一行实际画出的左右边界的函数。
+    private func inkReader(of view: NSView) throws -> (CGRect) -> (CGFloat, CGFloat)? {
+        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let pixels = try #require(bitmap.bitmapData)
+        let alpha = bitmap.bitmapFormat.contains(.alphaFirst) ? 0 : 3
+        let scale = CGFloat(bitmap.pixelsWide) / view.bounds.width
+        return { rect in
+            let rows = Int(rect.minY * scale)..<min(bitmap.pixelsHigh, Int(rect.maxY * scale))
+            func drawn(_ x: Int) -> Bool { rows.contains { pixels[$0 * bitmap.bytesPerRow + x * 4 + alpha] > 80 } }
+            let columns = 0..<bitmap.pixelsWide
+            guard let first = columns.first(where: drawn), let last = columns.last(where: drawn) else { return nil }
+            return (CGFloat(first) / scale, CGFloat(last) / scale)
+        }
+    }
+
     @Test func inlineMathWrapsWholeInsideTheColumn() async throws {
         let document = WorkspaceDocument()
         let editor = document.editor
@@ -270,19 +286,7 @@ struct WorkspaceTests {
                     editor.scrollView.frame.size.width = width
                     editor.layoutColumn()
                     editor.ensureFullLayout()
-                    let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-                    view.cacheDisplay(in: view.bounds, to: bitmap)
-                    let pixels = try #require(bitmap.bitmapData)
-                    let alpha = bitmap.bitmapFormat.contains(.alphaFirst) ? 0 : 3
-                    let scale = CGFloat(bitmap.pixelsWide) / view.bounds.width
-                    /// 一行里实际画出的左右边界。
-                    func ink(_ rect: CGRect) -> (CGFloat, CGFloat)? {
-                        let rows = Int(rect.minY * scale)..<min(bitmap.pixelsHigh, Int(rect.maxY * scale))
-                        func drawn(_ x: Int) -> Bool { rows.contains { pixels[$0 * bitmap.bytesPerRow + x * 4 + alpha] > 80 } }
-                        let columns = 0..<bitmap.pixelsWide
-                        guard let first = columns.first(where: drawn), let last = columns.last(where: drawn) else { return nil }
-                        return (CGFloat(first) / scale, CGFloat(last) / scale)
-                    }
+                    let ink = try inkReader(of: view)
                     let origin = view.textContainerOrigin
                     let right = origin.x + (view.textContainer?.size.width ?? 0)
                     layout.enumerateTextLayoutFragments(from: layout.documentRange.location, options: [.ensuresLayout]) { fragment in
@@ -318,6 +322,58 @@ struct WorkspaceTests {
         #expect(storage.attribute(.kern, at: ranges[0].location, effectiveRange: nil) == nil)
         view.setSelectedRange(NSRange(location: 4, length: 0))
         #expect(storage.attribute(.kern, at: ranges[0].location, effectiveRange: nil) != nil)
+        #expect(editor.text == text)
+    }
+
+    @Test func displayMathFollowsTheColumn() async throws {
+        let document = WorkspaceDocument()
+        let editor = document.editor
+        let view = editor.textView
+        let sum = (1...40).map { "x_{\($0)}" }.joined(separator: "+")
+        let formulas = ["$$a+b$$", #"$$E=mc^2 \tag{7}$$"#, "$$\n\(sum) \\tag{12}\n$$", "$$\(sum)=y$$"]
+        let text = "正文\n\n" + formulas[0] + "\n\n" + formulas[1] + "\n\n" + formulas[2] + "\n\n> " + formulas[3] + "\n\n正文"
+        let starts = formulas.map { (text as NSString).range(of: $0).location }
+        editor.scrollView.frame = NSRect(x: 0, y: 0, width: 1000, height: 700)
+        editor.load(text)
+        let storage = try #require(view.textStorage)
+        let layout = try #require(view.textLayoutManager)
+        let content = try #require(layout.textContentManager)
+        for size in [16, 21] {
+            var style = ReadingStyle()
+            style.size = size
+            style.width = 860
+            style.apply(to: editor, theme: .oneLight)
+            func rendered() -> Bool { starts.allSatisfy { storage.attribute(NSAttributedString.Key("flo.widget"), at: $0, effectiveRange: nil) != nil } }
+            for _ in 0..<200 where !rendered() { try await Task.sleep(for: .milliseconds(50)) }
+            try #require(rendered())
+            for live in [true, false] {
+                document.setMode(live ? .live : .preview)
+                var halves = Set<Int>()
+                for width in [444.0, 564, 756, 1000] {
+                    try await Task.sleep(for: .milliseconds(10))
+                    editor.scrollView.frame.size.width = width
+                    editor.layoutColumn()
+                    editor.ensureFullLayout()
+                    let ink = try inkReader(of: view)
+                    let origin = view.textContainerOrigin
+                    let right = origin.x + (view.textContainer?.size.width ?? 0)
+                    let left = view.bounds.width - right  // 正文列在视图里居中
+                    let bounds = try starts.map { start in
+                        let location = try #require(content.location(content.documentRange.location, offsetBy: start))
+                        let fragment = try #require(layout.textLayoutFragment(for: location))
+                        return try #require(ink(fragment.layoutFragmentFrame.offsetBy(dx: origin.x, dy: origin.y)))
+                    }
+                    let label = "\(size) · \(document.mode) · \(width)"
+                    let edge = CGFloat(size) / 4
+                    #expect(abs(bounds[0].0 + bounds[0].1 - left - right) < edge, "没有居中：\(label)")
+                    halves.insert(Int((view.bounds.midX - bounds[1].0).rounded()))
+                    #expect(abs(bounds[1].1 - right) < edge, "编号没有靠右：\(label)")
+                    #expect(abs(bounds[2].0 - left) < edge && abs(bounds[2].1 - right) < edge, "超宽公式没有铺满正文列：\(label)")
+                    #expect(abs(bounds[3].1 - right) < edge, "引用里的公式没有收在正文列内：\(label)")
+                }
+                #expect(halves.max()! - halves.min()! <= 1, "带编号的公式没有居中：\(size) · \(document.mode)")
+            }
+        }
         #expect(editor.text == text)
     }
 

@@ -364,11 +364,9 @@ final class AttributeApplier {
             case .math(_, let display) where w.to > w.from:
                 guard let key = mathKey(w, plan: plan, index: index),
                       var r = MainActor.assumeIsolated({ MathRenderer.shared.result(key) }) else { continue }
-                if !display {
-                    // 与下面的段落缩进一致。隐藏的源码也占极小宽度，一并扣除，超宽公式才能和它留在同一行。
-                    let indent = CGFloat(ls.paddingLeftCh) * ch + quoteIndent + (ls.callout == nil ? 0 : 34)
-                    r = r.fitting(columnWidth - theme.spaceWidth - indent - hiddenFont.pointSize * CGFloat(w.to - w.from))
-                }
+                // 与下面的段落缩进一致。隐藏的源码也占极小宽度，一并扣除，超宽的行内公式才能和它留在同一行。
+                let indent = CGFloat(ls.paddingLeftCh) * ch + quoteIndent + (ls.callout == nil ? 0 : 34)
+                r = r.fitting(columnWidth - indent - (display ? 0 : theme.spaceWidth + hiddenFont.pointSize * CGFloat(w.to - w.from)))
                 let box = WidgetBox(w, width: r.width)
                 box.math = r
                 if display { mathDisplay = box } else {

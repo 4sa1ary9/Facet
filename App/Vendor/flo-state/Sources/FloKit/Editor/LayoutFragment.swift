@@ -456,12 +456,15 @@ final class FloLayoutFragment: NSTextLayoutFragment {
                                    widget: box.widget, url: box.image?.url)
         case .math(_, let display):
             guard let m = box.math else { return }
-            let rect: CGRect
             if display {
-                rect = CGRect(x: lineLeft, y: p.lineTop, width: m.width, height: m.lineHeight)
-            } else {
-                rect = CGRect(x: p.x - m.pad, y: p.lineTop + box.yOffset - m.pad, width: m.width + 2 * m.pad, height: m.lineHeight + 2 * m.pad)
+                // 正文列去掉引用、列表和 callout 的缩进；tailIndent 里另含一个空格宽度，公式不需要。
+                guard let style = paragraph.flatMap(paragraphStyle) else { return }
+                let containerLeft = lineLeft - editorGutter
+                m.drawDisplay(from: containerLeft + style.headIndent, to: containerLeft + containerWidth + style.tailIndent + theme.spaceWidth,
+                              top: p.lineTop)
+                return
             }
+            let rect = CGRect(x: p.x - m.pad, y: p.lineTop + box.yOffset - m.pad, width: m.width + 2 * m.pad, height: m.lineHeight + 2 * m.pad)
             m.image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
                          hints: [.interpolation: NSImageInterpolation.high.rawValue])
         case .htmlBlock:

@@ -66,7 +66,9 @@ struct WorkspaceView: View {
     private var sidebar: some View {
         VStack(spacing: 0) {
             sidebarControls.workspaceHeader()
-            if model.focusOnly || model.section != .files {
+            if model.section == .highlights && !model.focusOnly {
+                HighlightSidebar(browser: model, today: today)
+            } else if model.focusOnly || model.section != .files {
                 StudySidebar(browser: model, today: today)
             } else if let library = model.library {
                 NoteList(library: library, model: model, today: today).id(library.root)

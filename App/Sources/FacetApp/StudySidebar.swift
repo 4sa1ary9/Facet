@@ -2,7 +2,7 @@ import FacetCore
 import SwiftUI
 
 enum StudySection: String, CaseIterable {
-    case files = "文件", knowledge = "知识点", paper = "论文", career = "求职"
+    case files = "文件", knowledge = "知识点", paper = "论文", career = "求职", highlights = "划线"
 
     var symbol: String {
         switch self {
@@ -10,6 +10,7 @@ enum StudySection: String, CaseIterable {
         case .knowledge: "rectangle.stack"
         case .paper: "books.vertical"
         case .career: "briefcase"
+        case .highlights: "highlighter"
         }
     }
 }

@@ -47,6 +47,12 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
     /// Called after every document change (for autosave etc.).
     public var onDocChanged: ((EditorState) -> Void)?
     package var onTableCellModified: ((Bool) -> Void)?
+    package var onTextChanges: (([ChangeSet]) -> Void)?
+    package var onMouseSelection: (() -> Void)?
+    package var highlightAction: ((NSRange) -> (String, () -> Void)?)?
+    package var highlightedCharacters = IndexSet() {
+        didSet { if oldValue != highlightedCharacters { textView.needsDisplay = true } }
+    }
     public var onSelectionChanged: ((EditorState) -> Void)?
     /// A click on a rendered link / URL (`href`) or wiki link (`wiki` = inner text).
     public var onLinkClick: ((LinkClick) -> Void)?
@@ -619,6 +625,8 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         storage.endEditing()
         suppressSync = false
         DispatchQueue.main.async { [weak self] in self?.textView.refreshDocumentHeight() }
+        // 实时模式显隐标记会重新折行，背景色块要跟着新的文字位置重画。
+        if !toApply.isEmpty && !highlightedCharacters.isEmpty { textView.needsDisplay = true }
         lineSigs = newSigs
         plan = newPlan
         renderCount += 1
@@ -643,9 +651,17 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
     public func textDidChange(_ notification: Notification) {
         guard !suppressSync, let edit = pendingEdit, let storage = textView.textStorage else { return }
         pendingEdit = nil
-        // whole characters only: a range cutting an emoji in half becomes U+FFFD as a Swift String
         let ns = storage.string as NSString
         var range = edit.range
+        // AppKit 常把打字的改动报到段尾。去掉两端未变的文字，划线才能跟随实际编辑处。
+        let old = state.doc.units
+        let oldEnd = NSMaxRange(range) - edit.delta
+        while range.length > 0, range.location < oldEnd, old[range.location] == ns.character(at: range.location) {
+            range.location += 1; range.length -= 1
+        }
+        while range.length > 0, NSMaxRange(range) - edit.delta > range.location,
+              old[NSMaxRange(range) - edit.delta - 1] == ns.character(at: NSMaxRange(range) - 1) { range.length -= 1 }
+        // whole characters only: a range cutting an emoji in half becomes U+FFFD as a Swift String
         if range.location > 0, range.location < ns.length, (0xDC00...0xDFFF).contains(ns.character(at: range.location)) {
             range.location -= 1; range.length += 1
         }
@@ -658,7 +674,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         session.dispatch(TransactionSpec(changes: [Change(from: range.location, to: oldTo, insert: insert)],
                                          selection: sel, userEvent: nativeUserEvent))
         nativeUserEvent = "input"
-        markEdited(from: range.location, to: range.location + range.length, in: session.state.doc)
+        markEdited(from: edit.range.location, to: NSMaxRange(edit.range), in: session.state.doc)
         if session.state.doc.length != storage.length {
             // a filter rejected the edit: put the text view back in sync
             resyncStorage()
@@ -843,6 +859,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         }
         render()
         setNativeSelection(state.selection)
+        if before.selection != state.selection { onSelectionChanged?(state) }
         if scroll { textView.scrollRangeToVisible(NSRange(location: state.selection.main.head, length: 0)) }
         if old != new { onDocChanged?(state) }
         features.stateDidChange()
@@ -1121,6 +1138,7 @@ public final class FloTextView: NSTextView {
         RunLoop.current.add(pump, forMode: .eventTracking)
         defer { pump.invalidate() }
         super.mouseDown(with: event)
+        if selectedRange().length > 0 { controller?.onMouseSelection?() }
     }
 
     private func pumpScrollDuringDrag() {
@@ -1171,8 +1189,19 @@ public final class FloTextView: NSTextView {
     }
 
     public override func menu(for event: NSEvent) -> NSMenu? {
-        guard isEditable else { return super.menu(for: event) }
-        var base = controller?.features.contextMenu(for: event) ?? super.menu(for: event)
+        var base = isEditable ? controller?.features.contextMenu(for: event) : nil
+        if base == nil { base = super.menu(for: event) }
+        var range = selectedRange()
+        if range.length == 0 {
+            range.location = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+        }
+        if let (title, action) = controller?.highlightAction?(range) {
+            let menu = base ?? NSMenu()
+            if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
+            menu.insertItem(ClosureItem(title, action), at: 0)
+            base = menu
+        }
+        guard isEditable else { return base }
         if let spelling = spellingItems(at: convert(event.locationInWindow, from: nil)) {
             let menu = base ?? NSMenu()
             if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }

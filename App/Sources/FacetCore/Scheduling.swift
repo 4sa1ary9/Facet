@@ -4,6 +4,11 @@ package import FSRS
 extension Learning {
     package typealias Grade = Rating
 
+    static func recordGrade(_ grade: Grade, at date: Date, in grades: inout [(Date, Grade)]) {
+        if let previous = grades.last, localDay(previous.0) == localDay(date) { grades.removeLast() }
+        grades.append((date, grade))
+    }
+
     static func schedule(after date: Date, grades: [(Date, Grade)]) -> (due: String, days: Int) {
         let calendar = Calendar.current
         let start = calendar.startOfDay(for: date)

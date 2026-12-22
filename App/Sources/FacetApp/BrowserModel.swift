@@ -21,6 +21,7 @@ final class BrowserModel {
     private(set) var refreshing = false
     private(set) var revision = 0
     private(set) var studyRevision = 0
+    @ObservationIgnored weak var studyModel: TodayModel?
     private(set) var papers = [Paper]()
     private(set) var destinations = [LinkDestination]()
     private(set) var backlinks = [FacetCore.Index.Reference]()
@@ -177,6 +178,7 @@ final class BrowserModel {
         editor.topInset = 20
         editor.textView.checksSpelling = false
         editor.textView.isEditable = false
+        configureHighlights(tab)
         editor.onDocChanged = { [weak self, weak tab] state in
             // 外部移动使文件变为只读后，表格或输入法仍可能提交最后一次编辑。
             guard let tab, tab.editable || tab.conflict else { return }
@@ -334,6 +336,7 @@ final class BrowserModel {
             if !editing, tab.modified, data == tab.encodedText {
                 // 另一编辑器已写入同一份内容，保留本窗口的撤销栈与选区。
                 tab.acceptSavedText(data)
+                saveHighlights(tab)
             } else if tab.modified || editing {
                 tab.conflict = true
                 message = "“\(title(of: tab))”已在磁盘更改，已保留编辑内容，可另存副本。"
@@ -403,12 +406,15 @@ final class BrowserModel {
         let normalized = tab.usesCRLF ? text.replacingOccurrences(of: "\r\n", with: "\n") : text
         editor.load(normalized, documentPath: url.path, foldProperties: folded)
         tab.acceptSavedText(data)
+        tab.dismissHighlight()
+        tab.syncHighlights(studyModel?.learning, reloaded: true)
         // FloKit 会归一化换行，只允许原文可逐字节往返的文件进入编辑。
         tab.roundTrips = data == tab.encodedText
         tab.editable = library.allowsEditing(url, workspace: root) && tab.roundTrips
         editor.textView.isEditable = tab.editable && tab.mode != .preview
         if let position { restore(position, in: tab) }
         else { editor.scrollView.contentView.scroll(to: .zero) }
+        tab.selection = editor.textView.selectedRange()
     }
 
 
@@ -451,6 +457,7 @@ final class BrowserModel {
             try Workspace(root).saveNote(data, at: file, in: library, replacing: tab.original)
             tab.trackFile()
             tab.acceptSavedText(data)
+            saveHighlights(tab)
             if !automatic { editor.refreshViewport() }
         } catch {
             tab.conflict = true

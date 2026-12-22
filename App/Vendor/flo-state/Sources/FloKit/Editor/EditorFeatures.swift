@@ -109,6 +109,9 @@ public final class EditorFeatures {
     func stateDidChange() {
         let trs = pendingTransactions
         pendingTransactions.removeAll()
+        if trs.contains(where: { !$0.changes.isEmpty }) {
+            editor.onTextChanges?(trs.map(\.changes))
+        }
         if !bufferTransactions { completionTransactions(trs) }
         if searchPanelOpen { editor.textView.needsDisplay = true }
         if isFindOpen { updateOverview(); findOverlayIfCreated?.refreshCounter() }

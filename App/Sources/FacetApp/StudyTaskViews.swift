@@ -8,16 +8,17 @@ struct StudyTag: View {
     let study: Learning
     let browser: BrowserModel
 
-    private var tag: (String, Color) {
+    static func resolve(_ path: String, career: Bool = false, study: Learning, browser: BrowserModel) -> (String, Color) {
         let library = String(path.prefix { $0 != "/" })
         let folder = browser.libraries.first { $0.id == library }?.root.lastPathComponent
         let names = [library, folder].compactMap { $0?.lowercased() }
-        if point?.career == true || names.contains("career") { return ("career", .orange) }
+        if career || names.contains("career") { return ("career", .orange) }
         for name in names {
             switch name {
             case "computer-vision", "cv": return ("cv", .purple)
             case "llm", "llms": return ("llm", .blue)
             case "agent", "agents": return ("agent", .teal)
+            case "backend": return ("backend", .green)
             case "algorithm", "algorithms": return ("algorithm", .indigo)
             case "artificial-intelligence", "ai": return ("ai", .blue)
             default: continue
@@ -29,7 +30,7 @@ struct StudyTag: View {
     }
 
     var body: some View {
-        let (name, color) = tag
+        let (name, color) = Self.resolve(path, career: point?.career == true, study: study, browser: browser)
         Text(verbatim: name)
             .interfaceFont(.callout).fontWeight(.regular)
             .foregroundStyle(color.mix(with: .primary, by: scheme == .dark ? 0.65 : 0.35))

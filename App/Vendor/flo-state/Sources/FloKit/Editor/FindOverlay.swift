@@ -112,9 +112,19 @@ extension EditorFeatures {
     }
 
     func drawHighlights(_ dirty: NSRect) {
-        let hs = visibleHighlights()
-        guard !hs.isEmpty else { return }
-        for (m, sel) in hs {
+        if !editor.highlightedCharacters.isEmpty {
+            let (from, to) = editor.visibleCharacterRange()
+            var visible = editor.highlightedCharacters
+            for fold in editor.folds { visible.remove(integersIn: fold.from..<fold.to) }
+            let dark = editor.textView.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            (dark ? NSColor(hex: "#E5B95C").withAlphaComponent(0.20) : NSColor(hex: "#EAB308").withAlphaComponent(0.22)).setFill()
+            for span in visible.rangeView(of: from..<to) {
+                for rect in editor.segmentRects(span.lowerBound, span.upperBound) where rect.intersects(dirty) {
+                    rect.fill(using: .sourceOver)
+                }
+            }
+        }
+        for (m, sel) in visibleHighlights() {
             (sel ? Self.selectedMatchColor : Self.matchColor).setFill()
             for r in editor.segmentRects(m.from, m.to) where r.intersects(dirty) { r.fill(using: .sourceOver) }
         }
@@ -182,8 +192,21 @@ extension EditorController {
         return (lo, min(hi, state.doc.length))
     }
 
+    package func revealHighlight(_ range: NSRange) {
+        let clip = scrollView.contentView
+        let top = clip.bounds.minY
+        // 只放光标，选区会盖住底色。
+        features.applySearch(TransactionSpec(selection: .cursor(range.location), userEvent: "select.search"))
+        if clip.bounds.minY != top, let line = segmentRects(range.location, NSMaxRange(range)).first {
+            let y = min(textView.frame.height - clip.bounds.height, line.minY - clip.bounds.height / 3)
+            clip.scroll(to: CGPoint(x: clip.bounds.minX, y: max(0, y)))
+            scrollView.reflectScrolledClipView(clip)
+        }
+        textView.showFindIndicator(for: range)
+    }
+
     /// Text segment rects for `from..<to` in text view coordinates.
-    func segmentRects(_ from: Int, _ to: Int) -> [NSRect] {
+    package func segmentRects(_ from: Int, _ to: Int) -> [NSRect] {
         guard let tlm = textView.textLayoutManager, let tcm = tlm.textContentManager,
               let a = tcm.location(tcm.documentRange.location, offsetBy: from),
               let b = tcm.location(tcm.documentRange.location, offsetBy: to),

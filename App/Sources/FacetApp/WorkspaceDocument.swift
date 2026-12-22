@@ -94,6 +94,18 @@ final class WorkspaceDocument: Identifiable {
     @ObservationIgnored var savedUnits = [UInt16]()
     @ObservationIgnored var outlineTask: Task<(navigation: [Heading], headings: [Heading]), Never>?
     var textRevision = 0
+    @ObservationIgnored var highlights = [UUID: Highlight]()
+    var highlightRanges = [UUID: NSRange]() {
+        didSet {
+            var characters = IndexSet()
+            for range in highlightRanges.values { characters.insert(integersIn: range.location..<NSMaxRange(range)) }
+            editor.highlightedCharacters = characters
+        }
+    }
+    var selection = NSRange()
+    var highlightButton: CGPoint?
+    @ObservationIgnored var highlightDelay: Task<Void, Never>?
+    let highlightControl = WorkspaceAnchor()
     var resumedReading = false
     var missingPart: Paper.Part?
 
@@ -132,6 +144,7 @@ final class WorkspaceDocument: Identifiable {
 
     func setMode(_ value: RenderPlanner.Mode) {
         guard mode != value, !editor.textView.hasMarkedText() else { return }
+        dismissHighlight()
         editor.features.closeFind()
         editor.setMode(value)
         mode = value

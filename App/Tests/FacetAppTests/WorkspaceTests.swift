@@ -7,6 +7,90 @@ import Testing
 
 @MainActor
 struct WorkspaceTests {
+    @Test func highlightsExpandInlineSyntaxAndFollowSavedEdits() async throws {
+        let fm = FileManager.default
+        let name = UUID().uuidString
+        let base = fm.temporaryDirectory.appendingPathComponent(name)
+        let root = base.appendingPathComponent("Knowledge")
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        try fm.createDirectory(at: root.appendingPathComponent("cv/wiki"), withIntermediateDirectories: true)
+        let path = "cv/wiki/笔记.md"
+        let file = root.appendingPathComponent(path)
+        let source = """
+        # 标题
+
+        公式 $x+y$ 与 [论文](paper.md) 和 [[目标|别名]]。
+
+        $$x=y$$
+
+        | 甲 | 乙 |
+        | --- | --- |
+        | 一 | 二 |
+
+        ```mermaid
+        graph TD
+        A --> B
+        ```
+
+        ![图片](image.png)
+        """
+        try Data(source.utf8).write(to: file)
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        let model = TodayModel(root: root, defaults: defaults)
+        model.refreshStudy(browser)
+        try #require(browser.open(path))
+        let tab = browser.active
+        let view = tab.editor.textView
+        func range(_ word: String) -> NSRange { (tab.editor.text as NSString).range(of: word) }
+        for mode in [tab.mode, .source, .preview] {
+            tab.setMode(mode)
+            #expect(try tab.captureHighlight(range("x+")).quote == "$x+y$")
+            #expect(try tab.captureHighlight(range("论")).quote == "[论文](paper.md)")
+            #expect(try tab.captureHighlight(range("别")).text == "别名")
+            #expect(throws: FacetError.self) { try tab.captureHighlight(range("x=y")) }
+            #expect(throws: FacetError.self) { try tab.captureHighlight(range("甲")) }
+            #expect(throws: FacetError.self) { try tab.captureHighlight(range("graph TD")) }
+            #expect(throws: FacetError.self) { try tab.captureHighlight(range("图片")) }
+        }
+        let selected = range("公式 $x+y$ 与 [论文](paper.md)")
+        view.setSelectedRange(selected)
+        browser.toggleHighlight(tab, range: selected)
+        let mark = try #require(model.learning?.marks.values.first)
+        #expect(mark.anchor.text == "公式 $x+y$ 与 论文")
+        #expect(mark.anchor.heading == ["标题"])
+        #expect(try String(contentsOf: file, encoding: .utf8) == source)
+        let action = model.lastStudy?.at
+        tab.setMode(.live)
+        view.insertText("🟢", replacementRange: NSRange(location: selected.location, length: 0))
+        #expect(tab.highlightRanges[mark.id]?.location == selected.location + 2)
+        // 打字时 AppKit 会把改动范围报到段尾。
+        let storage = try #require(view.textStorage), caret = selected.location + 3
+        storage.beginEditing()
+        storage.replaceCharacters(in: NSRange(location: caret, length: 0), with: "新")
+        let end = NSMaxRange((storage.string as NSString).lineRange(for: NSRange(location: caret, length: 0)))
+        storage.edited(.editedAttributes, range: NSRange(location: caret, length: end - caret), changeInLength: 0)
+        storage.endEditing()
+        view.didChangeText()
+        browser.save()
+        #expect(model.learning?.marks[mark.id]?.anchor.quote == "公新式 $x+y$ 与 [论文](paper.md)")
+        #expect(model.lastStudy?.at == action)
+        let restored = try Learning(#require(browser.index))
+        #expect(restored.marks[mark.id]?.anchor.text == "公新式 $x+y$ 与 论文")
+        let edited = try #require(tab.highlightRanges[mark.id])
+        view.insertText("", replacementRange: edited)
+        #expect(tab.highlightRanges[mark.id] == nil)
+        _ = tab.editor.handleKey("Mod-z")
+        #expect(tab.highlightRanges[mark.id] == edited)
+        model.undoStudy(browser)
+        #expect(tab.highlightRanges.isEmpty && model.learning?.marks.isEmpty == true)
+    }
+
     @Test func quotedTextAlignsWithWrappedLines() throws {
         let document = WorkspaceDocument()
         let text = "> 正文\n\n> > 嵌套\n\n> - 列表\n> - [ ] 任务\n\n> 1. 编号\n\n> ```\n> 代码\n> ```\n\n> [!note] 标题\n> 内容"

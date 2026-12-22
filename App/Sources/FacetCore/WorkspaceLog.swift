@@ -59,11 +59,13 @@ struct WorkspaceLog {
     private enum Change {
         case reading(PlannedReading)
         case point(PointEvent)
+        case mark(HighlightEvent)
     }
     private typealias Entry = (at: Date, order: Int, device: String, change: Change)
 
     private(set) var reviews = [ReviewEvent]()
     private(set) var reading = [PlannedReading]()
+    private(set) var marks = [HighlightEvent]()
     private(set) var points = [PointEvent]()
     private(set) var tasks = [String: Bool]()
 
@@ -97,6 +99,9 @@ struct WorkspaceLog {
                 } else if PlannedReading.Kind(rawValue: type) != nil {
                     let item = try decoder.decode(PlannedReading.self, from: line)
                     entries.append((item.at, order, device, .reading(item)))
+                } else if selection == .study, HighlightEvent.Kind(rawValue: type) != nil {
+                    let event = try decoder.decode(HighlightEvent.self, from: line)
+                    entries.append((event.at, order, device, .mark(event)))
                 } else if let kind = PointEvent.Kind(rawValue: type) {
                     switch (selection, kind) {
                     case (.study, _), (_, .move), (.today, .today): break
@@ -159,6 +164,10 @@ struct WorkspaceLog {
         }
         for entry in entries.reversed() where entry.at <= date {
             switch entry.change {
+            case .mark(var event):
+                if let path = event.path { event.path = physical[path] ?? path }
+                if let paper = event.paper { event.paper = physical[paper] ?? paper }
+                marks.append(event)
             case .reading(var item):
                 if let path = physical[item.path] { item.path = path }
                 item.siblings = item.siblings?.map { physical[$0] ?? $0 }
@@ -172,6 +181,7 @@ struct WorkspaceLog {
                 points.append(event)
             }
         }
+        marks.reverse()
         reading.reverse()
         points.reverse()
 

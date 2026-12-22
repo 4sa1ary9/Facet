@@ -240,9 +240,11 @@ final class TodayModel {
 
 extension TodayModel {
     func refreshStudy(_ browser: BrowserModel) {
+        browser.studyModel = self
         handwritten = []
         guard let index = browser.index else { learning = nil; studyError = nil; return }
         refreshLearning(index)
+        browser.syncHighlights()
         checkReview(browser)
         do { handwritten = try index.handwritten(on: localDay(.now), local: true) }
         catch { browser.message = "手写计划读取失败。\(error.localizedDescription)" }
@@ -309,6 +311,7 @@ extension TodayModel {
             try index.workspace.undoStudy(action.at)
             lastStudy = nil
             refreshLearning(index)
+            browser.syncHighlights()
             restoreReview(afterUndo: action.at, browser: browser)
             guard let plan else { throw FacetError(studyError ?? "学习记录读取失败。") }
             try plan.writeSnapshots(action.days)

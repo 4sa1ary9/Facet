@@ -221,6 +221,11 @@ private struct MovePlan {
         var assets = [String: String]()
         for (key, actual) in graph.assets {
             if key != actual && project(actual) != actual { throw FacetError("移动目标涉及符号链接：\(key)") }
+            if key == actual && key.lowercased().hasSuffix(".pdf") {
+                let source = graph.physical(key)
+                let target = moved(source)
+                if source != target { physical[source] = target }
+            }
             assets[project(key)] = project(actual)
         }
         var notes = [String: Note]()
@@ -343,7 +348,7 @@ private struct MovePlan {
     }
 
     private mutating func checkMetadata() throws {
-        guard !redirects.isEmpty else { return }
+        guard !redirects.isEmpty || !physical.isEmpty else { return }
         let workspace = index.workspace
         let fm = FileManager.default
         let before = try workspace.focus()

@@ -286,8 +286,12 @@ private struct PaneFocus: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
-        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak view] event in
+        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel]) { [weak view] event in
             guard let view, let window = view.window, event.window === window else { return event }
+            if tab.highlightDelay != nil && (event.type != .leftMouseDown || !tab.highlightControl.contains(event)) {
+                tab.dismissHighlight()
+            }
+            if event.type == .scrollWheel { return event }
             if event.type == .keyDown {
                 // 在 Window 的默认关闭命令和编辑器之前处理，仅活动窗格接管本窗口的按键。
                 guard tab === model.active, window.isKeyWindow, window.attachedSheet == nil,

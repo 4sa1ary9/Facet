@@ -59,6 +59,7 @@ package struct Learning: Sendable {
     let date: Date
     private var ratings = [String: [(Date, Grade)]]()
     package let budget: Int
+    package let marks: [UUID: Highlight]
     package private(set) var points = [String: StudyPoint]()
     package private(set) var conflicts = [String: Set<String>]()
     package private(set) var history = [String: Set<String>]()
@@ -112,6 +113,7 @@ package struct Learning: Sendable {
         day = localDay(at)
         budget = max(0, minutes)
         self.plan = plan
+        marks = try Self.restoreMarks(log.marks, index: index)
         paths = Set(plan.targets.values)
         for path in paths.sorted() {
             guard let doc = index.documents[path] else { continue }
@@ -194,8 +196,7 @@ package struct Learning: Sendable {
                 points[id]?.suggestion = nil
                 last[id] = event.at
                 if let rating = event.rating {
-                    if let previous = ratings[id]?.last, localDay(previous.0) == date { ratings[id]?.removeLast() }
-                    ratings[id, default: []].append((event.at, rating))
+                    Self.recordGrade(rating, at: event.at, in: &ratings[id, default: []])
                 }
             case .move, .relate, .separate: continue
             }
@@ -256,8 +257,7 @@ package struct Learning: Sendable {
 
     package func nextReview(_ id: String, grade: Grade, at: Date) -> (due: String, days: Int) {
         var grades = ratings[id] ?? []
-        if let previous = grades.last, localDay(previous.0) == localDay(at) { grades.removeLast() }
-        grades.append((at, grade))
+        Self.recordGrade(grade, at: at, in: &grades)
         return Self.schedule(after: at, grades: grades)
     }
 

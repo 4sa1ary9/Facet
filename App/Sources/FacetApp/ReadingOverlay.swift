@@ -39,6 +39,26 @@ struct ReadingOverlay: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .overlay(alignment: .topLeading) {
+                if let point = tab.highlightButton, tab === browser.active {
+                    Button {
+                        browser.toggleHighlight(tab, range: tab.editor.textView.selectedRange())
+                    } label: {
+                        Label(tab.highlight(at: tab.selection) == nil ? "划线" : "移除划线", systemImage: "highlighter")
+                            .padding(.horizontal, 12).padding(.vertical, 6).contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain).focusable(false).interfaceFont(.callout)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay { Capsule().strokeBorder(.separator) }
+                    .background(tab.highlightControl)
+                    .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
+                    .position(x: max(50, min(proxy.size.width - 50, point.x)), y: max(17, point.y))
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+                tab.dismissHighlight()
+            }
+            .onDisappear { tab.dismissHighlight() }
             .overlay(alignment: .trailing) {
                 if room, headings.count >= 3 {
                     outline(height: proxy.size.height)
@@ -69,6 +89,7 @@ struct ReadingOverlay: View {
             // 只在用户滚动时收起。公式渲染后保持正文位置也会改变滚动值。
             .onReceive(NotificationCenter.default.publisher(for: NSScrollView.didLiveScrollNotification, object: tab.editor.scrollView)) { _ in
                 resumed = false
+                tab.dismissHighlight()
             }
             .task(id: browser.reading.width) {
                 await Task.yield()

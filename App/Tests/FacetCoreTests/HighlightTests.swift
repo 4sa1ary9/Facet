@@ -3,6 +3,51 @@ import Testing
 @testable import FacetCore
 
 struct HighlightTests {
+    @Test func highlightReviewQueueBudgetAndHistory() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let today = Calendar.current.startOfDay(for: .now)
+            let start = try #require(Calendar.current.date(byAdding: .day, value: -2, to: today))
+            let paper = "llm/wiki/模型 A.md"
+            let ids = (0..<14).map { _ in UUID() }
+            let events = ids.enumerated().map { i, id in
+                HighlightEvent(type: .add, at: i == 13 ? today : start + Double(i), id: id,
+                               path: i == 1 ? "sources/raw/原文.pdf" : i.isMultiple(of: 3) ? paper : "llm/wiki/其他.md",
+                               paper: i == 1 ? paper : nil, page: i == 1 ? 2 : nil,
+                               offset: 0, quote: "摘录\(i)", prefix: "", suffix: "")
+            }
+            try index.workspace.appendLog(events)
+            func replay(_ offset: Double) throws -> Learning { try Learning(index, at: today + offset, minutes: 0, preview: false) }
+            try replay(1).editHighlight(ids[12], paused: true, at: today + 2)
+            let study = try replay(3)
+            let queue = study.highlightQueue()
+            #expect(queue.count == 10 && queue.prefix(3).map(\.id) == [ids[0], ids[2], ids[1]])
+            #expect(!queue.contains { $0.id == ids[12] || $0.id == ids[13] })
+            #expect(study.highlightQueue(Array(study.marks.values)).count == 13)
+            #expect(study.overview().overdue == 12 && study.overview().due[0].highlights == 12)
+            #expect(study.overview().due[1].count == 1)
+            let early = try #require(study.marks[ids[13]])
+            try study.rate(early, grade: .again, at: today + 4)
+            let updated = try replay(5)
+            #expect(!updated.containsReview(early))
+            let mark = try #require(updated.marks[early.id])
+            let due = updated.nextReview(mark, grade: .easy, at: today + 6).due
+            try updated.rate(mark, grade: .easy, at: today + 6)
+            #expect(try replay(7).highlightQueue().count == 9)
+            for (i, item) in queue.prefix(9).enumerated() {
+                try study.rate(item, grade: .good, at: today + Double(10 + i))
+            }
+            let done = try replay(20)
+            #expect(done.highlightQueue().isEmpty && done.highlightQueue([queue[9]]).count == 1)
+            #expect(done.marks[mark.id]?.due == due)
+            #expect(done.completed(on: done.day) == [.highlights(10)] && done.recordedDays == [done.day])
+            #expect(done.overview().days.last?.count == 1 && done.overview().due.first?.count == 3)
+            #expect(done.spent == 0 && done.planned == 0 && done.history.isEmpty && done.today.isEmpty)
+            try index.workspace.undoStudy(today + 18, at: today + 21)
+            #expect(try replay(22).highlightQueue().count == 1)
+        }
+    }
+
     @Test func locateHighlightsWithUnicodeAndAmbiguousQuotes() throws {
         let source = "中文👩‍💻\n第一句。重复。第二句。重复。"
         let range = (source as NSString).range(of: "重复", options: .backwards)

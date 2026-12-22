@@ -244,6 +244,7 @@ extension WorkspaceView {
                 if needsHeader(tab) { documentHeader(tab) }
                 if let pdf = tab.pdf {
                     PaperPDF(document: pdf, tab: tab)
+                        .overlay { HighlightButton(tab: tab, browser: model) }
                         .overlay(alignment: .bottomTrailing) {
                             if let search = tab.pdfSearch {
                                 PDFFindBar(search: search, tab: tab, document: pdf)
@@ -260,6 +261,13 @@ extension WorkspaceView {
             }
         }
         .frame(minWidth: 376, maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: tab.highlightJump) {
+            guard let id = tab.highlightJump else { return }
+            await Task.yield()
+            guard !Task.isCancelled, tab.highlightJump == id else { return }
+            tab.revealHighlight(id)
+            tab.highlightJump = nil
+        }
         .overlay(alignment: .top) {
             if model.companion != nil, tab === model.active {
                 Capsule().fill(.tint).frame(width: 44, height: 3).allowsHitTesting(false)
@@ -335,6 +343,7 @@ private struct PaneFocus: NSViewRepresentable {
                !panel.contains(event), !paper.contains(event) {
                 model.focus(tab)
             }
+            if tab === model.active, model.isPDF, model.picker == nil, model.pdfMouseDown(event, tab: tab) { return nil }
             return event
         }
         return view

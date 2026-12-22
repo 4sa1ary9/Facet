@@ -158,6 +158,8 @@ struct PaperPDF: NSViewRepresentable {
         view.autoScales = true
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.changed),
                                                 name: .PDFViewPageChanged, object: view)
+        NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.selected),
+                                                name: .PDFViewSelectionChanged, object: view)
         return view
     }
 
@@ -165,17 +167,41 @@ struct PaperPDF: NSViewRepresentable {
         let page = tab.page
         context.coordinator.updating = true
         defer { context.coordinator.updating = false }
-        if view.document !== document { view.document = document }
+        let replaced = view.document !== document
+        if replaced { view.document = document }
+        if replaced || context.coordinator.ranges != tab.highlightRanges {
+            context.coordinator.ranges = tab.highlightRanges
+            tab.drawPDFHighlights(in: view)
+        }
         guard let target = document.page(at: page - 1), view.currentPage !== target else { return }
         view.go(to: target)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(tab) }
 
+    static func dismantleNSView(_ view: PDFView, coordinator: Coordinator) {
+        NotificationCenter.default.removeObserver(coordinator)
+        if coordinator.tab.pdfView === view {
+            coordinator.tab.pdfSelection = nil
+            coordinator.tab.pdfView = nil
+        }
+    }
+
     @MainActor final class Coordinator: NSObject {
         let tab: WorkspaceDocument
         var updating = false
+        var ranges = [UUID: NSRange]()
         init(_ tab: WorkspaceDocument) { self.tab = tab }
+
+        @objc func selected(_ event: Notification) {
+            guard !updating, let view = event.object as? PDFView, view === tab.pdfView else { return }
+            tab.dismissHighlight()
+            tab.pdfSelection = view.currentSelection
+            if tab.pdfSelection != nil { tab.pdfCaret = nil }
+            if let type = NSApp.currentEvent?.type, [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(type) {
+                tab.showPDFHighlightButton()
+            }
+        }
 
         @objc func changed(_ event: Notification) {
             guard !updating, let view = event.object as? PDFView, let page = view.currentPage,
@@ -259,7 +285,8 @@ struct PDFFindBar: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
         .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(.separator) }
         .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
-        .onChange(of: search.focusID, initial: true) { focused = true }
+        // 等输入框加入窗口再聚焦，否则焦点会落到侧栏的搜索框。
+        .task(id: search.focusID) { focused = true }
         .task(id: search.query) {
             reset()
             guard !search.query.isEmpty else { return }

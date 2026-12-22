@@ -19,10 +19,7 @@ struct HighlightSidebar: View {
 
     private func results(_ study: Learning) -> some View {
         let papers = Dictionary(uniqueKeysWithValues: browser.papers.map { ($0.path, $0.title) })
-        func group(_ mark: Highlight) -> String {
-            if let paper = mark.paper, let path = study.plan.targets[paper] { return path }
-            return mark.path.map(study.plan.canonical) ?? mark.file
-        }
+        let group = study.highlightGroup
         func title(_ key: String) -> String {
             papers[key] ?? browser.notes[key]?.title ?? (key as NSString).lastPathComponent
         }
@@ -39,16 +36,26 @@ struct HighlightSidebar: View {
         let counts = Dictionary(grouping: matches) { $0.tag ?? domain($0.path ?? $0.file) }
         let items = (tag.isEmpty ? matches : counts[tag] ?? []).sorted { $0.created > $1.created }
         let groups = Dictionary(grouping: items, by: group)
+        let available = items.filter { !$0.paused }
+        let due = available.filter { $0.due <= study.day }
         var seen = Set<String>()
         let keys = items.map(group).filter { seen.insert($0).inserted }
         return VStack(alignment: .leading, spacing: 0) {
-            Picker("领域", selection: $tag) {
-                Text("全部标签 · \(matches.count)").tag("")
-                ForEach(counts.keys.sorted(), id: \.self) { name in
-                    Text("\(name) · \(counts[name]?.count ?? 0)").tag(name)
+            HStack {
+                Picker("领域", selection: $tag) {
+                    Text("全部标签 · \(matches.count)").tag("")
+                    ForEach(counts.keys.sorted(), id: \.self) { name in
+                        Text("\(name) · \(counts[name]?.count ?? 0)").tag(name)
+                    }
+                    if !tag.isEmpty && counts[tag] == nil { Text("\(tag) · 0").tag(tag) }
+                }.labelsHidden()
+                Spacer(minLength: 4)
+                Menu("复习") {
+                    Button("到期的 \(due.count) 条") { today.startHighlights(browser, selection: due) }.disabled(due.isEmpty)
+                    Button("全部 \(available.count) 条") { today.startHighlights(browser, selection: available) }.disabled(available.isEmpty)
                 }
-                if !tag.isEmpty && counts[tag] == nil { Text("\(tag) · 0").tag(tag) }
-            }.labelsHidden().fixedSize().controlSize(.small).padding(.horizontal, 12).padding(.vertical, 8)
+                .fixedSize().disabled(available.isEmpty)
+            }.controlSize(.small).padding(.horizontal, 12).padding(.vertical, 8)
             List {
                 if study.marks.isEmpty {
                     VStack(alignment: .leading, spacing: 5) {
@@ -82,7 +89,7 @@ struct HighlightSidebar: View {
         let due = !mark.paused && mark.due <= study.day
         let icon = mark.paused ? "pause.circle" : (mark.intervalDays ?? 0) >= 21 ? "circle.fill" : "circle.lefthalf.filled"
         let detail = mark.page.map { "PDF · 第 \($0) 页" } ?? mark.anchor.heading.last ?? "正文"
-        let current = browser.path == mark.path && browser.active.highlight(at: browser.active.selection) == mark.id
+        let current = browser.path == mark.path && browser.active.selectedHighlight == mark.id
         return Button { browser.openHighlight(mark) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Image(systemName: icon).interfaceFont(.caption)

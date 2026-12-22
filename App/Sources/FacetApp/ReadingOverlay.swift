@@ -39,26 +39,7 @@ struct ReadingOverlay: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .overlay(alignment: .topLeading) {
-                if let point = tab.highlightButton, tab === browser.active {
-                    Button {
-                        browser.toggleHighlight(tab, range: tab.editor.textView.selectedRange())
-                    } label: {
-                        Label(tab.highlight(at: tab.selection) == nil ? "划线" : "移除划线", systemImage: "highlighter")
-                            .padding(.horizontal, 12).padding(.vertical, 6).contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain).focusable(false).interfaceFont(.callout)
-                    .background(.regularMaterial, in: Capsule())
-                    .overlay { Capsule().strokeBorder(.separator) }
-                    .background(tab.highlightControl)
-                    .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
-                    .position(x: max(50, min(proxy.size.width - 50, point.x)), y: max(17, point.y))
-                }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
-                tab.dismissHighlight()
-            }
-            .onDisappear { tab.dismissHighlight() }
+            .overlay { HighlightButton(tab: tab, browser: browser) }
             .overlay(alignment: .trailing) {
                 if room, headings.count >= 3 {
                     outline(height: proxy.size.height)
@@ -168,5 +149,33 @@ struct ReadingOverlay: View {
                 else if hovered { expanded = false; return }
             }
         }
+    }
+}
+
+struct HighlightButton: View {
+    let tab: WorkspaceDocument
+    let browser: BrowserModel
+
+    var body: some View {
+        GeometryReader { proxy in
+            if let point = tab.highlightButton, tab === browser.active {
+                Button {
+                    browser.toggleHighlight(tab, range: tab.selection)
+                } label: {
+                    Label(tab.selectedHighlight == nil ? "划线" : "移除划线", systemImage: "highlighter")
+                        .padding(.horizontal, 12).padding(.vertical, 6).contentShape(Capsule())
+                }
+                .buttonStyle(.plain).focusable(false).interfaceFont(.callout)
+                .background(.regularMaterial, in: Capsule())
+                .overlay { Capsule().strokeBorder(.separator) }
+                .background(tab.highlightControl)
+                .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
+                .position(x: max(50, min(proxy.size.width - 50, point.x)), y: max(17, point.y))
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+            tab.dismissHighlight()
+        }
+        .onDisappear { tab.dismissHighlight() }
     }
 }

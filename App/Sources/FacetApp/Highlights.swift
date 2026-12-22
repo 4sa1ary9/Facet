@@ -1,23 +1,31 @@
 import AppKit
 import FacetCore
 import struct FloCore.ChangeSet
+import class FloCore.EditorState
+import struct FloCore.RenderPlan
 import enum FloCore.RenderPlanner
 import FloKit
 
 extension WorkspaceDocument {
     func syncHighlights(_ study: Learning?, reloaded: Bool = false) {
-        guard let path, pdf == nil else { return }
+        guard let path else { return }
         let marks = study?.marks.filter { $0.value.path == path } ?? [:]
         var ranges = [UUID: NSRange]()
         for (id, mark) in marks {
             if !reloaded, highlights[id]?.anchor == mark.anchor {
                 ranges[id] = highlightRanges[id]
+            } else if let pdf {
+                ranges[id] = mark.pdfRange(in: pdf)
             } else {
                 ranges[id] = mark.anchor.locate(in: editor.text)
             }
         }
         highlights = marks
         if ranges != highlightRanges { highlightRanges = ranges }
+        guard pdf == nil else {
+            if let pdfCaret, ranges[pdfCaret] == nil { self.pdfCaret = nil }
+            return
+        }
         selection = editor.textView.selectedRange()
     }
 
@@ -48,9 +56,14 @@ extension WorkspaceDocument {
         if ranges != highlightRanges { highlightRanges = ranges }
     }
 
-    func highlight(at span: NSRange) -> UUID? {
-        highlightRanges.first { _, range in
-            NSLocationInRange(span.location, range) && NSMaxRange(span) <= NSMaxRange(range)
+    func revealHighlight(_ id: UUID) {
+        if pdf != nil { revealPDFHighlight(id) }
+        else if let span = highlightRanges[id] { editor.revealHighlight(span) }
+    }
+
+    func highlight(at span: NSRange, page: Int? = nil) -> UUID? {
+        highlightRanges.first { id, range in
+            highlights[id]?.page == page && NSLocationInRange(span.location, range) && NSMaxRange(span) <= NSMaxRange(range)
         }?.key
     }
 
@@ -81,7 +94,9 @@ extension WorkspaceDocument {
     func captureHighlight(_ selection: NSRange, checkingFolds: Bool = true) throws -> Highlight.Anchor {
         let state = editor.state
         let doc = state.doc
-        guard selection.length > 0, NSMaxRange(selection) <= doc.length else { throw FacetError("请选择要划线的文字。") }
+        guard NSMaxRange(selection) <= doc.length, let selection = (editor.text as NSString).highlightSpan(selection) else {
+            throw FacetError("请选择要划线的文字。")
+        }
         let unsupported = FacetError("暂不支持在表格、图片和独立公式中划线")
         var span = selection
         var region = selection
@@ -102,21 +117,52 @@ extension WorkspaceDocument {
         let start = doc.lineAt(region.location).from
         let end = min(doc.length, doc.lineAt(NSMaxRange(region)).to + 1)
         let plan = RenderPlanner.plan(state, from: start, to: end, mode: .preview)
+        guard let text = state.highlightText(&span, plan: plan) else { throw unsupported }
+        if checkingFolds && editor.folds.contains(where: { $0.from < NSMaxRange(span) && $0.to > span.location }) {
+            throw unsupported
+        }
+        let line = doc.lineAt(span.location).number - 1
+        let headings = Markdown(editor.text, filename: file?.lastPathComponent ?? "").headings
+        let heading = headings.last { $0.line <= line }?.path ?? []
+        return try Highlight.Anchor(source: editor.text, range: span, text: text, heading: heading)
+    }
+}
+
+extension NSString {
+    // 拖选常带上段落间的换行，或停在英文单词中间。去掉首尾空白，补全单词。
+    func highlightSpan(_ range: NSRange) -> NSRange? {
+        let visible = CharacterSet.whitespacesAndNewlines.inverted
+        let first = rangeOfCharacter(from: visible, range: range)
+        guard first.location != NSNotFound else { return nil }
+        let span = NSUnionRange(first, rangeOfCharacter(from: visible, options: .backwards, range: range))
+        func joined(_ i: Int) -> Bool {
+            i > 0 && i < length && [i - 1, i].allSatisfy { character(at: $0) < 128 && isalnum(Int32(character(at: $0))) != 0 }
+        }
+        var start = span.location
+        var end = NSMaxRange(span)
+        while joined(start) { start -= 1 }
+        while joined(end) { end += 1 }
+        return NSRange(location: start, length: end - start)
+    }
+}
+
+private extension EditorState {
+    func highlightText(_ span: inout NSRange, plan: RenderPlan, context: Bool = false) -> String? {
         var replacements = [Int: (Int, String)]()
         for widget in plan.widgetsOverlapping(span.location, NSMaxRange(span))
             where widget.from < NSMaxRange(span) && widget.to > span.location {
             let text: String
             switch widget.kind {
-            case .table, .image, .mermaid, .htmlBlock, .math(_, true), .wikiLink(_, true): throw unsupported
+            case .table, .image, .mermaid, .htmlBlock, .math(_, true), .wikiLink(_, true):
+                guard context else { return nil }
+                text = "…"
+            case .bullet where context: text = "• "
             case .math(_, false), .tab: text = doc.slice(widget.from, widget.to)
             case .wikiLink(let label, false), .emoji(let label), .dash(let label): text = label
             default: continue
             }
             span = NSUnionRange(span, NSRange(location: widget.from, length: widget.to - widget.from))
             replacements[widget.from] = (widget.to, text)
-        }
-        if checkingFolds && editor.folds.contains(where: { $0.from < NSMaxRange(span) && $0.to > span.location }) {
-            throw unsupported
         }
         var units = [UInt16]()
         var pos = span.location
@@ -129,10 +175,7 @@ extension WorkspaceDocument {
                 pos += 1
             }
         }
-        let line = doc.lineAt(span.location).number - 1
-        let headings = Markdown(editor.text, filename: file?.lastPathComponent ?? "").headings
-        let heading = headings.last { $0.line <= line }?.path ?? []
-        return try Highlight.Anchor(source: editor.text, range: span, text: String(decoding: units, as: UTF16.self), heading: heading)
+        return String(decoding: units, as: UTF16.self)
     }
 }
 
@@ -186,6 +229,7 @@ extension BrowserModel {
 
     func toggleHighlight(_ tab: WorkspaceDocument, range: NSRange) {
         tab.dismissHighlight()
+        if tab.pdf != nil { togglePDFHighlight(tab); return }
         guard active === tab, isNote, let path, let studyModel, !tab.composing,
               !editor.editingTableCell, editor.textView.selectedRanges.count == 1 else { return }
         if let id = tab.highlight(at: range) {
@@ -205,22 +249,17 @@ extension BrowserModel {
                 }
             }
             // 收起选区露出底色，光标留在划线内，可用同一快捷键移除。
-            if tab.highlight(at: expanded) != nil { editor.textView.setSelectedRange(NSRange(location: range.location, length: 0)) }
+            if tab.highlight(at: expanded) != nil { editor.textView.setSelectedRange(NSRange(location: max(range.location, anchor.offset), length: 0)) }
         } catch { message = error.localizedDescription }
     }
 
     func openHighlight(_ mark: Highlight) {
         guard let path = mark.path else { message = "文件未找到"; return }
-        guard open(path, page: mark.page), mark.page == nil else { return }
-        guard let span = active.highlightRanges[mark.id] else {
-            message = "原文已改动，未找到这段划线"
-            return
-        }
-        // 新打开的编辑器要等排版完成才能滚动到位。
-        let tab = active
-        DispatchQueue.main.async { [weak self] in
-            if self?.active === tab { tab.editor.revealHighlight(span) }
-        }
+        let source = mark.paper.flatMap { studyModel?.learning?.plan.targets[$0] }
+        guard open(path, page: mark.page, paperSource: source) else { return }
+        // 新打开的文档要等视图排版完成才能滚动到位，由窗格出现后执行。
+        if active.highlightRanges[mark.id] != nil { active.highlightJump = mark.id }
+        else { message = "原文已改动，未找到这段划线" }
     }
 }
 
@@ -228,5 +267,63 @@ extension TodayModel {
     func changeHighlight(_ browser: BrowserModel, _ name: String, _ change: (Learning) throws -> Void) {
         updateStudy(browser, name, change)
         browser.syncHighlights()
+    }
+}
+
+extension Highlight {
+    func context(before: Bool) -> String {
+        let raw = before ? anchor.prefix : anchor.suffix
+        let cut = before ? anchor.offset > raw.utf16.count : raw.count == 120
+        if page != nil {
+            let text = Self.pdfText(raw)
+            guard cut, !text.isEmpty else { return text }
+            let whole = Self.wholeSentences(text, before: before, ends: /[。！？]|[.!?]\s/)
+            return before ? "…" + whole : whole + "…"
+        }
+        // 从靠近摘录的一端读到表格、围栏或属性边界，避免把截断的块当成正文。
+        let lines = raw.components(separatedBy: "\n")
+        var kept = [String]()
+        var stopped = false
+        for line in before ? Array(lines.reversed()) : lines {
+            let row = line.trimmingCharacters(in: .whitespaces)
+            if row.hasPrefix("```") || row.hasPrefix("~~~") || row.hasPrefix("$$") || row == "---" ||
+                row.hasPrefix("|") || row.hasSuffix("|") || row.contains(" | ") {
+                stopped = true
+                break
+            }
+            kept.append(line)
+        }
+        if before { kept.reverse() }
+        var source = kept.joined(separator: "\n")
+        if cut && !stopped {
+            source = Self.wholeSentences(source, before: before, ends: /[\n。！？]/)
+            // 只剩半句时，截断点可能落在链接目标或行内公式中。
+            if before {
+                source = source.replacing(/^[^\[\n]*\]\](?!\])|^[^\[\n]*\]\([^\n)]*\)/, with: "")
+            } else {
+                source = source.replacing(/\[\[?[^\]\n]*(?:\]\([^\)\n]*)?$/, with: "")
+            }
+            if !source.count(where: { $0 == "$" }).isMultiple(of: 2) {
+                if before, let end = source.firstIndex(of: "$") { source.removeSubrange(...end) }
+                if !before, let start = source.lastIndex(of: "$") { source.removeSubrange(start...) }
+            }
+        }
+        let state = EditorState(source)
+        var span = NSRange(location: 0, length: state.doc.length)
+        let plan = RenderPlanner.plan(state, mode: .preview)
+        // 摘录可能从加粗、代码或列表标记之后切开，留下不成对的标记。
+        let text = (state.highlightText(&span, plan: plan, context: true) ?? "")
+            .replacingOccurrences(of: "`|\\*\\*(?!\\w)|(?<!\\w)\\*\\*|•\\s*$", with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard cut || stopped, !text.isEmpty else { return text }
+        return before ? "…" + text : text + "…"
+    }
+
+    // 去掉被字数截断的半句，整段只有半句时保留。
+    private static func wholeSentences(_ text: String, before: Bool, ends: Regex<Substring>) -> String {
+        let ends = text.ranges(of: ends)
+        guard let end = before ? ends.first : ends.last else { return text }
+        let rest = before ? text[end.upperBound...] : text[..<end.upperBound]
+        return rest.contains(where: \.isLetter) ? String(rest) : text
     }
 }

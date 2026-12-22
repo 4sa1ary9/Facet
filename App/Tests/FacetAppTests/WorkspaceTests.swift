@@ -7,6 +7,133 @@ import Testing
 
 @MainActor
 struct WorkspaceTests {
+    @Test func highlightReviewUsesLoggedContextAndRestoresPauseAndScore() async throws {
+        let fm = FileManager.default
+        let name = UUID().uuidString
+        let base = fm.temporaryDirectory.appendingPathComponent(name)
+        let root = base.appendingPathComponent("Knowledge")
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        try fm.createDirectory(at: root.appendingPathComponent("cv/wiki"), withIntermediateDirectories: true)
+        let path = "cv/wiki/笔记.md"
+        let file = root.appendingPathComponent(path)
+        let source = "| 甲 | 乙 |\n**重点** [论文](url) $x+y$\n答案\n[[目标|别名]] 的内容\n```swift\nlet value = 0"
+        try Data(source.utf8).write(to: file)
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        let model = TodayModel(root: root, defaults: defaults)
+        let study = try Learning(#require(browser.index))
+        let yesterday = try #require(Calendar.current.date(byAdding: .day, value: -1, to: Date.now))
+        try study.highlight(path, selection: (source as NSString).range(of: "答案"), ranges: [:], at: yesterday) {
+            try Highlight.Anchor(source: source, range: $0, text: "答案", heading: [])
+        }
+        try fm.removeItem(at: file)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        model.refreshStudy(browser)
+        #expect(model.canStartReview)
+        model.startReview(browser)
+        let mark = try #require(model.review?.mark)
+        #expect(mark.path == nil && mark.context(before: true) == "…重点 论文 $x+y$")
+        #expect(mark.context(before: false) == "别名 的内容…")
+        let long = String(repeating: "前", count: 120) + "。整句**「甲」**：**重点**后半。\n- 列表\n" + String(repeating: "后", count: 120)
+        var clipped = mark
+        clipped.anchor = try .init(source: long, range: (long as NSString).range(of: "重点"), text: "重点", heading: [])
+        #expect(clipped.context(before: true) == "…整句「甲」：")
+        #expect(clipped.context(before: false) == "后半。\n• 列表…")
+        clipped.anchor = try .init(source: long, range: (long as NSString).range(of: "列表"), text: "列表", heading: [])
+        #expect(clipped.context(before: true) == "…整句「甲」：重点后半。")
+        model.reviewHighlight(nil, browser: browser)
+        #expect(model.review?.mark == nil && model.learning?.marks[mark.id]?.paused == true)
+        model.undoStudy(browser)
+        #expect(model.review?.mark?.id == mark.id && model.review?.revealed == false)
+        model.gradeReview(.again, browser: browser)
+        #expect(model.review?.position == 0)
+        model.revealReview(browser)
+        model.gradeReview(.good, browser: browser)
+        #expect(model.review?.scores.count == 1 && model.learning?.completed(on: localDay(.now)) == [.highlights(1)])
+        model.undoStudy(browser)
+        #expect(model.review?.mark?.id == mark.id && model.review?.revealed == true)
+    }
+
+    @Test func pdfHighlightRangesAndText() async throws {
+        #expect(Highlight.pdfText("  A multi-\nline   example\n中文换\n行") == "A multiline example 中文换行")
+        let fm = FileManager.default
+        let name = UUID().uuidString
+        let base = fm.temporaryDirectory.appendingPathComponent(name)
+        let root = base.appendingPathComponent("Knowledge")
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        try fm.createDirectory(at: root.appendingPathComponent("cv/raw"), withIntermediateDirectories: true)
+        let path = "cv/raw/原文.pdf"
+        let file = root.appendingPathComponent(path)
+        let papers = ["cv/notes/分割/甲/note.md", "cv/notes/分割/乙/note.md"]
+        for paper in papers {
+            let note = root.appendingPathComponent(paper)
+            try fm.createDirectory(at: note.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("# 论文\n![[@cv/raw/原文.pdf]]\n".utf8).write(to: note)
+        }
+        var bounds = CGRect(x: 0, y: 0, width: 300, height: 400)
+        let context = try #require(CGContext(file as CFURL, mediaBox: &bounds, nil))
+        for _ in 0..<2 {
+            context.beginPDFPage(nil)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            ("First sentence. Second sentence." as NSString).draw(at: CGPoint(x: 20, y: 350),
+                withAttributes: [.font: NSFont.systemFont(ofSize: 12)])
+            NSGraphicsContext.restoreGraphicsState()
+            context.endPDFPage()
+        }
+        context.closePDF()
+        let data = try Data(contentsOf: file)
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        let model = TodayModel(root: root, defaults: defaults)
+        model.refreshStudy(browser)
+        try #require(browser.open(path, paperSource: papers[0]))
+        let tab = browser.active
+        let pdf = try #require(tab.pdf)
+        let page = try #require(pdf.page(at: 1))
+        let text = try #require(page.string)
+        let range = (text as NSString).range(of: "sentence", options: .backwards)
+        let selection = try #require(page.selection(for: range))
+        #expect((text as NSString).highlightSpan(NSRange(location: range.location - 3, length: 6)) == (text as NSString).range(of: "Second sentence"))
+        let first = try #require(pdf.page(at: 0)?.selection(for: range))
+        let both = PDFSelection(document: pdf)
+        both.add(first)
+        both.add(selection)
+        #expect(throws: FacetError.self) { try both.highlightRange(in: pdf) }
+        tab.pdfSelection = selection
+        browser.togglePDFHighlight(tab)
+        let mark = try #require(model.learning?.marks.values.first)
+        #expect(mark.page == 2 && mark.anchor.offset == range.location && mark.anchor.quote == "sentence")
+        #expect(mark.paper == papers[0])
+        #expect(mark.pdfRange(in: pdf) == range && tab.selectedHighlight == mark.id)
+        tab.pdfSelection = first
+        browser.togglePDFHighlight(tab)
+        #expect(model.learning?.marks.count == 2)
+        let view = PDFView()
+        view.document = pdf
+        view.currentSelection = first
+        tab.drawPDFHighlights(in: view)
+        #expect(view.highlightedSelections?.count == 2 && view.currentSelection?.string == first.string)
+        model.undoStudy(browser)
+        #expect(tab.highlightRanges == [mark.id: range])
+        try #require(browser.open(path, paperSource: papers[1]))
+        #expect(browser.active !== tab && browser.active.highlightRanges[mark.id] == range)
+        browser.openHighlight(mark)
+        #expect(browser.active === tab && tab.page == 2 && tab.highlightJump == mark.id)
+        #expect(try Data(contentsOf: file) == data)
+    }
+
     @Test func highlightsExpandInlineSyntaxAndFollowSavedEdits() async throws {
         let fm = FileManager.default
         let name = UUID().uuidString
@@ -53,6 +180,8 @@ struct WorkspaceTests {
             #expect(try tab.captureHighlight(range("x+")).quote == "$x+y$")
             #expect(try tab.captureHighlight(range("论")).quote == "[论文](paper.md)")
             #expect(try tab.captureHighlight(range("别")).text == "别名")
+            #expect(try tab.captureHighlight(range("\n\n公式 ")).quote == "公式")
+            #expect(try tab.captureHighlight(range("[论文](pa")).quote == "[论文](paper.md)")
             #expect(throws: FacetError.self) { try tab.captureHighlight(range("x=y")) }
             #expect(throws: FacetError.self) { try tab.captureHighlight(range("甲")) }
             #expect(throws: FacetError.self) { try tab.captureHighlight(range("graph TD")) }

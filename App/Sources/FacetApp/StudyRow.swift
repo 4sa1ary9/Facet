@@ -352,6 +352,9 @@ struct StudyPreview: NSViewRepresentable {
         host.editor = context.coordinator
         if let clipped { host.onClip = { clipped.wrappedValue = $0 } }
         host.addSubview(context.coordinator.scrollView)
+        // 公式异步渲染后可能多出一行，需要重新量高。
+        NotificationCenter.default.addObserver(host, selector: #selector(PreviewHost.remeasure),
+                                               name: NSView.frameDidChangeNotification, object: context.coordinator.textView)
         return host
     }
 
@@ -374,6 +377,8 @@ struct StudyPreview: NSViewRepresentable {
         private var clipped: Bool?
         private var height: CGFloat = 80
         override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: height) }
+
+        @objc func remeasure() { needsLayout = true }
 
         override func layout() {
             super.layout()

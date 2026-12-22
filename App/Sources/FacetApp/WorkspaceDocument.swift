@@ -31,6 +31,8 @@ final class WorkspaceDocument: Identifiable {
     var pdf: PDFDocument?
     @ObservationIgnored weak var pdfView: PDFView?
     var pdfSearch: PDFSearch?
+    var pdfSelection: PDFSelection?
+    var pdfCaret: UUID?
     var paperPath: String?
     var page = 1
     @ObservationIgnored var pdfModified: Date?
@@ -54,6 +56,11 @@ final class WorkspaceDocument: Identifiable {
             throw FacetError("无法读取 PDF，请检查文件或用默认应用打开。")
         }
         pdfSearch = nil
+        pdfSelection = nil
+        pdfCaret = nil
+        highlightJump = nil
+        highlights = [:]
+        highlightRanges = [:]
         pdfModified = modified
         page = min(page, document.pageCount)
         pdf = document
@@ -94,9 +101,11 @@ final class WorkspaceDocument: Identifiable {
     @ObservationIgnored var savedUnits = [UInt16]()
     @ObservationIgnored var outlineTask: Task<(navigation: [Heading], headings: [Heading]), Never>?
     var textRevision = 0
+    var highlightJump: UUID?
     @ObservationIgnored var highlights = [UUID: Highlight]()
     var highlightRanges = [UUID: NSRange]() {
         didSet {
+            guard pdf == nil else { return }
             var characters = IndexSet()
             for range in highlightRanges.values { characters.insert(integersIn: range.location..<NSMaxRange(range)) }
             editor.highlightedCharacters = characters

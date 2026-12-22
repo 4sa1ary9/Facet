@@ -95,13 +95,14 @@ private struct WorkspaceCommands: Commands {
         CommandMenu("学习") {
             if let model {
                 let tab = model.active
-                let remove = tab.highlight(at: tab.selection) != nil
+                let remove = tab.selectedHighlight != nil
                 Button(remove ? "移除划线" : "划线") {
-                    guard tab.editor.textView.window?.firstResponder === tab.editor.textView else { return }
-                    model.toggleHighlight(tab, range: tab.editor.textView.selectedRange())
+                    guard model.isPDF || tab.editor.textView.window?.firstResponder === tab.editor.textView else { return }
+                    model.toggleHighlight(tab, range: tab.selection)
                 }
                 .keyboardShortcut("h", modifiers: [.control, .shift])
-                .disabled(!model.isNote || model.picker != nil || (!remove && tab.selection.length == 0))
+                .disabled(model.picker != nil || (!model.isNote && !model.isPDF) ||
+                          (!remove && (model.isPDF ? tab.pdfSelection == nil : tab.selection.length == 0)))
                 Divider()
             }
             Button("开始复习") { if let model { today.startReview(model) } }

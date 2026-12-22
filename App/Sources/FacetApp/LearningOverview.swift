@@ -49,7 +49,8 @@ struct LearningOverview: View {
                         HStack(alignment: .bottom, spacing: 6) {
                             ForEach(data.due) { item in
                                 let isToday = item.id == study.day
-                                let label = isToday ? "今天 · \(item.count) 项（含逾期 \(data.overdue) 项）" : "\(dateLabel(item.date)) · \(item.count) 项"
+                                let total = isToday ? "今天 · \(item.count) 项（含逾期 \(data.overdue) 项）" : "\(dateLabel(item.date)) · \(item.count) 项"
+                                let label = total + "\n知识点 \(item.count - item.highlights) 项 · 划线 \(item.highlights) 条"
                                 let height = item.count == 0 ? 0 : max(4, 70 * sqrt(Double(item.count) / Double(peak)))
                                 RoundedRectangle(cornerRadius: 3)
                                     .fill(themes.active.palette.accent.opacity(isToday ? 1 : 0.55))
@@ -131,6 +132,7 @@ struct CompletedRows: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(study.completed(on: date), id: \.self) { item in
                 switch item {
+                case .highlights(let count): Text("划线复习 · \(count) 条")
                 case .reading(let file):
                     if let path = study.plan.targets[file] {
                         HStack {

@@ -60,6 +60,7 @@ package struct Learning: Sendable {
     private var ratings = [String: [(Date, Grade)]]()
     package let budget: Int
     package let marks: [UUID: Highlight]
+    let markHistory: [String: Int]
     package private(set) var points = [String: StudyPoint]()
     package private(set) var conflicts = [String: Set<String>]()
     package private(set) var history = [String: Set<String>]()
@@ -113,7 +114,7 @@ package struct Learning: Sendable {
         day = localDay(at)
         budget = max(0, minutes)
         self.plan = plan
-        marks = try Self.restoreMarks(log.marks, index: index)
+        (marks, markHistory) = try Self.restoreMarks(log.marks, index: index)
         paths = Set(plan.targets.values)
         for path in paths.sorted() {
             guard let doc = index.documents[path] else { continue }

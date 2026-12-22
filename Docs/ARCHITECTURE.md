@@ -34,7 +34,7 @@ flowchart LR
 | 决策 | `Workspace.review` 追加事件，`reviews` 重放，`Index.recall` 只搜范围内原记录 | DecisionView、inbox、recall | ProcessingTests |
 | 稍后读与阅读计划 | `Reading.swift` 原位勾选速记链接，`ReadingPlan` 按主笔记重放安排、读完和回访 | 控制台、today、选文 | ProcessingTests、ReadingPlanTests |
 | 知识点与预算 | Catalog 识别卡片，Learning 重放学习历史和排期间隔，StudySidebar 按间隔显示掌握度，LearningOverview 按自然日汇总完成项与到期分布，StudyCandidates 安排预算，Scheduling 为间隔预览和实际评分共用 FSRS 排期，StudyLinks 管关联任务，StudyMaterials 确认读完与参考资料，WorkspaceFiles 管专注区 | 控制台、学习建议和评分，规则见 [学习设计](AGENT_LEARNING.md) | LearningTests、SchedulingTests |
-| 笔记划线 | FacetCore/Highlights 保存摘录、匹配原文并重放独立排期。FacetApp/Highlights 把文档选区转换为摘录，按 FloKit 已确认的文本变化更新范围 | ReadingOverlay 显示划线按钮，HighlightSidebar 跨库检索，FloKit 与查找共用文字矩形 | HighlightTests、WorkspaceTests |
+| 划线与复习 | FacetCore/Highlights 保存摘录、匹配原文、重放排期并排列复习队列。FacetApp/Highlights 跟随 FloKit 的编辑事务，PDFHighlights 按页转换 PDFSelection | HighlightButton、HighlightSidebar、ReviewSession、LearningOverview | HighlightTests、WorkspaceTests |
 | 预设、进程与建议 | `AgentPreset` 读角色，RecordAgent 解释四家 CLI，AgentProcess 中的 `ProcessingRun` 持有进程和取消信号 | 投递与主动对话共用进程通道，消费方校验结构化答复 | AgentTests、ProcessingTests、ReadingPlanTests 的 fake-agent |
 | 命令与工具 | FacetCLI 的 Facet.swift 定义命令、输出和工作区选项，MCPCommand 注册工具，Session 固定范围并串行刷新 | CLI 输出 JSON，process 逐行输出，MCP 文本携带 JSON | ToolTests、包内 facet |
 | 窗口与编辑器 | FacetApp 管窗口与命令，WorkspaceView 组合侧栏与编辑器，BrowserModel 管标签、分屏、导航、未保存内容和刷新，WorkspaceDocument 保存每份文档的大纲缓存和阅读状态，ReadingOverlay 绘制进度与大纲，PaperView 管论文占位、PDFKit 分页与异步查找 | SidebarTree 按库枚举，LinkPicker 调用 LinkDestination.quickOpen 排序，双链补全保留 matchScore，WorkspaceWatcher 接收文件通知，写入交给 Workspace | WorkspaceTests、IndexTests、打包与本机交互 |
@@ -109,6 +109,8 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 32. **外部显示配置不控制写入。** Clewline 负责创建和维护 slots.json，App 只读队列名。投递方式始终由 Workspace 的 slots 映射和内置方式决定，时间安排以 records 原记录为准。
 33. **撤销只追加事件。** 多设备共享日志不能就地删行。WorkspaceLog 按设备文件名与原始时间精确匹配，截止时间之后的撤销不影响历史查询。撤销后据此重建阅读快照。
 34. **每份文档独立自动保存。** 分屏和同一论文的多个草稿可以交替编辑。各自取消并重排延时任务，组字和冲突期间不写盘，索引读回本次保存时保留现有编辑器。
-35. **复习队列归 TodayModel。** 查看笔记再返回时应保留题目和揭示状态。开局固定队列，评分前复核任务和文件，避免给已变更的条目评分。
+35. **复习队列归 TodayModel。** 查看笔记再返回时应保留题目和揭示状态。开局固定队列。评分前，知识点复核任务和文件，划线复核日志里的摘录、暂停状态与最近评分。
 36. **索引就绪后恢复标签。** 只有此时才能判断路径是否有效。按原下标恢复顺序和分屏，跳过缺失文件。启动中途退出不覆盖上次会话。
 37. **划线独立于知识点。** Learning.marks 以 UUID 保留摘录和评分。只有打开的文档持有编辑器范围。原文定位使用 LF 归一化后的 UTF-16 偏移和上下文，无法消歧时保留摘录。FloKit 只绘制可见区间的并集，查找结果在上层。移动按物理路径重放，单独移动 PDF 也记录映射。
+38. **同一套专注复习界面分别展示知识点和划线。** 划线卡片从日志生成，遮挡和揭示使用同一份排版。每日名额按当天评分过的不同划线扣减，学习概览按天合并完成记录。
+39. **PDF 划线按文件和页内 UTF-16 偏移定位。** 来源论文用于归组和打开文档。各视图用 `highlightedSelections` 显示同一文件的划线，查找使用 `currentSelection`，不创建 PDF 注释。

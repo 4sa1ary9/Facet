@@ -117,7 +117,7 @@ extension EditorFeatures {
             var visible = editor.highlightedCharacters
             for fold in editor.folds { visible.remove(integersIn: fold.from..<fold.to) }
             let dark = editor.textView.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            (dark ? NSColor(hex: "#E5B95C").withAlphaComponent(0.20) : NSColor(hex: "#EAB308").withAlphaComponent(0.22)).setFill()
+            NSColor.highlight(dark: dark).setFill()
             for span in visible.rangeView(of: from..<to) {
                 for rect in editor.segmentRects(span.lowerBound, span.upperBound) where rect.intersects(dirty) {
                     rect.fill(using: .sourceOver)

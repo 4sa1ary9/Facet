@@ -439,10 +439,11 @@ extension BrowserModel {
     }
 
     @discardableResult
-    func open(_ target: String, line: Int? = nil, page: Int? = nil, restoring position: Visit? = nil, beside: Bool = false) -> Bool {
+    func open(_ target: String, line: Int? = nil, page: Int? = nil, restoring position: Visit? = nil, beside: Bool = false,
+              paperSource: String? = nil) -> Bool {
         do {
             if target == path, let file, let library {
-                return try show(file, in: library, line: line, page: page, restoring: position, beside: beside)
+                return try show(file, in: library, line: line, page: page, restoring: position, beside: beside, paperSource: paperSource)
             }
             guard let index else { message = "正在准备索引，请稍后再试。"; return false }
             let url = try index.fileURL(for: target)
@@ -451,7 +452,7 @@ extension BrowserModel {
                 return false
             }
             guard let destination = libraries.first(where: { target.hasPrefix($0.id + "/") }) else { return false }
-            return try show(url, in: destination, line: line, page: page, restoring: position, beside: beside)
+            return try show(url, in: destination, line: line, page: page, restoring: position, beside: beside, paperSource: paperSource)
         } catch { message = error.localizedDescription; return false }
     }
 
@@ -476,6 +477,7 @@ extension BrowserModel {
             let key = shared ? sourcePath.map { target + "|" + $0 } ?? target : target
             tab.page = max(1, position?.page ?? pdfPages[key] ?? 1)
             try tab.loadPDF(url)
+            tab.syncHighlights(studyModel?.learning)
         } else {
             let data = try Data(contentsOf: url)
             if !data.isEmpty {
@@ -491,11 +493,13 @@ extension BrowserModel {
     }
 
     func show(_ url: URL, in destination: FacetCore.Library, line: Int?, page: Int? = nil,
-              restoring position: Visit?, beside: Bool = false, createdIn paperTab: WorkspaceTab? = nil) throws -> Bool {
+              restoring position: Visit?, beside: Bool = false, createdIn paperTab: WorkspaceTab? = nil,
+              paperSource: String? = nil) throws -> Bool {
         let target = destination.id + "/" + url.path.dropFirst(destination.root.path.count + 1)
         let isPDF = url.pathExtension.lowercased() == "pdf"
         let sourcePath: String?
         if let paperTab { sourcePath = paper(for: paperTab.current)?.path }
+        else if let paperSource, papers.contains(where: { $0.path == paperSource && $0.pdfs.contains(target) }) { sourcePath = paperSource }
         else if let position { sourcePath = position.paperPath }
         else if isPDF, let source = paper(for: active), source.pdfs.contains(target) { sourcePath = source.path }
         else { sourcePath = nil }

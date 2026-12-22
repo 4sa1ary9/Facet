@@ -46,8 +46,8 @@ package struct Highlight: Identifiable, Sendable {
         }
 
         // 编辑器与日志使用 LF 和 UTF-16，原位置也可能已经被另一段相同文字占用。
-        package func locate(in source: String) -> NSRange? {
-            let body = source.utf8.contains(13)
+        package func locate(in source: String, pdf: Bool = false) -> NSRange? {
+            let body = !pdf && source.utf8.contains(13)
                 ? source.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n") : source
             let length = quote.utf16.count
             guard offset >= 0, length > 0, length <= body.utf16.count else { return nil }
@@ -103,8 +103,8 @@ package struct Highlight: Identifiable, Sendable {
 }
 
 extension Learning {
-    static func restoreMarks(_ events: [HighlightEvent], index: Index) throws -> [UUID: Highlight] {
-        guard !events.isEmpty else { return [:] }
+    static func restoreMarks(_ events: [HighlightEvent], index: Index) throws -> ([UUID: Highlight], [String: Int]) {
+        guard !events.isEmpty else { return ([:], [:]) }
         let full = try index.rules == index.workspace.select(nil)
         var paths = [String: String]()
         for path in index.documents.keys { paths[index.graph.physical(path)] = path }
@@ -112,6 +112,7 @@ extension Learning {
             paths[index.graph.physical(path)] = path
         }
         var result = [UUID: Highlight]()
+        var history = [String: Int]()
         for event in events {
             let id = event.id
             switch event.type {
@@ -134,7 +135,11 @@ extension Learning {
             case .remove: result[id] = nil
             case .review:
                 guard let rating = event.rating else { throw FacetError("划线缺少复习评分。") }
-                if result[id] != nil { recordGrade(rating, at: event.at, in: &result[id]!.ratings) }
+                guard var mark = result[id] else { continue }
+                let count = mark.ratings.count
+                recordGrade(rating, at: event.at, in: &mark.ratings)
+                if mark.ratings.count > count { history[localDay(event.at), default: 0] += 1 }
+                result[id] = mark
             }
         }
         for (id, mark) in result {
@@ -142,24 +147,36 @@ extension Learning {
             result[id]?.due = schedule.due
             if !mark.ratings.isEmpty { result[id]?.intervalDays = schedule.days }
         }
-        return result
+        return (result, history)
     }
 
-    package func highlight(_ path: String, selection: NSRange, ranges: [UUID: NSRange], at: Date = .now,
+    package func highlight(_ path: String, page: Int? = nil, paper: String? = nil,
+                           selection: NSRange, ranges: [UUID: NSRange], at: Date = .now,
                            capture: (NSRange) throws -> Highlight.Anchor) throws {
-        let doc = try index.document(path)
-        let file = index.graph.physical(doc.path)
+        let file: String
+        if let page {
+            guard page > 0, path.lowercased().hasSuffix(".pdf"), let target = index.graph.assets[path] else { throw FacetError.denied }
+            _ = try index.fileURL(for: target)
+            file = index.graph.physical(target)
+        } else {
+            file = index.graph.physical(try index.document(path).path)
+        }
         var range = selection
         var overlapping = [Highlight]()
         for (id, span) in ranges where NSIntersectionRange(selection, span).length > 0 {
             guard let mark = marks[id], mark.file == file else { throw FacetError("划线已变化，请重新选择。") }
+            guard mark.page == page else { continue }
             range = NSUnionRange(range, span)
             overlapping.append(mark)
         }
         let anchor = try capture(range)
         overlapping.sort { ($0.created, $0.id.uuidString) < ($1.created, $1.id.uuidString) }
         var change = anchor.change(overlapping.first?.id ?? UUID(), from: overlapping.first?.anchor, at: at)
-        if overlapping.isEmpty { change.path = file }
+        if overlapping.isEmpty {
+            change.path = file
+            change.page = page
+            change.paper = paper.flatMap { plan.files[$0] }
+        }
         let removed = overlapping.dropFirst().map { HighlightEvent(type: .remove, at: at, id: $0.id) }
         try plan.appendLog([change] + removed)
     }
@@ -182,5 +199,55 @@ extension Learning {
     package func removeHighlight(_ id: UUID, at: Date = .now) throws {
         guard marks[id] != nil else { throw FacetError("划线已移除。") }
         try plan.appendLog([HighlightEvent(type: .remove, at: at, id: id)])
+    }
+
+    package func highlightGroup(_ mark: Highlight) -> String {
+        if let paper = mark.paper, let path = plan.targets[paper] { return path }
+        return mark.path.map(plan.canonical) ?? mark.file
+    }
+
+    package var remainingHighlights: Int { max(0, 10 - (markHistory[day] ?? 0)) }
+
+    package var dailyHighlightCount: Int {
+        marks.values.lazy.filter { !$0.paused && $0.due <= day }.prefix(remainingHighlights).count
+    }
+
+    // 侧栏传入的筛选结果可包含未到期划线，也不受今日名额限制。
+    package func highlightQueue(_ selection: [Highlight]? = nil) -> [Highlight] {
+        let limit = selection?.count ?? remainingHighlights
+        guard limit > 0 else { return [] }
+        let items = selection ?? marks.values.filter { $0.due <= day }
+        let ordered = items.filter { !$0.paused }.sorted {
+            ($0.due, $0.created, $0.id.uuidString) < ($1.due, $1.created, $1.id.uuidString)
+        }
+        var pending = ordered[...]
+        var result = [Highlight]()
+        var last: String?
+        while !pending.isEmpty && result.count < limit {
+            guard let i = pending.firstIndex(where: { highlightGroup($0) != last }) else {
+                result += pending.prefix(limit - result.count)
+                break
+            }
+            let mark = pending.remove(at: i)
+            last = highlightGroup(mark)
+            result.append(mark)
+        }
+        return result
+    }
+
+    package func containsReview(_ mark: Highlight) -> Bool {
+        guard let current = marks[mark.id], !current.paused else { return false }
+        return current.anchor == mark.anchor && current.ratings.last?.0 == mark.ratings.last?.0
+    }
+
+    package func nextReview(_ mark: Highlight, grade: Grade, at: Date) -> (due: String, days: Int) {
+        var grades = mark.ratings
+        Self.recordGrade(grade, at: at, in: &grades)
+        return Self.schedule(after: at, grades: grades)
+    }
+
+    package func rate(_ mark: Highlight, grade: Grade, at: Date = .now) throws {
+        guard day == localDay(at), containsReview(mark) else { throw FacetError("划线已变化。") }
+        try plan.appendLog([HighlightEvent(type: .review, at: at, id: mark.id, rating: grade)])
     }
 }

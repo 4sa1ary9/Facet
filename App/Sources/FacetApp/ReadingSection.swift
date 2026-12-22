@@ -40,14 +40,17 @@ struct ReadingSection: View {
         let handwrittenDone = model.handwritten.count(where: \.done)
         let pending = model.handwritten.count - handwrittenDone
         let tasks = model.learning?.today ?? []
+        let marks = model.learning?.dailyHighlightCount ?? 0
+        let count = tasks.count + pending + (marks > 0 ? 1 : 0)
+        let markMinutes = (marks + 1) / 2
         let groups = model.learning.map { study in Dictionary(grouping: tasks) { $0.stage(in: study.plan) } } ?? [:]
         let completed = model.learning.map { $0.completed(on: $0.day).count } ?? 0
-        let finished = tasks.isEmpty && pending == 0 && (completed > 0 || handwrittenDone > 0)
+        let finished = count == 0 && (completed > 0 || handwrittenDone > 0)
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Text("今日待办").interfaceFont(.title3).fontWeight(.semibold).accessibilityAddTraits(.isHeader)
-                if tasks.count + pending > 0 {
-                    Text("\(tasks.count + pending) 项").foregroundStyle(.secondary).monospacedDigit()
+                if count > 0 {
+                    Text("\(count) 项").foregroundStyle(.secondary).monospacedDigit()
                 }
                 Spacer(minLength: 0)
                 Button("开始复习") { model.startReview(browser) }
@@ -57,7 +60,8 @@ struct ReadingSection: View {
                 if finished {
                     Text("今日待办已全部完成")
                 } else if let study = model.learning {
-                    Text(study.planned > 0 ? "预计学习 \(study.planned) 分钟" : "可从候选区加入待办")
+                    let minutes = study.planned + markMinutes
+                    Text(minutes > 0 ? "预计学习 \(minutes) 分钟" : "可从候选区加入待办")
                 }
                 Spacer(minLength: 0)
                 StudyBudget(model: model).fixedSize().controlSize(.small)
@@ -72,12 +76,26 @@ struct ReadingSection: View {
                 taskGroup("手写计划", detail) { handwrittenRows }
             }
             ForEach(StudyTask.Stage.allCases, id: \.self) { stage in
-                if let items = groups[stage] {
-                    let minutes = items.reduce(0) { $0 + $1.minutes }
-                    taskGroup(stage.rawValue, "\(items.count) 项 · 约 \(minutes) 分钟") {
+                let items = groups[stage] ?? []
+                let showMarks = stage == .review && marks > 0
+                if !items.isEmpty || showMarks {
+                    let minutes = items.reduce(0) { $0 + $1.minutes } + (showMarks ? markMinutes : 0)
+                    taskGroup(stage.rawValue, "\(items.count + (showMarks ? 1 : 0)) 项 · 约 \(minutes) 分钟") {
                         ForEach(items) { task in
                             if task.id != items.first?.id { Divider().padding(.leading, 30) }
                             StudyRow(task: task, model: model, browser: browser)
+                        }
+                        if showMarks {
+                            if !items.isEmpty { Divider().padding(.leading, 30) }
+                            HStack(spacing: 12) {
+                                Image(systemName: "highlighter").frame(width: 18).foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("划线复习").fontWeight(.medium)
+                                    Text("\(marks) 条 · 约 \(markMinutes) 分钟").interfaceFont(.callout).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("开始") { model.startHighlights(browser) }.buttonStyle(.borderless)
+                            }.padding(.vertical, 5)
                         }
                     }
                 }

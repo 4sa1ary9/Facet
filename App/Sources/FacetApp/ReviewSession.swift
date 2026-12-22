@@ -1,4 +1,5 @@
 import FacetCore
+import FloKit
 import SwiftUI
 
 struct ReviewSession {
@@ -12,6 +13,12 @@ struct ReviewSession {
     let day: String
     let queue: [StudyPoint]
     let addedAt: Date?
+    var marks = [Highlight]()
+    var daily = false
+    var revealed = false
+    var pause: (position: Int, at: Date, revealed: Bool)?
+    var count: Int { queue.count + marks.count }
+    var mark: Highlight? { marks.indices.contains(position) ? marks[position] : nil }
     var position = 0
     var answer: StudyAnswer.Excerpt?
     var scores = [Score]()
@@ -19,13 +26,14 @@ struct ReviewSession {
 
     mutating func advance() {
         answer = nil
+        revealed = false
         position += 1
     }
 }
 
 extension TodayModel {
     var canStartReview: Bool {
-        review != nil || learning.map { !$0.reviews.isEmpty || !$0.recommendedReviews.isEmpty } == true
+        review != nil || learning.map { !$0.reviews.isEmpty || !$0.recommendedReviews.isEmpty || $0.dailyHighlightCount > 0 } == true
     }
 
     private func pendingReviews(in study: Learning) -> [StudyPoint] {
@@ -37,14 +45,37 @@ extension TodayModel {
     }
 
     var canContinueReview: Bool {
-        guard let review, review.current == nil, let learning, learning.remainingMinutes > 0 else { return false }
+        guard let review, review.marks.isEmpty, review.current == nil, let learning, learning.remainingMinutes > 0 else { return false }
         return !learning.recommendedReviews.isEmpty || !pendingReviews(in: learning).isEmpty
+    }
+
+    var canContinueHighlights: Bool {
+        guard let review, review.marks.isEmpty, review.current == nil, let learning else { return false }
+        return learning.dailyHighlightCount > 0
+    }
+
+    private func showReview(_ browser: BrowserModel) {
+        browser.showDashboard(browser.library)
+        if browser.rightPanel == .dashboard { browser.rightPanel = nil }
+        NSApp?.keyWindow?.makeFirstResponder(nil)
+    }
+
+    func startHighlights(_ browser: BrowserModel, selection: [Highlight]? = nil) {
+        showReview(browser)
+        refreshStudy(browser)
+        guard let learning else { return }
+        let marks = learning.highlightQueue(selection?.compactMap { learning.marks[$0.id] })
+        guard !marks.isEmpty else { browser.message = "当前没有可复习的划线。"; return }
+        review = ReviewSession(day: learning.day, queue: [], addedAt: nil, marks: marks, daily: selection == nil)
     }
 
     func startReview(_ browser: BrowserModel, continuing: Bool = false) {
         guard canStartReview else { return }
-        browser.showDashboard(browser.library)
-        if browser.rightPanel == .dashboard { browser.rightPanel = nil }
+        if review == nil, let learning, learning.reviews.isEmpty, learning.recommendedReviews.isEmpty {
+            startHighlights(browser)
+            return
+        }
+        showReview(browser)
         if review != nil && !continuing { checkReview(browser); return }
         let previous = lastStudy?.at
         if let learning, pendingReviews(in: learning).isEmpty {
@@ -77,12 +108,22 @@ extension TodayModel {
             return
         }
         while let point = review?.current, !learning.containsReview(point) { review?.advance() }
+        if session.daily && learning.remainingHighlights == 0 {
+            review?.position = session.count
+            return
+        }
+        while let item = review?.mark, !learning.containsReview(item) { review?.advance() }
         if review?.position != session.position {
-            browser.message = "复习任务已变化，已跳过失效的知识点。"
+            browser.message = session.marks.isEmpty ? "复习任务已变化，已跳过失效的知识点。" : "复习任务已变化，已跳过失效的划线。"
         }
     }
 
     func revealReview(_ browser: BrowserModel) {
+        if let mark = review?.mark {
+            checkReview(browser)
+            if review?.mark?.id == mark.id { review?.revealed = true }
+            return
+        }
         guard let point = review?.current, review?.answer == nil, let index = browser.index else { return }
         checkReview(browser)
         guard review?.current?.id == point.id else { return }
@@ -99,6 +140,7 @@ extension TodayModel {
     }
 
     func gradeReview(_ grade: Learning.Grade, browser: BrowserModel) {
+        if review?.mark != nil { return reviewHighlight(grade, browser: browser) }
         guard let session = review, let point = session.current, session.answer != nil else { return }
         checkReview(browser)
         guard review?.current?.id == point.id, let index = browser.index else { return }
@@ -117,12 +159,38 @@ extension TodayModel {
         checkReview(browser)
     }
 
+    func reviewHighlight(_ grade: Learning.Grade?, browser: BrowserModel) {
+        guard let session = review, let mark = session.mark, grade == nil || session.revealed else { return }
+        checkReview(browser)
+        guard review?.mark?.id == mark.id else { return }
+        let error = updateStudy(browser, grade == nil ? "暂停复习" : "为划线评分") { study in
+            guard study.day == session.day, study.containsReview(mark),
+                  !session.daily || study.remainingHighlights > 0 else { throw FacetError("划线复习任务已变化。") }
+            if let grade { try study.rate(mark, grade: grade) }
+            else { try study.editHighlight(mark.id, paused: true) }
+        }
+        if error == nil, let at = lastStudy?.at, let next = learning?.marks[mark.id] {
+            if let grade {
+                review?.scores.append(.init(position: session.position, at: at, grade: grade, due: next.due))
+            } else {
+                review?.pause = (session.position, at, session.revealed)
+            }
+            review?.advance()
+        }
+        checkReview(browser)
+    }
+
     func restoreReview(afterUndo at: Date, browser: BrowserModel) {
         if let score = review?.scores.last, score.at == at {
             review?.scores.removeLast()
             review?.position = score.position
             review?.answer = nil
             revealReview(browser)
+        } else if let pause = review?.pause, pause.at == at {
+            review?.position = pause.position
+            review?.revealed = pause.revealed
+            review?.pause = nil
+            checkReview(browser)
         } else if review?.addedAt == at {
             review = nil
         }
@@ -139,7 +207,7 @@ extension TodayModel {
     func handleReviewKey(_ event: NSEvent, flags: NSEvent.ModifierFlags, browser: BrowserModel) -> Bool {
         let key = event.charactersIgnoringModifiers?.lowercased()
         if flags == .command || flags == [.option, .command], key == "z" {
-            if !event.isARepeat, let at = lastStudy?.at, at == review?.scores.last?.at || at == review?.addedAt {
+            if !event.isARepeat, let at = lastStudy?.at, at == review?.scores.last?.at || at == review?.addedAt || at == review?.pause?.at {
                 undoStudy(browser)
             }
             return true
@@ -150,6 +218,10 @@ extension TodayModel {
             if !event.isARepeat { revealReview(browser) }
         } else if event.keyCode == 36, canContinueReview {
             if !event.isARepeat { startReview(browser, continuing: true) }
+        } else if event.keyCode == 36, canContinueHighlights {
+            if !event.isARepeat { startHighlights(browser) }
+        } else if key == "o", let mark = review?.mark {
+            browser.openHighlight(mark)
         } else if key == "o", let point = review?.current {
             openReviewPoint(point, browser: browser)
         } else if let key, let number = Int(key), let grade = Learning.Grade(rawValue: number) {
@@ -163,16 +235,20 @@ struct ReviewSessionView: View {
     let session: ReviewSession
     let model: TodayModel
     let browser: BrowserModel
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(spacing: 0) {
-            let number = min(session.position + 1, session.queue.count)
+            let number = min(session.position + 1, session.count)
             HStack(spacing: 12) {
-                Text("\(number) / \(session.queue.count)").monospacedDigit()
-                ProgressView(value: Double(number), total: Double(session.queue.count))
+                Text("\(number) / \(session.count)").monospacedDigit()
+                ProgressView(value: Double(number), total: Double(session.count))
                     .progressViewStyle(.linear).accessibilityLabel("复习进度")
                 if let point = session.current {
                     Button("打开笔记  O") { model.openReviewPoint(point, browser: browser) }
+                } else if let mark = session.mark {
+                    Button("打开原文  O") { browser.openHighlight(mark) }.disabled(mark.path == nil)
+                    Button("暂停复习") { model.reviewHighlight(nil, browser: browser) }
                 }
                 Button("退出  Esc") { model.review = nil }
             }
@@ -180,6 +256,9 @@ struct ReviewSessionView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let point = session.current { card(point) }
+                    else if let mark = session.mark, let study = model.learning {
+                        highlightCard(mark, study: study)
+                    }
                     else { summary }
                 }
                 .dashboardCard()
@@ -198,21 +277,74 @@ struct ReviewSessionView: View {
         if let answer = session.answer, let study = model.learning {
             Divider()
             StudyAnswer(answer: answer, advice: point.advice, browser: browser)
-            HStack(spacing: 8) {
-                ForEach(Learning.Grade.allCases, id: \.self) { grade in
-                    let days = study.nextReview(point.id, grade: grade, at: .now).days
-                    Button { model.gradeReview(grade, browser: browser) } label: {
-                        VStack(spacing: 4) {
-                            Text("\(grade.rawValue)  \(grade.label)").fontWeight(.medium)
-                            Text(Self.interval(days)).interfaceFont(.caption).foregroundStyle(.secondary)
-                        }.frame(maxWidth: .infinity).padding(.vertical, 4)
-                    }
-                }
-            }.buttonStyle(.bordered)
+            grades { study.nextReview(point.id, grade: $0, at: .now).days }
         } else {
             Button("显示学习重点  空格") { model.revealReview(browser) }
                 .buttonStyle(.borderedProminent).controlSize(.large)
         }
+    }
+
+    @ViewBuilder private func highlightCard(_ mark: Highlight, study: Learning) -> some View {
+        let path = study.highlightGroup(mark)
+        let title = browser.papers.first { $0.path == path }?.title ?? browser.notes[path]?.title ?? (path as NSString).lastPathComponent
+        let before = mark.context(before: true)
+        let after = mark.context(before: false)
+        let math = mark.page == nil && (before + mark.anchor.text + after).contains("$")
+        Text(verbatim: title).interfaceFont(.title2).fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+        HStack {
+            StudyTag(path: mark.tag ?? mark.path ?? mark.file, study: study, browser: browser)
+            Text(mark.page.map { "PDF · 第 \($0) 页" } ?? mark.anchor.heading.last ?? "正文")
+                .interfaceFont(.callout).foregroundStyle(.secondary)
+        }
+        Divider()
+        if !before.isEmpty { excerpt(before, math: math) }
+        excerpt(mark.anchor.text, math: math)
+            .opacity(session.revealed ? 1 : 0)
+            .accessibilityHidden(!session.revealed)
+            .allowsHitTesting(session.revealed)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(session.revealed ? Color(nsColor: .highlight(dark: scheme == .dark)) : .primary.opacity(0.12))
+                    .padding(.horizontal, -6).padding(.vertical, -3)
+            }
+        if !after.isEmpty { excerpt(after, math: math) }
+        ZStack {
+            grades { study.nextReview(mark, grade: $0, at: .now).days }
+                .opacity(session.revealed ? 1 : 0).disabled(!session.revealed).accessibilityHidden(!session.revealed)
+            if !session.revealed {
+                Button("显示划线  空格") { model.revealReview(browser) }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+            }
+        }
+    }
+
+    // 含公式的卡片整张使用正文排版，其余用同一字体和字号的纯文本。
+    @ViewBuilder private func excerpt(_ text: String, math: Bool) -> some View {
+        if math {
+            // 抵消摘录编辑器的左右留白，与标题对齐。
+            StudyPreview(text: text, path: nil, browser: browser).id(text)
+                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, -12)
+        } else {
+            let style = browser.reading
+            let font = EditorTheme.cssFont(families: [style.family], size: CGFloat(style.size))
+            Text(verbatim: text).font(Font(font))
+                .lineSpacing(max(0, CGFloat(style.size) * style.lineHeight - (font.ascender - font.descender + font.leading)))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func grades(_ interval: @escaping (Learning.Grade) -> Int) -> some View {
+        HStack(spacing: 8) {
+            ForEach(Learning.Grade.allCases, id: \.self) { grade in
+                Button { model.gradeReview(grade, browser: browser) } label: {
+                    VStack(spacing: 4) {
+                        Text("\(grade.rawValue)  \(grade.label)").fontWeight(.medium)
+                        Text(Self.interval(interval(grade))).interfaceFont(.caption).foregroundStyle(.secondary)
+                    }.frame(maxWidth: .infinity).padding(.vertical, 4)
+                }
+            }
+        }.buttonStyle(.bordered)
     }
 
     static func interval(_ days: Int) -> String {
@@ -225,11 +357,18 @@ struct ReviewSessionView: View {
             let forgotten = session.scores.count { $0.grade == .again }
             Text("完成 \(session.scores.count) 项 · 忘了 \(forgotten) 项").interfaceFont(.title2).fontWeight(.semibold)
             ForEach(session.scores, id: \.position) { score in
-                let point = session.queue[score.position]
                 HStack {
-                    Button { model.openReviewPoint(point, browser: browser) } label: {
-                        Text(point.title).multilineTextAlignment(.leading)
-                    }.buttonStyle(.borderless)
+                    if session.marks.isEmpty {
+                        let point = session.queue[score.position]
+                        Button { model.openReviewPoint(point, browser: browser) } label: {
+                            Text(point.title).multilineTextAlignment(.leading)
+                        }.buttonStyle(.borderless)
+                    } else {
+                        let mark = session.marks[score.position]
+                        Button { browser.openHighlight(mark) } label: {
+                            Text(verbatim: mark.anchor.text).lineLimit(2).multilineTextAlignment(.leading)
+                        }.buttonStyle(.borderless)
+                    }
                     Spacer()
                     if score.grade == .again { Text("忘了") }
                     Text("下次 \(score.due)").foregroundStyle(.secondary)
@@ -239,8 +378,11 @@ struct ReviewSessionView: View {
                 Button("结束复习") { model.review = nil }
                 if model.canContinueReview {
                     Button("继续下一批  ↩") { model.startReview(browser, continuing: true) }.buttonStyle(.borderedProminent)
-                } else if model.learning?.remainingMinutes == 0 {
+                } else if session.marks.isEmpty && model.learning?.remainingMinutes == 0 {
                     Text("今日预算已排满").interfaceFont(.callout).foregroundStyle(.secondary)
+                }
+                if model.canContinueHighlights {
+                    Button("继续复习划线") { model.startHighlights(browser) }
                 }
             }
         }

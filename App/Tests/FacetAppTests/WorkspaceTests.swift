@@ -366,6 +366,66 @@ struct WorkspaceTests {
         #expect(updated.chosen == advice.reminders)
     }
 
+    @Test func agentComposerLeavesMarkedReturnToInputMethod() throws {
+        let field = AgentComposer.Input(frame: CGRect(x: 0, y: 0, width: 300, height: 80))
+        var sends = 0
+        field.send = { sends += 1 }
+        func key(_ flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        }
+        field.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        try #require(field.hasMarkedText())
+        #expect(try !field.handleReturn(key()))
+        #expect(sends == 0)
+        field.unmarkText()
+        field.keyDown(with: try key(.shift))
+        #expect(field.string == "ni\n" && sends == 0)
+        field.keyDown(with: try key())
+        field.keyDown(with: try key(.command))
+        #expect(sends == 2 && field.string == "ni\n")
+    }
+
+    @Test func agentReplyPreservesMarkdownAndWorkspaceLinks() async throws {
+        let fm = FileManager.default
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let base = fm.temporaryDirectory.appendingPathComponent(name)
+        let root = base.appendingPathComponent("Knowledge")
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("FacetCoreTests/Fixtures")
+        try fm.createDirectory(at: base, withIntermediateDirectories: true)
+        try fm.copyItem(at: fixtures, to: root)
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        let model = TodayModel(root: root, defaults: defaults)
+        model.loadPresets()
+        model.agentPreferences = AgentPreferences(agent: .claude)
+        model.draft = "检查回复排版"
+        model.send(try #require(model.preset), browser: browser, input: .draft(context: ""),
+                   executable: root.appendingPathComponent("fake-agent"))
+        while model.busy { await Task.yield() }
+        let reply = try #require(model.conversation.last)
+        #expect(reply.origin == nil && reply.links.first?.path == "llm/wiki/模型 A.md")
+        #expect(reply.reply.contains("# 摘要\n\n- 第一项") && reply.reply.contains("~~~swift\nlet x = 1"))
+        let body = String(repeating: reply.reply + "\n\n", count: 6)
+        let preview = StudyPreview(text: body, path: reply.origin, browser: browser)
+        let editor = preview.makeCoordinator()
+        let host = StudyPreview.PreviewHost(frame: CGRect(x: 0, y: 0, width: 340, height: 80))
+        host.editor = editor
+        host.addSubview(editor.scrollView)
+        host.layout()
+        #expect(editor.text == body && !editor.scrollView.hasVerticalScroller)
+        #expect(host.intrinsicContentSize.height > 360)
+        editor.onLinkClick?(.wiki("@llm/wiki/模型 A"))
+        #expect(browser.path == "llm/wiki/模型 A.md")
+    }
+
     @Test func independentActionsDoNotConsumeChatOrPendingSelection() async throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -618,6 +678,11 @@ extension WorkspaceTests {
         }
         #expect(browser.closedTabs.isEmpty && browser.tabs.count == 10)
         #expect(BrowserModel(root: root, defaults: defaults).closedTabs.isEmpty)
+        // 关闭后停在右侧相邻标签，不退回控制台。
+        browser.selectTab(number: 2)
+        browser.closeCurrent()
+        #expect(browser.file == files[8])
+        browser.reopenTab()
 
         let frame = CGRect(x: 0, y: 0, width: 540, height: 300)
         try Data(String(repeating: "一段用于定位的正文\n", count: 90).utf8).write(to: files[0])
@@ -957,6 +1022,52 @@ extension WorkspaceTests {
 }
 
 extension WorkspaceTests {
+    @Test func readingProgressPreservesLegacyLinesAndRefreshesHeadings() async throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
+        let root = base.appendingPathComponent("Knowledge")
+        let file = root.appendingPathComponent("a/wiki/正文.md")
+        try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        let header = "---\ntitle: " + String(repeating: "长标题", count: 25) + "\n---\n"
+        try Data((header + "  \n" + String(repeating: "字 ", count: 49)).utf8).write(to: file)
+        let old = "a/wiki/旧文.md"
+        defaults.set([old], forKey: "recent:" + root.path)
+        defaults.set([old: 41], forKey: "reading:" + root.path)
+        defaults.set(false, forKey: DefaultsKey.autosave)
+        let browser = BrowserModel(root: root, defaults: defaults)
+        #expect(browser.readingPosition(old) == "第 42 行")
+        browser.openNote(file)
+        let tab = browser.active
+        let editor = tab.editor
+        editor.scrollView.frame = CGRect(x: 0, y: 0, width: 540, height: 300)
+        editor.layoutColumn()
+        #expect(!tab.hasReadingContent && tab.readingProgress == nil)
+        editor.textView.insertText("字", replacementRange: NSRange(location: editor.state.doc.length, length: 0))
+        #expect(tab.hasReadingContent)
+        let source = header + "# 一级\n## 二级\n### 三级\n题目 ^q-test\n" + String(repeating: "定位正文\n", count: 90)
+        try browser.load(Data(source.utf8), into: tab, restoring: nil)
+        #expect(await browser.outline(in: tab, headingsOnly: true).map(\.level) == [1, 2, 3])
+        #expect(await browser.outline().count == 5)
+        editor.layoutColumn()
+        editor.revealLine(42)
+        let path = try #require(tab.path)
+        let line = editor.readingLine
+        let fraction = try #require(tab.readingProgress)
+        #expect(line > 0 && fraction > 0.1 && fraction < 1)
+        browser.rememberReadingLine()
+        let restored = BrowserModel(root: root, defaults: defaults)
+        #expect(restored.readingLines == [old: 41, path: line])
+        #expect(restored.readingPosition(path) == "已读 \(Int((fraction * 100).rounded()))%")
+        editor.textView.insertText("# 新标题\n", replacementRange: NSRange(location: 0, length: 0))
+        #expect(await browser.outline(in: tab, headingsOnly: true).first?.path == ["新标题"])
+    }
+
     @Test func paperPartsShareOneTabAndKeepSeparateDrafts() async throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -982,6 +1093,12 @@ extension WorkspaceTests {
         let tab = browser.activeTab
         let draft = browser.active
         draft.editor.textView.insertText("草稿", replacementRange: NSRange(location: 0, length: 0))
+        browser.previewMissingPart(.original, in: tab)
+        #expect(browser.activeTab === tab && draft.missingPart == .original && !browser.isNote)
+        #expect(!fm.fileExists(atPath: original.path) && tab.documents.count == 1 && draft.modified)
+        browser.selectPart(paper.path, in: tab)
+        #expect(draft.missingPart == nil && browser.isNote)
+        browser.previewMissingPart(.original, in: tab)
         try browser.createPart(.original, in: tab)
         while browser.refreshing { await Task.yield() }
         #expect(browser.activeTab === tab && browser.file == original && browser.title == paper.title)
@@ -990,6 +1107,8 @@ extension WorkspaceTests {
         browser.save()
         #expect(try String(contentsOf: original, encoding: .utf8) == "原文")
         #expect(try String(contentsOf: note, encoding: .utf8) == "# QuickSSM")
+        browser.previewMissingPart(.understanding, in: tab)
+        #expect(browser.active.missingPart == .understanding && !fm.fileExists(atPath: understanding.path))
         try browser.createPart(.understanding, in: tab)
         while browser.refreshing { await Task.yield() }
         #expect(browser.activeTab === tab && browser.file == understanding && browser.title == paper.title)
@@ -1008,6 +1127,11 @@ extension WorkspaceTests {
         #expect(browser.active.pdf?.pageCount == 2 && browser.readingTarget == paper.path)
         #expect(try Data(contentsOf: file) == Data(contentsOf: folder.appendingPathComponent("paper.pdf")))
         browser.active.page = 2
+        browser.find()
+        #expect(browser.active.pdfSearch != nil && !browser.editor.features.isFindOpen)
+        browser.rememberReadingLine()
+        let imported = try #require(browser.path)
+        #expect(BrowserModel(root: root, defaults: defaults).pdfPages[imported] == 2)
         browser.navigate(backwards: true)
         #expect(browser.file == understanding && browser.activeTab === tab)
         browser.navigate(backwards: false)

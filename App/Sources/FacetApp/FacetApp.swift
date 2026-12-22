@@ -54,7 +54,12 @@ private struct WorkspaceCommands: Commands {
         }
         CommandGroup(after: .pasteboard) {
             Divider()
-            Button("在笔记中查找…") { model?.find() }.keyboardShortcut("f").disabled(model?.isNote != true)
+            Button("在文档中查找…") { model?.find() }.keyboardShortcut("f")
+                .disabled(model?.isNote != true && model?.isPDF != true)
+            Button("查找下一个") { model?.findNext() }.keyboardShortcut("g")
+                .disabled(model?.isNote != true && model?.isPDF != true)
+            Button("查找上一个") { model?.findNext(backwards: true) }.keyboardShortcut("g", modifiers: [.shift, .command])
+                .disabled(model?.isNote != true && model?.isPDF != true)
             Button("全文搜索…") { model?.present(.fullText) }.keyboardShortcut("f", modifiers: [.command, .shift]).disabled(model == nil)
         }
         CommandGroup(replacing: .sidebar) {
@@ -121,12 +126,12 @@ struct TextSizeCommands: View {
     let model: BrowserModel
 
     var body: some View {
-        Button("放大文字", systemImage: "plus.magnifyingglass") { model.resizeText(by: 1) }
-            .keyboardShortcut("=").disabled(model.reading.size >= ReadingStyle.sizes.upperBound)
-        Button("缩小文字", systemImage: "minus.magnifyingglass") { model.resizeText(by: -1) }
-            .keyboardShortcut("-").disabled(model.reading.size <= ReadingStyle.sizes.lowerBound)
-        Button("恢复默认字号") { model.resizeText(by: 0) }
-            .keyboardShortcut("0").disabled(model.reading.size == ReadingStyle().size)
+        Button(model.isPDF ? "放大 PDF" : "放大文字", systemImage: "plus.magnifyingglass") { model.resizeText(by: 1) }
+            .keyboardShortcut("=").disabled(!model.isPDF && model.reading.size >= ReadingStyle.sizes.upperBound)
+        Button(model.isPDF ? "缩小 PDF" : "缩小文字", systemImage: "minus.magnifyingglass") { model.resizeText(by: -1) }
+            .keyboardShortcut("-").disabled(!model.isPDF && model.reading.size <= ReadingStyle.sizes.lowerBound)
+        Button(model.isPDF ? "适合宽度" : "恢复默认字号") { model.resizeText(by: 0) }
+            .keyboardShortcut("0").disabled(!model.isPDF && model.reading.size == ReadingStyle().size)
     }
 }
 

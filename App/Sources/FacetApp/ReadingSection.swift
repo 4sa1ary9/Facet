@@ -161,7 +161,7 @@ struct ReadingSection: View {
         var details = [String]()
         if item.action == .next { details.append("下次学习时推荐") }
         else if item.day != day { details.append(item.day) }
-        if let line = browser.readingLines[path] { details.append("读到第 \(line + 1) 行") }
+        if let position = browser.readingPosition(path) { details.append(position) }
         if details.isEmpty { details.append(item.reason) }
         return details.joined(separator: " · ")
     }

@@ -156,6 +156,8 @@ extension BrowserModel {
             }
         }
         relocatePositions(&readingLines)
+        relocatePositions(&readingPercentages)
+        defaults.set(readingPercentages, forKey: percentageKey)
         relocatePositions(&pdfPages)
         defaults.set(recent, forKey: recentKey)
         defaults.set(readingLines, forKey: readingKey)
@@ -165,7 +167,7 @@ extension BrowserModel {
     func canCreatePart(of paper: Paper) -> Bool {
         guard let note = try? index?.fileURL(for: paper.path),
               let library = libraries.first(where: { paper.path.hasPrefix($0.id + "/") }) else { return false }
-        return library.allowsEditing(note, workspace: root)
+        return library.allowsEditing(note, workspace: root) && FileManager.default.isWritableFile(atPath: note.deletingLastPathComponent().path)
     }
 
     func createPart(_ part: Paper.Part, in tab: WorkspaceTab, importing pdf: URL? = nil) throws {
@@ -182,6 +184,7 @@ extension BrowserModel {
             }
         }
         let url = try Workspace(root).createPaperFile(part, for: paper, beside: note, data: data)
+        tab.current.missingPart = nil
         refresh()
         _ = try show(url, in: library, line: nil, restoring: nil, createdIn: tab)
         if part != .pdf {

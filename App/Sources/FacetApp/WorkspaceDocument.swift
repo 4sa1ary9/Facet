@@ -29,6 +29,8 @@ final class WorkspaceDocument: Identifiable {
     var file: URL?
     @ObservationIgnored var reference: CFURL?
     var pdf: PDFDocument?
+    @ObservationIgnored weak var pdfView: PDFView?
+    var pdfSearch: PDFSearch?
     var paperPath: String?
     var page = 1
     @ObservationIgnored var pdfModified: Date?
@@ -51,6 +53,7 @@ final class WorkspaceDocument: Identifiable {
         guard let document = PDFDocument(url: url), !document.isLocked, document.pageCount > 0 else {
             throw FacetError("无法读取 PDF，请检查文件或用默认应用打开。")
         }
+        pdfSearch = nil
         pdfModified = modified
         page = min(page, document.pageCount)
         pdf = document
@@ -89,7 +92,41 @@ final class WorkspaceDocument: Identifiable {
     var mode = RenderPlanner.Mode.live
     @ObservationIgnored var original = Data()
     @ObservationIgnored var savedUnits = [UInt16]()
-    @ObservationIgnored var outlineTask: Task<[Heading], Never>?
+    @ObservationIgnored var outlineTask: Task<(navigation: [Heading], headings: [Heading]), Never>?
+    var textRevision = 0
+    var resumedReading = false
+    var missingPart: Paper.Part?
+
+    func invalidateOutline() {
+        outlineTask = nil
+        textRevision += 1
+    }
+
+    var readingProgress: CGFloat? {
+        let clip = editor.scrollView.contentView.bounds
+        // FloKit 在文末另留 40% 窗高的滚动空间。
+        guard clip.height > 0, let height = editor.textView.contentHeight(), height > clip.height else { return nil }
+        return min(1, max(0, clip.minY / (height - clip.height)))
+    }
+
+    var hasReadingContent: Bool {
+        // 文末操作依赖实时正文，FloKit 的文档本身不参与 SwiftUI 观察。
+        _ = textRevision
+        let doc = editor.state.doc
+        var start = 1
+        if doc.lines > 1, doc.line(1).text == "---",
+           let end = (2...doc.lines).first(where: { doc.line($0).text == "---" }) {
+            start = end + 1
+        }
+        var count = 0
+        for line in start..<(doc.lines + 1) {
+            for character in doc.line(line).text where !character.isWhitespace {
+                count += 1
+                if count == 50 { return true }
+            }
+        }
+        return false
+    }
     let editor = EditorController(theme: EditorTheme(baseSize: 16, fontFamilies: [], foreground: .labelColor,
         headingColor: .labelColor, subheadingColor: .labelColor, background: .textBackgroundColor))
 

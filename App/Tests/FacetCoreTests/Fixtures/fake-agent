@@ -4,6 +4,9 @@ prompt=$(cat)
 printf '%s' "$*" | tr '\n' ' ' >> calls
 printf '\n' >> calls
 case "$prompt" in
+    *检查回复排版*)
+        printf '%s\n' '{"type":"result","subtype":"success","session_id":"fixture","is_error":false,"result":"# 摘要\n\n- 第一项\n- 第二项\n\n~~~swift\nlet x = 1\n~~~\n\n请看[[@llm/wiki/模型 A]]"}'
+        exit ;;
     *测试对话*)
         case "$*" in
             exec*) echo '{"type":"thread.started","thread_id":"fixture"}'

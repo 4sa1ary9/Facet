@@ -25,10 +25,12 @@ extension BrowserModel {
             defaults.set(pdfPages, forKey: pdfKey)
             return
         }
-        guard recent.contains(path), !tab.modified else { return }
+        guard recent.contains(path), !tab.modified, tab.editor.scrollView.contentSize.height > 0 else { return }
         let line = tab.editor.readingLine
         readingLines[path] = line > 0 ? line : nil
+        readingPercentages[path] = line > 0 ? tab.readingProgress.map { Int(($0 * 100).rounded()) } : nil
         defaults.set(readingLines, forKey: readingKey)
+        defaults.set(readingPercentages, forKey: percentageKey)
     }
 
     func resume(_ path: String, line: Int? = nil) {
@@ -37,6 +39,7 @@ extension BrowserModel {
             return
         }
         if let tab = documents.first(where: { $0.path == path && $0.pdf == nil }) {
+            if tab !== active { tab.resumedReading = true }
             showDocument(tab)
             return
         }
@@ -45,6 +48,7 @@ extension BrowserModel {
         DispatchQueue.main.async { [active] in
             guard self.active === active else { return }
             active.editor.revealLine(line)
+            active.resumedReading = true
         }
     }
 
@@ -88,7 +92,8 @@ extension BrowserModel {
     }
 
     func readingTarget(for tab: WorkspaceDocument) -> String? {
-        tab.pdf == nil ? tab.path : paper(for: tab)?.path
+        guard tab.missingPart == nil else { return nil }
+        return tab.pdf == nil ? tab.path : paper(for: tab)?.path
     }
 
     var readingTarget: String? { readingTarget(for: active) }
@@ -168,6 +173,7 @@ extension BrowserModel {
                   matchingDocument(url, source: position.paperPath) == nil else { continue }
             do {
                 let tab = WorkspaceTab(try loadDocument(url, in: library, source: position.paperPath, restoring: position))
+                tab.current.resumedReading = position.offset != nil
                 tabs.append(tab)
                 restored[i + 1] = tab
             } catch { message = error.localizedDescription }
@@ -245,6 +251,7 @@ extension BrowserModel {
 
     // 从分屏控制台打开文档时始终使用另一栏，包括已经打开的标签。
     private func showDocument(_ tab: WorkspaceDocument, restoring: Bool = false) {
+        tab.missingPart = nil
         if !restoring, file == nil, tab !== companion, let companion { focus(companion) }
         activate(tab, history: !restoring)
     }
@@ -319,7 +326,7 @@ extension BrowserModel {
         if tab === companion { unsplit() }
         if tab === active {
             if let companion { focus(companion); unsplit() }
-            else { activate(tabs[i - 1].current, history: false) }
+            else { activate(tabs[i + 1 < tabs.count ? i + 1 : i - 1].current, history: false) }
         }
         tabs.removeAll { $0 === group }
     }
@@ -336,6 +343,7 @@ extension BrowserModel {
             }
             do {
                 let document = try loadDocument(url, in: library, source: position.paperPath, restoring: position)
+                document.resumedReading = position.offset != nil
                 tabs.append(WorkspaceTab(document))
                 activate(document)
             } catch { message = error.localizedDescription }
@@ -370,8 +378,19 @@ extension BrowserModel {
         catch { message = error.localizedDescription }
     }
 
+    func previewMissingPart(_ part: Paper.Part, in tab: WorkspaceTab) {
+        guard !tab.current.composing, part == .original || part == .understanding, let paper = paper(for: tab.current),
+              paper.paths(for: part).isEmpty else { return }
+        activate(tab.current)
+        finishEditing(tab.current)
+        tab.current.pdfSearch = nil
+        tab.current.editor.features.closeFind()
+        tab.current.missingPart = part
+    }
+
     func selectPart(_ path: String, in tab: WorkspaceTab) {
         guard let paper = paper(for: tab.current), paper.contains(path) else { return }
+        tab.current.missingPart = nil
         activate(tab.current)
         if let current = tab.documents.first(where: { $0.path == path }) {
             activate(current)
@@ -499,6 +518,7 @@ extension BrowserModel {
             history.back.append(previous)
             history.forward.removeAll()
         }
+        tab.missingPart = nil
         if isPDF, let sourcePath { tab.paperPath = sourcePath }
         if notice?.action == nil { message = nil }
         if beside {
@@ -516,7 +536,7 @@ extension BrowserModel {
             }
         } else {
             if let position { restore(position, in: tab) }
-            if let line { editor.revealLine(line) }
+            if let line { tab.editor.revealLine(line) }
         }
         return true
     }
@@ -557,6 +577,7 @@ extension BrowserModel {
             recent.removeAll { $0 == path }
             recent.insert(path, at: 0)
             recent = Array(recent.prefix(12))
+            readingPercentages = readingPercentages.filter { recent.contains($0.key) }
             readingLines = readingLines.filter { recent.contains($0.key) }
             defaults.set(recent, forKey: recentKey)
         }

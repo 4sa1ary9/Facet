@@ -15,7 +15,6 @@ struct WorkspaceView: View {
     @State var contentFrame = CGRect.zero
     @State var hoveredTab: UUID?
     @State var paperMenu: UUID?
-    @FocusState private var composing: Bool
     @Environment(\.openSettings) private var openSettings
 
     private var libraryMenu: some View {
@@ -102,7 +101,7 @@ struct WorkspaceView: View {
                 behindPicker(Group {
                     switch panel {
                     case .agent:
-                        AgentSidebar(model: today, browser: model, composing: $composing)
+                        AgentSidebar(model: today, browser: model)
                     case .dashboard: TodayView(model: today, browser: model, sidePanel: true)
                     }
                 }.disabled(model.picker != nil))
@@ -145,28 +144,17 @@ struct WorkspaceView: View {
         .focusedSceneValue(model)
         .windowDismissBehavior(!model.autosave && model.hasDrafts ? .disabled : .automatic)
         .background(WindowCloseButton(model: model))
-        .onChange(of: composing) { _, focused in
-            guard focused, let range = model.composerSelection else { return }
-            model.composerSelection = nil
-            // macOS 重新聚焦文本栏会全选。等输入框成为第一响应者后恢复插入点或选区。
-            DispatchQueue.main.async {
-                guard composing, model.picker == nil, let field = NSApp.keyWindow?.firstResponder as? NSTextView,
-                      field !== model.editor.textView, field.string == today.draft,
-                      !field.hasMarkedText(), NSMaxRange(range) <= field.string.utf16.count else { return }
-                field.setSelectedRange(range)
-            }
-        }
-        .onChange(of: model.picker) { previous, mode in
-            if previous == nil && !composing { model.composerSelection = nil }
+        .onChange(of: model.picker) { _, mode in
             guard mode == nil else { return }
             // 等搜索框释放焦点。取消时回到原输入框，选中结果时交给正文。
             DispatchQueue.main.async {
                 guard model.picker == nil, !model.editor.features.isFindOpen else { return }
                 if model.composerSelection != nil && panel == .agent {
-                    composing = true
+                    model.focusComposer()
                     return
                 }
-                guard model.isNote, !composing else { return }
+                guard model.isNote else { return }
+                if let composer = model.composer, NSApp.keyWindow?.firstResponder === composer { return }
                 let view = model.editor.textView
                 view.window?.makeFirstResponder(view)
             }
@@ -320,14 +308,14 @@ struct WorkspaceView: View {
                         }
                     }
                 }
-                if model.isNote {
-                    Button("在笔记中查找", systemImage: "text.magnifyingglass", action: model.find)
+                if model.isNote || model.isPDF {
+                    Button("在文档中查找", systemImage: "text.magnifyingglass", action: model.find)
                 }
                 Button("全文搜索", systemImage: "magnifyingglass") { model.present(.fullText) }
-                Menu("正文字号（\(model.reading.size)）", systemImage: "textformat.size") {
+                Menu(model.isPDF ? "PDF 缩放" : "正文字号（\(model.reading.size)）", systemImage: "textformat.size") {
                     TextSizeCommands(model: model)
                 }
-                if let file = model.file {
+                if let file = model.file, model.active.missingPart == nil {
                     Divider()
                     Button("在访达中显示", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
                     if model.isNote { Button("在 Obsidian 中打开", systemImage: "arrow.up.forward.app") { model.openInObsidian(file) } }

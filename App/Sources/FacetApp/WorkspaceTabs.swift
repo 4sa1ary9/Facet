@@ -13,6 +13,11 @@ struct WorkspaceAnchor: NSViewRepresentable {
         view.window === event.window && view.bounds.contains(view.convert(event.locationInWindow, from: nil))
     }
 
+    var containsPointer: Bool {
+        guard let window = view.window else { return false }
+        return view.bounds.contains(view.convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    }
+
     func inWorkspace(_ point: CGPoint) -> CGPoint? {
         guard let window = view.window else { return nil }
         let position = view.convert(CGPoint(x: point.x, y: view.bounds.height - point.y), to: nil)
@@ -88,7 +93,8 @@ extension WorkspaceView {
         let paper = model.paper(for: tab)
         let active = tab === model.active
         let title = paper?.title ?? model.title(of: tab)
-        let part: String? = if let paper, model.tabs.contains(where: {
+        let part: String? = if let missing = tab.missingPart { missing.rawValue }
+        else if let paper, model.tabs.contains(where: {
             $0 !== group && model.paper(for: $0.current)?.path == paper.path
         }) {
             if tab.pdf != nil { "PDF" }
@@ -186,8 +192,8 @@ extension WorkspaceView {
 
     @ViewBuilder private func completion(_ tab: WorkspaceDocument) -> some View {
         if let path = model.readingTarget(for: tab), let study = today.learning {
-            DocumentCompletion(path: path, study: study, model: today, browser: model)
-                .labelStyle(.titleAndIcon).controlSize(.large)
+            DocumentCompletion(path: path, study: study, model: today, browser: model, document: tab)
+                .labelStyle(.titleAndIcon).controlSize(.regular)
                 .tint(themes.active.palette.accent)
         }
     }
@@ -216,8 +222,7 @@ extension WorkspaceView {
                         }
                     }.fixedSize().controlSize(.small)
                 }
-                Stepper("第 \(tab.page) / \(pdf.pageCount) 页", value: Binding(get: { tab.page }, set: { tab.page = $0 }),
-                        in: 1...pdf.pageCount).fixedSize().controlSize(.small)
+                PDFPageControl(tab: tab, count: pdf.pageCount)
             } else if !tab.editable { Text("只读") }
             if let paper = model.paper(for: tab), paper.original != nil || paper.understanding != nil || !paper.pdfs.isEmpty {
                 PaperComparison(paper: paper, tab: tab, model: model)
@@ -230,15 +235,25 @@ extension WorkspaceView {
 
     private func pane(_ tab: WorkspaceDocument) -> some View {
         VStack(spacing: 0) {
-            if tab.file == nil {
+            if let part = tab.missingPart, let paper = model.paper(for: tab),
+               let group = model.tabs.first(where: { $0.current === tab }) {
+                MissingPaperPart(part: part, paper: paper, tab: group, model: model)
+            } else if tab.file == nil {
                 TodayView(model: today, browser: model, showingAgent: panel == .agent)
             } else {
                 if needsHeader(tab) { documentHeader(tab) }
                 if let pdf = tab.pdf {
                     PaperPDF(document: pdf, tab: tab)
+                        .overlay(alignment: .bottomTrailing) {
+                            if let search = tab.pdfSearch {
+                                PDFFindBar(search: search, tab: tab, document: pdf)
+                                    .padding(.horizontal, 12).padding(.bottom, 8)
+                            }
+                        }
                     if tab.page == pdf.pageCount { completion(tab).padding(.vertical, 8) }
                 } else {
                     EditorView(editor: tab.editor) { completion(tab) }
+                        .overlay { ReadingOverlay(tab: tab, browser: model) }
                         .onChange(of: model.reading, initial: true) { applyStyle(tab.editor) }
                         .onChange(of: themes.active) { applyStyle(tab.editor) }
                 }
@@ -246,7 +261,9 @@ extension WorkspaceView {
         }
         .frame(minWidth: 376, maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .top) {
-            if model.companion != nil, tab === model.active { Rectangle().fill(.tint).frame(height: 2) }
+            if model.companion != nil, tab === model.active {
+                Capsule().fill(.tint).frame(width: 44, height: 3).allowsHitTesting(false)
+            }
         }
         .background {
             PaneFocus(model: model, today: today, tab: tab, panel: panelAnchor, paper: paperAnchor)
@@ -276,9 +293,26 @@ private struct PaneFocus: NSViewRepresentable {
                 guard tab === model.active, window.isKeyWindow, window.attachedSheet == nil,
                       !model.composingText else { return event }
                 let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+                if event.keyCode == 48, flags.isEmpty || flags == .shift, let mode = model.picker {
+                    let modes = PickerMode.allCases.filter { model.isNote || $0 == .notes || $0 == .fullText }
+                    if let index = modes.firstIndex(of: mode) {
+                        let step = flags == .shift ? -1 : 1
+                        model.present(modes[(index + step + modes.count) % modes.count])
+                    }
+                    return nil
+                }
                 if tab.file == nil, today.review != nil, model.picker == nil,
                    (window.firstResponder as? NSTextView)?.isEditable != true,
                    today.handleReviewKey(event, flags: flags, browser: model) { return nil }
+                if model.isPDF, model.picker == nil, flags == .command || flags == [.command, .shift],
+                   event.charactersIgnoringModifiers?.lowercased() == "g" {
+                    model.findNext(backwards: flags.contains(.shift))
+                    return nil
+                }
+                if flags == .command || flags == [.command, .shift], event.charactersIgnoringModifiers == "+" {
+                    model.resizeText(by: 1)
+                    return nil
+                }
                 if flags == .command, let key = event.charactersIgnoringModifiers {
                     if key == "w" { model.closeCurrent(); return nil }
                     if let number = Int(key), (1...9).contains(number) {

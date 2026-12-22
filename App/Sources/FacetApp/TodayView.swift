@@ -151,8 +151,8 @@ struct TodayView: View {
                                     .lineLimit(1).truncationMode(.middle)
                             }
                             Spacer()
-                            if let line = browser.readingLines[item.path] {
-                                Text("第 \(line + 1) 行").interfaceFont(.caption).foregroundStyle(.secondary)
+                            if let position = browser.readingPosition(item.path) {
+                                Text(position).interfaceFont(.caption).foregroundStyle(.secondary)
                             }
                         }.padding(.vertical, 6).contentShape(Rectangle())
                     }.buttonStyle(RecentButton()).pointerStyle(.link).help(item.path)

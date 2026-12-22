@@ -173,9 +173,8 @@ struct CandidateSection: View {
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(selected ? Color.accentColor.opacity(scheme == .dark ? 0.22 : 0.09)
-                             : Color.primary.opacity(scheme == .dark ? 0.075 : 0.035),
-                    in: RoundedRectangle(cornerRadius: 9))
+        .modifier(StudyRowBackground(selected: selected))
+        .background(.primary.opacity(scheme == .dark ? 0.075 : 0.035), in: RoundedRectangle(cornerRadius: 9))
     }
 
     private func progress(_ item: StudyTask, _ stage: StudyTask.Stage) -> String? {

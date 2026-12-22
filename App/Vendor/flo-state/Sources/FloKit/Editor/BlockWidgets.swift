@@ -73,6 +73,9 @@ extension EditorController {
     }
 
     func asyncWidgetsReady(formulas: Set<String>? = nil) {
+        // 上方的公式、图表渲染完成后会变高，保持视口里的正文不动。
+        let anchor = MainActor.assumeIsolated { scrollAnchor() }
+        defer { if let anchor { MainActor.assumeIsolated { restoreScrollAnchor(anchor) } } }
         if MainActor.assumeIsolated({ HtmlBlockRenderer.shared.verdictChanged }) {
             MainActor.assumeIsolated { HtmlBlockRenderer.shared.verdictChanged = false }
             render(force: true)

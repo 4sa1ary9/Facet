@@ -46,6 +46,7 @@ package struct Markdown {
     private let fields: String
     let note: Note
     package let bodyStart: Int
+    package var headings: [Heading] { note.headings }
     // 面试题用块 ID 标记，项目题已有三级标题，无需重复列出。
     package var navigation: [Heading] {
         var rows = note.headings

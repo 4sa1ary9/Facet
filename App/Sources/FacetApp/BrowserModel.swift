@@ -13,8 +13,9 @@ final class BrowserModel {
     var library: FacetCore.Library? { active.library }
     var file: URL? { active.file }
     var path: String? { active.path }
-    var isNote: Bool { file != nil && active.pdf == nil }
-    var editable: Bool { active.editable }
+    var isPDF: Bool { active.pdf != nil && active.missingPart == nil }
+    var isNote: Bool { file != nil && active.pdf == nil && active.missingPart == nil }
+    var editable: Bool { active.editable && active.missingPart == nil }
     var modified: Bool { active.modified }
     var editor: EditorController { active.editor }
     private(set) var refreshing = false
@@ -24,16 +25,19 @@ final class BrowserModel {
     private(set) var destinations = [LinkDestination]()
     private(set) var backlinks = [FacetCore.Index.Reference]()
 
-    func outline() async -> [Heading] {
-        guard let path else { return [] }
-        if let outlineTask = active.outlineTask { return await outlineTask.value }
-        // 使用编辑器中的正文，包含尚未保存的标题。筛选和再次打开大纲共用同一次解析。
-        let task = Task.detached(priority: .userInitiated) { [text = editor.text] in
-            Markdown(text, filename: path).navigation
+    func outline(in document: WorkspaceDocument? = nil, headingsOnly: Bool = false) async -> [Heading] {
+        let tab = document ?? active
+        guard let path = tab.path else { return [] }
+        if tab.outlineTask == nil {
+            tab.outlineTask = Task.detached(priority: .userInitiated) { [text = tab.editor.text] in
+                let markdown = Markdown(text, filename: path)
+                return (markdown.navigation, markdown.headings)
+            }
         }
-        active.outlineTask = task
-        return await task.value
+        guard let outline = await tab.outlineTask?.value else { return [] }
+        return headingsOnly ? outline.headings : outline.navigation
     }
+
     struct Notice: Identifiable {
         let id = UUID()
         let text: String
@@ -48,10 +52,17 @@ final class BrowserModel {
     let databaseURL: URL?
     let defaults: UserDefaults
     var recent = [String]()
+    var readingPercentages = [String: Int]()
     var readingLines = [String: Int]()
     var pdfPages = [String: Int]()
     var expanded = Set<String>()
     var recentKey: String { "recent:" + root.path }
+    var percentageKey: String { "readingPercent:" + root.path }
+    func readingPosition(_ path: String) -> String? {
+        if let percent = readingPercentages[path] { return "已读 \(percent)%" }
+        return readingLines[path].map { "第 \($0 + 1) 行" }
+    }
+
     var readingKey: String { "reading:" + root.path }
     var pdfKey: String { "pdfPages:" + root.path }
     var reading: ReadingStyle {
@@ -59,7 +70,15 @@ final class BrowserModel {
     }
 
     func resizeText(by step: Int) {
-        guard !editor.textView.hasMarkedText() else { return }
+        if isPDF, let view = active.pdfView {
+            if step == 0 { view.autoScales = true }
+            else {
+                view.autoScales = false
+                if step > 0 { view.zoomIn(nil) } else { view.zoomOut(nil) }
+            }
+            return
+        }
+        guard !isPDF, !editor.textView.hasMarkedText() else { return }
         let sizes = ReadingStyle.sizes
         reading.size = step == 0 ? ReadingStyle().size : min(sizes.upperBound, max(sizes.lowerBound, reading.size + step))
     }
@@ -93,15 +112,31 @@ final class BrowserModel {
         } catch { message = error.localizedDescription }
     }
     private(set) var picker: PickerMode?
+    @ObservationIgnored weak var composer: NSTextView?
     @ObservationIgnored var composerSelection: NSRange?
+
+    func focusComposer() {
+        guard picker == nil, rightPanel == .agent, let composer, let window = composer.window,
+              !composer.hasMarkedText() else { return }
+        window.makeFirstResponder(composer)
+        if let range = composerSelection, NSMaxRange(range) <= composer.string.utf16.count {
+            composer.setSelectedRange(range)
+            composer.scrollRangeToVisible(range)
+        }
+        composerSelection = nil
+    }
+
     @ObservationIgnored var lastSearch: (term: String, path: String, line: Int?)?
     func present(_ mode: PickerMode) {
         if picker == mode { dismissPicker(cancelled: true); return }
-        if picker == nil, rightPanel == .agent {
-            composerSelection = (NSApp.keyWindow?.firstResponder as? NSTextView)?.selectedRange()
+        if picker == nil {
+            if rightPanel == .agent {
+                composerSelection = NSApp?.keyWindow?.firstResponder === composer ? composer?.selectedRange() : nil
+            }
+            active.pdfSearch = nil
+            editor.features.closeFind()
+            editor.textView.window?.makeFirstResponder(nil)
         }
-        editor.features.closeFind()
-        editor.textView.window?.makeFirstResponder(nil)
         picker = mode
     }
 
@@ -113,7 +148,19 @@ final class BrowserModel {
 
     func find() {
         dismissPicker()
-        editor.features.openFind()
+        if isPDF {
+            if let search = active.pdfSearch { search.focusID += 1 }
+            else { active.pdfSearch = PDFSearch() }
+        } else if isNote { editor.features.openFind() }
+    }
+
+    func findNext(backwards: Bool = false) {
+        if isPDF, let search = active.pdfSearch {
+            search.move(backwards: backwards, in: active.pdfView)
+        } else if isNote, editor.features.isFindOpen {
+            if backwards { editor.features.findPrevious() }
+            else { editor.features.findNext() }
+        } else { find() }
     }
 
     @ObservationIgnored private(set) var index: FacetCore.Index?
@@ -133,7 +180,7 @@ final class BrowserModel {
         editor.onDocChanged = { [weak self, weak tab] state in
             // 外部移动使文件变为只读后，表格或输入法仍可能提交最后一次编辑。
             guard let tab, tab.editable || tab.conflict else { return }
-            tab.outlineTask = nil
+            tab.invalidateOutline()
             tab.documentModified = state.doc.units != tab.savedUnits
             self?.scheduleSave(tab)
         }
@@ -179,6 +226,7 @@ final class BrowserModel {
         do {
             libraries = try Workspace(root).libraries
             recent = defaults.stringArray(forKey: recentKey) ?? []
+            readingPercentages = defaults.dictionary(forKey: percentageKey) as? [String: Int] ?? [:]
             readingLines = defaults.dictionary(forKey: readingKey) as? [String: Int] ?? [:]
             pdfPages = defaults.dictionary(forKey: pdfKey) as? [String: Int] ?? [:]
             home.library = libraries.first { recent.first?.hasPrefix($0.id + "/") == true } ?? libraries.first
@@ -242,6 +290,7 @@ final class BrowserModel {
                 refreshStudyFiles()
                 let available = Set(items.map(\.path))
                 for tab in documents {
+                    if let part = tab.missingPart, paper(for: tab)?.paths(for: part).isEmpty != true { tab.missingPart = nil }
                     do { try refresh(tab, images: needsImages) }
                     catch { message = error.localizedDescription }
                 }
@@ -317,9 +366,12 @@ final class BrowserModel {
             else { message = "无法打开此外部链接。"; return }
             return
         }
-        guard let index, let path else { message = "正在准备链接索引。"; return }
+        guard let index else { message = "正在准备链接索引。"; return }
         do {
-            let link = try index.resolve(click.markup, from: path)
+            let link: ResolvedLink
+            if let path { link = try index.resolve(click.markup, from: path) }
+            else if let target = index.citations(click.markup, from: nil).first { link = target }
+            else { throw FacetError("找不到链接目标。") }
             switch link.status {
             case .broken: message = "找不到链接目标。"
             case .ambiguous: message = "有多个同名目标，请指定库内路径。"
@@ -345,7 +397,7 @@ final class BrowserModel {
         }
         editor.workspaceRoot = library.root.path
         editor.features.closeFind()
-        tab.outlineTask = nil
+        tab.invalidateOutline()
         let folded = tab.mode != .source && (position?.propertiesFolded ?? !defaults.bool(forKey: DefaultsKey.expandProperties))
         tab.usesCRLF = text.contains("\r\n")
         let normalized = tab.usesCRLF ? text.replacingOccurrences(of: "\r\n", with: "\n") : text

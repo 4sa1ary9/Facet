@@ -1,0 +1,151 @@
+import FacetCore
+import SwiftUI
+
+struct ReadingOverlay: View {
+    let tab: WorkspaceDocument
+    let browser: BrowserModel
+    @AppStorage(DefaultsKey.showReadingProgress) private var showProgress = true
+    @State private var progress: CGFloat?
+    @State private var room = false
+    @State private var headings = [Heading]()
+    @State private var current = 0
+    @State private var expanded = false
+    @State private var hovered = false
+    @State private var anchor = WorkspaceAnchor()
+    @State private var resumed = false
+
+    private var clip: NSClipView { tab.editor.scrollView.contentView }
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .top) {
+                if showProgress, let progress {
+                    Rectangle().fill(.tint.opacity(0.55))
+                        .frame(width: proxy.size.width * progress, height: 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+                if resumed {
+                    HStack(spacing: 12) {
+                        Text("已恢复上次阅读位置")
+                        Button("回到开头") {
+                            resumed = false
+                            clip.scroll(to: .zero)
+                            tab.editor.scrollView.reflectScrolledClipView(clip)
+                        }.buttonStyle(.borderless)
+                    }
+                    .interfaceFont(.callout).padding(.horizontal, 14).padding(.vertical, 7)
+                    .background(.regularMaterial, in: Capsule()).padding(.top, 10)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .overlay(alignment: .trailing) {
+                if room, headings.count >= 3 {
+                    outline(height: proxy.size.height)
+                        .padding(.trailing, 18)
+                }
+            }
+            .task(id: room ? tab.textRevision : nil) {
+                guard room else { expanded = false; headings = []; return }
+                if tab.outlineTask == nil { try? await Task.sleep(for: .milliseconds(280)) }
+                guard !Task.isCancelled else { return }
+                let rows = await browser.outline(in: tab, headingsOnly: true)
+                guard !Task.isCancelled else { return }
+                headings = rows.filter { $0.level <= 3 }
+                updatePosition()
+            }
+            .task(id: tab.resumedReading) {
+                guard tab.resumedReading else { return }
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled else { return }
+                tab.resumedReading = false
+                if let fraction = tab.readingProgress, fraction > 0.1 { resumed = true }
+            }
+            .task(id: resumed) {
+                guard resumed else { return }
+                try? await Task.sleep(for: .seconds(6))
+                if !Task.isCancelled { resumed = false }
+            }
+            // 只在用户滚动时收起。公式渲染后保持正文位置也会改变滚动值。
+            .onReceive(NotificationCenter.default.publisher(for: NSScrollView.didLiveScrollNotification, object: tab.editor.scrollView)) { _ in
+                resumed = false
+            }
+            .task(id: browser.reading.width) {
+                await Task.yield()
+                updatePosition()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSView.boundsDidChangeNotification, object: clip)
+                .throttle(for: .milliseconds(60), scheduler: RunLoop.main, latest: true)) { _ in updatePosition() }
+            .onReceive(NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: tab.editor.textView).receive(on: RunLoop.main)) { _ in
+                updatePosition()
+            }
+        }
+    }
+
+    private func updatePosition() {
+        let text = tab.editor.textView
+        if let container = text.textContainer {
+            room = clip.bounds.width - text.textContainerOrigin.x - container.size.width >= 80
+        }
+        progress = tab.readingProgress
+        guard !headings.isEmpty else { return }
+        let line = tab.editor.readingLine
+        current = headings.lastIndex { $0.line <= line } ?? 0
+    }
+
+    private func outline(height: CGFloat) -> some View {
+        let headings = self.headings
+        let count = min(25, headings.count, max(3, Int(height / 10) - 4))
+        let start = min(max(0, current - count / 2), headings.count - count)
+        return ZStack(alignment: .trailing) {
+            VStack(alignment: .trailing, spacing: 8) {
+                ForEach(start..<(start + count), id: \.self) { i in
+                    Capsule().fill(.primary.opacity(i == current ? 0.85 : 0.24))
+                        .frame(width: CGFloat(40 - headings[i].level * 8), height: 2)
+                }
+            }
+            .padding(8).contentShape(Rectangle())
+            .onTapGesture { expanded = true }
+            .accessibilityElement().accessibilityLabel("大纲")
+            .accessibilityAction { expanded = true }
+            if expanded {
+                ScrollViewReader { reader in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            ForEach(headings.indices, id: \.self) { i in
+                                let heading = headings[i]
+                                Button {
+                                    browser.focus(tab)
+                                    tab.editor.revealLine(heading.line)
+                                    expanded = false
+                                } label: {
+                                    Text(heading.path.last ?? "").lineLimit(1)
+                                        .padding(.leading, CGFloat(heading.level - 1) * 12)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(6).contentShape(Rectangle())
+                                        .background(.tint.opacity(i == current ? 0.14 : 0), in: RoundedRectangle(cornerRadius: 6))
+                                }.buttonStyle(.plain).id(i)
+                            }
+                        }
+                    }
+                    .onAppear { reader.scrollTo(current, anchor: .center) }
+                }
+                .padding(8).frame(width: 260, height: min(400, height * 0.8, CGFloat(headings.count * 34 + 16)))
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+            }
+        }
+        .contentShape(Rectangle())
+        .background(anchor)
+        .onHover { if $0 { hovered = true; expanded = true } }
+        .task(id: expanded) {
+            guard expanded else { hovered = false; return }
+            // 面板弹出会重建跟踪区域，指针没动也会报告离开，所以按实际位置收起。
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(200))
+                if anchor.containsPointer { hovered = true }
+                else if hovered { expanded = false; return }
+            }
+        }
+    }
+}

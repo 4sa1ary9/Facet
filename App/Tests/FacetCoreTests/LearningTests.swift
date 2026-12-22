@@ -8,6 +8,33 @@ private let note = "agent/wiki/工具.md"
 
 @Suite(.serialized)
 struct LearningTests {
+    @Test func masteryUsesScheduledIntervalEvenOnDueDay() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let study = try Learning(index, at: start)
+            #expect(study.points[model]?.mastery == .new)
+            try study.learn([model], at: start)
+            let learned = try Learning(index, at: start)
+            #expect(learned.points[model]?.mastery == .learning && learned.points[model]?.intervalDays == nil)
+            let first = start + 86400
+            let second = first + 30 * 86400
+            try index.workspace.appendLog([PointEvent(type: .review, at: first, id: model, rating: .easy)])
+            try index.workspace.appendLog([PointEvent(type: .review, at: second, id: model, rating: .easy)])
+            let reviewed = try Learning(index, at: second)
+            var point = try #require(reviewed.points[model])
+            let days = try #require(point.intervalDays)
+            #expect(days >= 21 && point.mastery == .mastered)
+            let due = Calendar.current.date(byAdding: .day, value: days, to: second)!
+            let later = try Learning(index, at: due)
+            #expect(later.day == point.due && later.points[model]?.mastery == .mastered)
+            #expect(later.points[model]?.intervalDays == days)
+            point.intervalDays = 20
+            #expect(point.mastery == .learning)
+            point.intervalDays = 21
+            #expect(point.mastery == .mastered)
+        }
+    }
+
     @Test func overviewCountsMergedHistoryAndNaturalDaysAcrossMonths() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)

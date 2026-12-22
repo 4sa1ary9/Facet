@@ -138,8 +138,16 @@ struct StudySidebar: View {
                 }
                 if items.isEmpty { Text("没有匹配的卡片").foregroundStyle(.secondary) }
                 ForEach(groups.keys.sorted(), id: \.self) { group in
-                    Section(group) {
-                        ForEach(groups[group] ?? []) { CardButton(point: $0, browser: browser, today: today) }
+                    let points = groups[group] ?? []
+                    let learned = points.count { $0.due != nil }
+                    Section {
+                        ForEach(points) { CardButton(point: $0, browser: browser, today: today) }
+                    } header: {
+                        HStack {
+                            Text(group).lineLimit(1).truncationMode(.middle)
+                            Spacer(minLength: 4)
+                            Text("已学 \(learned) / \(points.count)").monospacedDigit().fixedSize()
+                        }
                     }
                 }
                 if career {
@@ -164,11 +172,14 @@ private struct NoteButton: View {
     let today: TodayModel
 
     var body: some View {
+        let current = browser.path == note.path || browser.paper(for: browser.active)?.path == note.path
         Button { browser.resume(note.path) } label: {
             let pinned = browser.focusOnly && browser.favorites.contains(note.path)
             Label(browser.papers.first(where: { $0.path == note.path })?.title ?? note.title,
                   systemImage: pinned ? "star.fill" : "doc.text").interfaceFont(.body).lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(5).contentShape(Rectangle())
         }.buttonStyle(.plain).help(note.path)
+        .modifier(StudyRowBackground(selected: current))
         .contextMenu {
             FavoriteButton(browser: browser, id: note.path)
             Button("加入阅读候选") { today.offerReading(note.path, browser: browser) }
@@ -184,14 +195,36 @@ private struct CardButton: View {
     let today: TodayModel
     @State private var showing = false
 
+    private var current: Bool {
+        guard browser.path == point.path else { return false }
+        guard let line = point.line else { return true }
+        let editor = browser.editor
+        let offset = editor.textView.selectedRange().location
+        return offset <= editor.state.doc.length && editor.state.doc.lineAt(offset).number - 1 == line
+    }
+
     var body: some View {
         let pinned = browser.focusOnly && (browser.favorites.contains(point.id) ||
             (point.block == nil && browser.favorites.contains(point.path)))
-        Button { showing.toggle() } label: {
-            Label(point.title, systemImage: pinned ? "star.fill" : point.due == nil ? "rectangle.stack" : "arrow.clockwise")
-                .interfaceFont(.body).lineLimit(2)
+        let (icon, state) = switch point.mastery {
+        case .new: ("circle", "未学")
+        case .learning: ("circle.lefthalf.filled", "学习中")
+        case .mastered: ("circle.fill", "已掌握")
         }
-        .buttonStyle(.plain).help(point.path)
+        let due = point.due.map { $0 <= (today.learning?.day ?? "") } == true
+        let hint = state + (due ? " · 今日待复习" : "")
+        Button { showing.toggle() } label: {
+            HStack(spacing: 7) {
+                Image(systemName: icon).interfaceFont(.caption)
+                    .foregroundStyle(due ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    .accessibilityLabel(hint)
+                Text(point.title).interfaceFont(.body).lineLimit(2).multilineTextAlignment(.leading)
+                if pinned { Image(systemName: "star.fill").interfaceFont(.caption).foregroundStyle(.secondary) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(5).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(hint + "\n" + point.path)
+        .modifier(StudyRowBackground(selected: showing || current))
         .contextMenu {
             FavoriteButton(browser: browser, id: point.id)
             if point.block == nil && browser.favorites.contains(point.path) {

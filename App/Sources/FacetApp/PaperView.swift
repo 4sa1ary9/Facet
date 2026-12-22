@@ -25,14 +25,15 @@ struct PaperSwitcher: View {
             ForEach(Paper.Part.allCases, id: \.self) { part in
                 let files = paper.paths(for: part)
                 if files.isEmpty {
-                    PaperOption(part: part, name: part.rawValue, selected: false, missing: true, writable: writable) {
+                    PaperOption(part: part, name: part.rawValue, selected: tab.current.missingPart == part, missing: true, writable: writable) {
                         dismiss()
-                        create(part)
+                        if part == .pdf { importPDF() }
+                        else { model.previewMissingPart(part, in: tab) }
                     }
                 } else {
                     ForEach(files, id: \.self) { path in
                         let name = files.count > 1 ? "PDF · " + (path as NSString).lastPathComponent : part.rawValue
-                        PaperOption(part: part, name: name, selected: path == tab.current.path) {
+                        PaperOption(part: part, name: name, selected: tab.current.missingPart == nil && path == tab.current.path) {
                             dismiss()
                             model.selectPart(path, in: tab)
                         }
@@ -42,18 +43,38 @@ struct PaperSwitcher: View {
         }
     }
 
-    private func create(_ part: Paper.Part) {
-        var pdf: URL?
-        if part == .pdf {
-            let panel = NSOpenPanel()
-            panel.allowedContentTypes = [.pdf]
-            panel.message = "选择一份 PDF，复制到论文目录并命名为 paper.pdf。"
-            panel.prompt = "导入"
-            guard panel.runModal() == .OK else { return }
-            pdf = panel.url
-        }
-        do { try model.createPart(part, in: tab, importing: pdf) }
+    private func importPDF() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.message = "选择一份 PDF，复制到论文目录并命名为 paper.pdf。"
+        panel.prompt = "导入"
+        guard panel.runModal() == .OK, let pdf = panel.url else { return }
+        do { try model.createPart(.pdf, in: tab, importing: pdf) }
         catch { model.message = error.localizedDescription }
+    }
+}
+
+struct MissingPaperPart: View {
+    let part: Paper.Part
+    let paper: Paper
+    let tab: WorkspaceTab
+    let model: BrowserModel
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("暂无" + part.rawValue, systemImage: part == .original ? "text.document" : "lightbulb")
+        } description: {
+            Text(paper.title)
+        } actions: {
+            if model.canCreatePart(of: paper) {
+                Button("新建" + part.rawValue) {
+                    do { try model.createPart(part, in: tab) }
+                    catch { model.message = error.localizedDescription }
+                }
+            } else {
+                Text("论文目录只读，无法新建文件。").foregroundStyle(.secondary)
+            }
+        }
     }
 }
 
@@ -76,7 +97,7 @@ private struct PaperOption: View {
     }
 
     var body: some View {
-        let hint = writable ? "点击创建" : "目录只读"
+        let hint = part != .pdf ? "暂无" + part.rawValue : writable ? "导入 PDF" : "目录只读"
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: symbol).frame(width: 16)
@@ -86,7 +107,7 @@ private struct PaperOption: View {
                     Image(systemName: "checkmark").fontWeight(.semibold)
                 } else if missing {
                     if hovering { Text(hint).interfaceFont(.callout) }
-                    else if writable { Image(systemName: "plus").interfaceFont(.caption) }
+                    else if writable && part == .pdf { Image(systemName: "plus").interfaceFont(.caption) }
                 }
             }
             .foregroundStyle(missing ? Color.secondary : selected ? Color.accentColor : Color.primary)
@@ -96,12 +117,12 @@ private struct PaperOption: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!writable)
+        .disabled(!writable && part == .pdf)
         .accessibilityLabel(name)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityHint(missing ? hint : "")
         .onHover { hovering = $0 }
-        .pointerStyle(writable ? .link : .default)
+        .pointerStyle(writable || part != .pdf ? .link : .default)
     }
 }
 
@@ -132,6 +153,7 @@ struct PaperPDF: NSViewRepresentable {
 
     func makeNSView(context: Context) -> PDFView {
         let view = PDFView()
+        tab.pdfView = view
         view.displayMode = .singlePageContinuous
         view.autoScales = true
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.changed),
@@ -161,5 +183,115 @@ struct PaperPDF: NSViewRepresentable {
             let index = document.index(for: page)
             if index < document.pageCount { tab.page = index + 1 }
         }
+    }
+}
+
+struct PDFPageControl: View {
+    let tab: WorkspaceDocument
+    let count: Int
+    @State private var input = ""
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            TextField("页码", text: $input)
+                .multilineTextAlignment(.trailing).frame(width: 50)
+                .accessibilityLabel("页码").focused($editing)
+                .onSubmit {
+                    if let page = Int(input), (1...count).contains(page) { tab.page = page }
+                    else { NSSound.beep() }
+                    editing = false
+                }
+                .onChange(of: editing) { if !editing { input = String(tab.page) } }
+                .onChange(of: tab.page, initial: true) { input = String(tab.page) }
+            Text("/ \(count)").monospacedDigit()
+            Stepper("翻页", value: Binding(get: { tab.page }, set: { tab.page = $0 }), in: 1...count).labelsHidden()
+        }.fixedSize().controlSize(.small)
+    }
+}
+
+@MainActor @Observable
+final class PDFSearch {
+    var focusID = 0
+    var query = ""
+    var searching = false
+    var matches = [PDFSelection]()
+    var selected = 0
+
+    func move(backwards: Bool, in view: PDFView?) {
+        guard !matches.isEmpty else { return }
+        selected = (selected + (backwards ? -1 : 1) + matches.count) % matches.count
+        highlight(in: view)
+    }
+
+    func highlight(in view: PDFView?) {
+        view?.currentSelection = matches[selected]
+        view?.scrollSelectionToVisible(nil)
+    }
+}
+
+struct PDFFindBar: View {
+    @Bindable var search: PDFSearch
+    let tab: WorkspaceDocument
+    let document: PDFDocument
+    @FocusState private var focused: Bool
+    @State private var pending = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("在 PDF 中查找", text: $search.query).textFieldStyle(.plain)
+                .focused($focused)
+                .onSubmit { search.move(backwards: false, in: tab.pdfView) }
+                .onExitCommand { tab.pdfSearch = nil }
+            if pending || search.searching { ProgressView().controlSize(.small) }
+            if !search.matches.isEmpty {
+                Text("\(search.selected + 1) / \(search.matches.count)").monospacedDigit()
+            } else if !pending && !search.searching && !search.query.isEmpty { Text("未找到结果").foregroundStyle(.secondary) }
+            Button("上一个", systemImage: "chevron.up") { search.move(backwards: true, in: tab.pdfView) }
+                .disabled(search.matches.isEmpty)
+            Button("下一个", systemImage: "chevron.down") { search.move(backwards: false, in: tab.pdfView) }
+                .disabled(search.matches.isEmpty)
+            Button("关闭查找", systemImage: "xmark") { tab.pdfSearch = nil }
+        }
+        .buttonStyle(.borderless).labelStyle(.iconOnly)
+        .padding(.horizontal, 14).frame(maxWidth: 560, minHeight: 50)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
+        .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(.separator) }
+        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+        .onChange(of: search.focusID, initial: true) { focused = true }
+        .task(id: search.query) {
+            reset()
+            guard !search.query.isEmpty else { return }
+            pending = true
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled else { return }
+            pending = false
+            search.searching = true
+            document.beginFindString(search.query, withOptions: .caseInsensitive)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .PDFDocumentDidFindMatch, object: document)
+            .receive(on: RunLoop.main)) { event in
+            guard search.searching, let match = event.userInfo?[PDFDocumentFoundSelectionKey] as? PDFSelection else { return }
+            search.matches.append(match)
+            if search.matches.count == 1 { search.highlight(in: tab.pdfView) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .PDFDocumentDidEndFind, object: document)
+            .receive(on: RunLoop.main)) { _ in
+            if !document.isFinding { search.searching = false }
+        }
+        .onDisappear {
+            reset()
+            if tab.pdfSearch === search { tab.pdfSearch = nil }
+        }
+    }
+
+    private func reset() {
+        pending = false
+        search.searching = false
+        if document.isFinding { document.cancelFindString() }
+        tab.pdfView?.currentSelection = nil
+        search.matches.removeAll()
+        search.selected = 0
     }
 }

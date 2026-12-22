@@ -2,6 +2,22 @@ import FacetCore
 import SwiftUI
 import FloKit
 
+struct StudyRowBackground: ViewModifier {
+    let selected: Bool
+    @State private var hovering = false
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(selected ? AnyShapeStyle(.tint.opacity(scheme == .dark ? 0.22 : 0.10)) :
+                          AnyShapeStyle(.primary.opacity(hovering ? 0.065 : 0)))
+            }
+            .onHover { hovering = $0 }
+    }
+}
+
 struct TodayTaskOptions: View {
     let task: StudyTask
     let model: TodayModel
@@ -70,36 +86,49 @@ struct DocumentCompletion: View {
     let model: TodayModel
     let browser: BrowserModel
 
+    var document: WorkspaceDocument?
+
     var body: some View {
         if let status = study.documentStatus(path) {
-            switch status {
-            case .unplanned, .assigned:
-                Button(status == .unplanned ? "读完" : "完成", systemImage: "checkmark.circle") {
-                    finish(status)
-                }
-                .buttonStyle(.borderedProminent).pointerStyle(.link)
-                .fixedSize()
-                .help(status == .unplanned ? "只记录这篇文档的阅读" : "完成这篇文档的今日待办")
-            case .review:
-                Menu("完成", systemImage: "checkmark.circle") {
-                    Text("本次复习自评")
-                    ForEach(Learning.Grade.allCases, id: \.self) { grade in
-                        Button(grade.label) { finish(status, grade: grade) }
-                    }
-                }.fixedSize().help("自评后完成今日复习")
-            case .read, .completed:
-                // 状态留在原按钮位置，避免连点时误跳到下一篇。
-                Label(status == .read ? "已读完" : "已完成", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.secondary).frame(width: 280)
-                    .overlay(alignment: .trailing) {
-                        if let next = study.nextDocument(after: path) {
-                            Button("下一篇", systemImage: "arrow.right") { browser.resume(next.path) }
-                                .buttonStyle(.bordered).pointerStyle(.link)
-                                .help([next.status, next.title, next.path].compactMap { $0 }.joined(separator: "\n"))
-                                .accessibilityHint(next.title)
-                        }
-                    }
+            let primary = document?.pdf == nil && study.plan.canonical(path) == path
+            let assigned = study.scheduledTask(for: path) != nil
+            if document == nil || document?.pdf != nil || (primary && assigned) || document?.hasReadingContent == true {
+                content(status, prominent: primary && assigned)
             }
+        }
+    }
+
+    @ViewBuilder private func content(_ status: Learning.DocumentStatus, prominent: Bool) -> some View {
+        switch status {
+        case .unplanned, .assigned:
+            let action = Button(status == .unplanned ? "标为已读" : "完成", systemImage: "checkmark.circle") {
+                finish(status)
+            }
+            .pointerStyle(.link).fixedSize()
+            .help(status == .unplanned ? "只记录这篇文档的阅读" : "完成这篇文档的今日待办")
+            if prominent { action.buttonStyle(.borderedProminent) }
+            else { action.buttonStyle(.bordered) }
+        case .review:
+            let grades = Menu("完成", systemImage: "checkmark.circle") {
+                Text("本次复习自评")
+                ForEach(Learning.Grade.allCases, id: \.self) { grade in
+                    Button(grade.label) { finish(status, grade: grade) }
+                }
+            }.fixedSize().help("自评后完成今日复习")
+            if prominent { grades.menuStyle(.button).buttonStyle(.borderedProminent) }
+            else { grades }
+        case .read, .completed:
+            // 状态留在原按钮位置，避免连点时误跳到下一篇。
+            Label(status == .read ? "已读完" : "已完成", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.secondary).frame(width: 280)
+                .overlay(alignment: .trailing) {
+                    if let next = study.nextDocument(after: path) {
+                        Button("下一篇", systemImage: "arrow.right") { browser.resume(next.path) }
+                            .buttonStyle(.bordered).pointerStyle(.link)
+                            .help([next.status, next.title, next.path].compactMap { $0 }.joined(separator: "\n"))
+                            .accessibilityHint(next.title)
+                    }
+                }
         }
     }
 
@@ -163,8 +192,9 @@ struct StudyRow: View {
         if let point = task.point {
             let topic = point.topic.split(separator: "/").dropFirst().joined(separator: "/")
             if !topic.isEmpty { parts.append(topic) }
-        } else if model.plan?.inProgress(task.path) == true, let line = browser.readingLines[task.path] {
-            parts.append("读到第 \(line + 1) 行")
+        }
+        if model.plan?.inProgress(task.path) == true, let position = browser.readingPosition(task.path) {
+            parts.append(position)
         }
         if task.minutes > 0 { parts.append("\(task.minutes) 分钟") }
         return parts.joined(separator: " · ")
@@ -255,6 +285,7 @@ struct StudyRow: View {
                 }
             }.padding(.leading, 30)
         }.padding(.vertical, 5).buttonStyle(.borderless)
+        .modifier(StudyRowBackground(selected: false))
         .onChange(of: browser.revision) { if answer != nil { refreshPreview() } }
         .contextMenu { actions }
     }
@@ -293,9 +324,9 @@ struct StudyAnswer: View {
 
 struct StudyPreview: NSViewRepresentable {
     let text: String
-    let path: String
+    let path: String?
     let browser: BrowserModel
-    @Binding var clipped: Bool
+    var clipped: Binding<Bool>?
     private var themes = ThemeChoice()
 
     func makeCoordinator() -> EditorController {
@@ -304,11 +335,12 @@ struct StudyPreview: NSViewRepresentable {
         editor.textView.isEditable = false
         editor.textView.checksSpelling = false
         editor.scrollView.drawsBackground = false
+        editor.scrollView.hasVerticalScroller = clipped != nil
         editor.setMode(.preview)
         editor.onLinkClick = { [weak browser, path] click in browser?.follow(click, from: path) }
         editor.openImageFile = { [weak browser] in browser?.openAttachment($0) }
         editor.resolveImage = { [weak browser, path] click in
-            guard let index = browser?.index, let target = try? index.resolve(click.markup, from: path).path else { return nil }
+            guard let path, let index = browser?.index, let target = try? index.resolve(click.markup, from: path).path else { return nil }
             return try? index.fileURL(for: target)
         }
         editor.load(text)
@@ -318,7 +350,7 @@ struct StudyPreview: NSViewRepresentable {
     func makeNSView(context: Context) -> PreviewHost {
         let host = PreviewHost()
         host.editor = context.coordinator
-        host.onClip = { clipped = $0 }
+        if let clipped { host.onClip = { clipped.wrappedValue = $0 } }
         host.addSubview(context.coordinator.scrollView)
         return host
     }
@@ -329,6 +361,7 @@ struct StudyPreview: NSViewRepresentable {
         view.theme = themes.active
         view.style = style
         style.apply(to: context.coordinator, theme: themes.active, excerpt: true)
+        view.measuredWidth = nil
         view.needsLayout = true
     }
 
@@ -337,6 +370,7 @@ struct StudyPreview: NSViewRepresentable {
         var theme: NoteTheme?
         var style: ReadingStyle?
         var onClip: ((Bool) -> Void)?
+        var measuredWidth: CGFloat?
         private var clipped: Bool?
         private var height: CGFloat = 80
         override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: height) }
@@ -345,10 +379,13 @@ struct StudyPreview: NSViewRepresentable {
             super.layout()
             guard bounds.width > 0 else { return }
             editor.scrollView.frame = bounds
-            editor.layoutColumn()
-            editor.ensureFullLayout()
+            if measuredWidth != bounds.width {
+                measuredWidth = bounds.width
+                editor.layoutColumn()
+                editor.ensureFullLayout()
+            }
             let measured = ceil(editor.textView.contentHeight() ?? 20) + 6
-            let next = min(360, measured)
+            let next = onClip == nil ? measured : min(360, measured)
             if clipped != (measured > next) {
                 clipped = measured > next
                 DispatchQueue.main.async { [weak self] in self?.onClip?(measured > next) }

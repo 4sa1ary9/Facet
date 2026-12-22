@@ -40,6 +40,12 @@ package struct StudyPoint: Identifiable, Sendable {
     package var career = false
     package var related = Set<String>()
     package var due: String?
+    package var intervalDays: Int?
+    package enum Mastery { case new, learning, mastered }
+    package var mastery: Mastery {
+        guard due != nil else { return .new }
+        return (intervalDays ?? 0) >= 21 ? .mastered : .learning
+    }
     package var forgot = false
     package var pins = Set<String>()
     package var minutes = 0
@@ -196,7 +202,9 @@ package struct Learning: Sendable {
         }
         for (id, date) in last {
             let grades = ratings[id] ?? []
-            points[id]?.due = localDay(Self.due(after: date, grades: grades))
+            let schedule = Self.schedule(after: date, grades: grades)
+            points[id]?.due = schedule.due
+            if !grades.isEmpty { points[id]?.intervalDays = schedule.days }
             points[id]?.forgot = grades.last?.1 == .again
         }
         for item in plan.readingSessions {
@@ -250,10 +258,7 @@ package struct Learning: Sendable {
         var grades = ratings[id] ?? []
         if let previous = grades.last, localDay(previous.0) == localDay(at) { grades.removeLast() }
         grades.append((at, grade))
-        let due = Self.due(after: at, grades: grades)
-        let calendar = Calendar.current
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: at), to: calendar.startOfDay(for: due)).day!
-        return (localDay(due), days)
+        return Self.schedule(after: at, grades: grades)
     }
 
     package func rate(_ id: String, grade: Grade, at: Date = .now) throws {

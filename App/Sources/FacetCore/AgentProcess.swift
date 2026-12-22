@@ -2,6 +2,7 @@ import Foundation
 import os
 
 package final class ProcessingRun: Sendable {
+    package let startedAt = Date()
     private static let timeoutMinutes = 20
     private let process = OSAllocatedUnfairLock(initialState: (pid: pid_t(0), cancelled: false, timedOut: false))
     package init() {}

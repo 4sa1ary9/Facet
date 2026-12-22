@@ -4,10 +4,13 @@ package import FSRS
 extension Learning {
     package typealias Grade = Rating
 
-    static func due(after date: Date, grades: [(Date, Grade)]) -> Date {
+    static func schedule(after date: Date, grades: [(Date, Grade)]) -> (due: String, days: Int) {
         let calendar = Calendar.current
-        let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: date))!
-        return max(tomorrow, replay(grades)?.due ?? tomorrow)
+        let start = calendar.startOfDay(for: date)
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: start)!
+        let due = max(tomorrow, replay(grades)?.due ?? tomorrow)
+        let days = calendar.dateComponents([.day], from: start, to: calendar.startOfDay(for: due)).day!
+        return (localDay(due), days)
     }
 }
 

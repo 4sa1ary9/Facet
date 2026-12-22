@@ -64,6 +64,14 @@ private struct ResultRow: Sendable {
     var line: Int?
     var level = 0
     var snippet: String?
+    var alias: String?
+
+    var icon: String {
+        if path.contains("/raw/") { return "archivebox" }
+        if path.contains("/wiki/") { return "rectangle.stack" }
+        if path.hasSuffix("/note.md") { return "books.vertical" }
+        return "doc.text"
+    }
 
     static func note(_ item: LinkDestination) -> Self {
         Self(title: item.title, detail: item.path, path: item.path)
@@ -130,7 +138,7 @@ struct LinkPicker: View {
             HStack {
                 Text(footer)
                 Spacer()
-                Text("↑ ↓ 选择     ↩ 打开     esc 关闭")
+                Text("Tab 切换     ↑ ↓ 选择     ↩ 打开     esc 关闭")
             }.interfaceFont(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 8)
         }
         .task(id: request) { [request] in await search(request) }
@@ -143,6 +151,7 @@ struct LinkPicker: View {
             DispatchQueue.main.async { focused = true }
         }
         .onChange(of: mode) { old, new in
+            if new == .fullText { items.removeAll(); selected = 0; error = nil }
             if old == .outline || new == .outline || old == .backlinks || new == .backlinks { query = "" }
             focused = true
         }
@@ -162,7 +171,20 @@ struct LinkPicker: View {
                         let item = items[i]
                         Button { choose(item) } label: {
                             VStack(alignment: .leading, spacing: 3) {
-                                highlight(item.title).fontWeight(.medium).lineLimit(mode == .outline ? 2 : 1)
+                                HStack(spacing: 7) {
+                                    if mode == .notes || mode == .fullText {
+                                        Image(systemName: item.icon).foregroundStyle(.secondary).frame(width: 18)
+                                    }
+                                    highlight(item.title).fontWeight(.medium).lineLimit(mode == .outline ? 2 : 1)
+                                    if mode == .notes || mode == .fullText {
+                                        Text(item.path.prefix { $0 != "/" }).interfaceFont(.caption).fixedSize()
+                                            .foregroundStyle(.secondary).padding(.horizontal, 5).padding(.vertical, 2)
+                                            .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 4))
+                                    }
+                                }
+                                if let alias = item.alias {
+                                    highlight("别名：" + alias).interfaceFont(.callout).foregroundStyle(.secondary).lineLimit(1)
+                                }
                                 if let snippet = item.snippet {
                                     highlight(snippet.replacing("\n", with: " ")).lineLimit(2).interfaceFont(.callout)
                                 }
@@ -253,7 +275,7 @@ struct LinkPicker: View {
                                  path: item.path, line: ref.line, snippet: context)
             }
         case .notes, .fullText:
-            do { rows = try await Self.lookup(mode, term, model.destinations, model.index) }
+            do { rows = try await Self.lookup(mode, term, model.destinations, model.recent, model.index) }
             catch { if !Task.isCancelled { self.error = error.localizedDescription } }
             if mode == .fullText, let last = model.lastSearch, last.term == term {
                 initial = rows.firstIndex { $0.path == last.path && $0.line == last.line } ?? 0
@@ -270,9 +292,12 @@ struct LinkPicker: View {
     }
 
     @concurrent private static func lookup(_ mode: PickerMode, _ term: String, _ candidates: [LinkDestination],
-                                           _ index: FacetCore.Index?) async throws -> [ResultRow] {
+                                           _ recent: [String], _ index: FacetCore.Index?) async throws -> [ResultRow] {
         if mode == .notes {
-            return BrowserModel.matches(term, in: candidates, limit: 60).map(ResultRow.note)
+            let matcher = FuzzyMatcher(term)
+            return LinkDestination.quickOpen(term, in: candidates, recent: recent, fuzzy: matcher.score).prefix(60).map {
+                ResultRow(title: $0.item.title, detail: $0.item.path, path: $0.item.path, alias: $0.alias)
+            }
         } else {
             guard !term.isEmpty, let index else { return [] }
             try await Task.sleep(for: .milliseconds(160))

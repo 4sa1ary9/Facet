@@ -205,7 +205,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         contentStorage.addTextLayoutManager(manager)
         manager.textContainer = container
         textView = FloTextView(frame: .zero, textContainer: container)
-        scrollView = NSScrollView()
+        scrollView = isExcerpt ? ExcerptScrollView() : NSScrollView()
         super.init()
         layout.controller = self
         session.env.layout = layout
@@ -1351,5 +1351,12 @@ public final class FloTextView: NSTextView {
         if let footer {
             footer.setFrameOrigin(NSPoint(x: ((bounds.width - footer.frame.width) / 2).rounded(), y: h + 16))
         }
+    }
+}
+
+private final class ExcerptScrollView: NSScrollView {
+    override func scrollWheel(with event: NSEvent) {
+        if !hasVerticalScroller, let outer = superview?.enclosingScrollView { outer.scrollWheel(with: event) }
+        else { super.scrollWheel(with: event) }
     }
 }

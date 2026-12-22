@@ -8,6 +8,7 @@ enum DefaultsKey {
     static let appearance = "appearance"
     static let automatic = "automatic"
     static let resumeOnLaunch = "resumeOnLaunch"
+    static let showReadingProgress = "showReadingProgress"
     static let expandProperties = "expandProperties"
     static let noteMode = "noteMode"
     static let wikiSuggestions = "wikiSuggestions"
@@ -231,11 +232,13 @@ private struct ReadingSample: View {
 }
 
 struct ReadingPreferences: View {
+    @AppStorage(DefaultsKey.showReadingProgress) private var showProgress = true
     @Binding var style: ReadingStyle
 
     var body: some View {
         ReadingSample(style: style)
         SettingsGroup("正文布局") {
+            Toggle("显示阅读进度", isOn: $showProgress)
             LabeledContent("行距") {
                 Picker("行距", selection: $style.lineHeight) {
                     Text("紧凑").tag(1.45)

@@ -452,6 +452,27 @@ struct IndexTests {
         }
     }
 
+    @Test func quickOpenRanksTitlesAliasesPathsAndFuzzyMatches() {
+        func note(_ file: String, _ title: String, aliases: [String] = []) -> LinkDestination {
+            LinkDestination(library: "llm", relative: file + ".md", title: title, aliases: aliases)
+        }
+        let exact = note("wiki/机制", "注意力")
+        let recent = note("wiki/新文", "注意力")
+        let raw = note("raw/归档", "注意力")
+        let prefix = note("wiki/前缀", "注意力机制")
+        let contains = note("wiki/包含", "多头注意力机制")
+        let alias = note("wiki/别名", "Attention", aliases: ["模型", "注意力"])
+        let path = note("wiki/注意力/示例", "Transformer")
+        let fuzzy = note("wiki/模糊", "注重意志力")
+        let input = [fuzzy, path, alias, contains, prefix, raw, exact, recent, note("wiki/其他", "无关")]
+        let results = LinkDestination.quickOpen("注意力", in: input, recent: [alias.path, raw.path, recent.path]) {
+            $0 == "注重意志力" ? 8000 : nil
+        }
+        #expect(results.map(\.item.path) == [recent, exact, raw, prefix, contains, alias, path, fuzzy].map(\.path))
+        #expect(results.compactMap(\.alias) == ["注意力"])
+        #expect(LinkDestination.quickOpen("attention", in: input, recent: [], fuzzy: { _ in nil }).first?.item.path == alias.path)
+    }
+
     @Test func noteLookupAfterExternalIndexUpdate() throws {
         try withWorkspace { root, db in
             let file = root.appendingPathComponent("agent/LoRA.md")

@@ -5,6 +5,7 @@ import Observation
 struct Turn: Identifiable {
     let id = UUID()
     let prompt, reply: String
+    let origin: String?
     let links: [ResolvedLink]
 }
 
@@ -444,7 +445,7 @@ extension TodayModel {
         let date = next ? localDay(Calendar.current.date(byAdding: .day, value: 1, to: .now)!) : localDay(.now)
         let text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         let request = (text.isEmpty ? role.name : text) + context
-        let origin = browser.path
+        let origin = browser.isNote ? browser.path : nil
         let recent = browser.recent
         // 只有侧栏对话续接会话。控制台的快捷操作独立发起，不切换预设。
         let key = input.inChat && role.output == .text ? sessionKey : nil
@@ -506,7 +507,7 @@ extension TodayModel {
                     case .reminders:
                         try proposeReminders(response.decode(ReminderAdvice.self), day: date, inChat: input.inChat)
                     case .text:
-                        let turn = Turn(prompt: request, reply: response.text, links: index?.citations(response.text, from: origin) ?? [])
+                        let turn = Turn(prompt: request, reply: response.text, origin: origin, links: index?.citations(response.text, from: origin) ?? [])
                         if let key {
                             session = response.session
                             defaults.set(session, forKey: key)

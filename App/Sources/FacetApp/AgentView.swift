@@ -74,9 +74,13 @@ struct AgentResult: View {
                 DisclosureGroup { reply(turn) } label: { Text("最近回复 · " + turn.prompt).lineLimit(1) }
                     .id(turn.id)
             } else {
-                ForEach(model.conversation) { turn in
-                    Text(turn.prompt).foregroundStyle(.secondary).textSelection(.enabled)
-                    reply(turn)
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    ForEach(model.conversation) { turn in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(turn.prompt).foregroundStyle(.secondary).textSelection(.enabled)
+                            reply(turn)
+                        }
+                    }
                 }
             }
             if let turn = model.quickReply {
@@ -103,7 +107,8 @@ struct AgentResult: View {
                 HStack {
                     ProgressView().controlSize(.small)
                     Text(model.active ?? "处理中")
-                    Button("取消") { run.cancel() }
+                    Text(run.startedAt, style: .timer).monospacedDigit().foregroundStyle(.secondary)
+                    Button("停止") { run.cancel() }
                 }
             }
             if !compact, model.preset?.output == .picks, let notice = model.candidateNotice {
@@ -147,7 +152,12 @@ struct AgentResult: View {
 
     private func reply(_ turn: Turn) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(turn.reply).textSelection(.enabled)
+            StudyPreview(text: turn.reply, path: turn.origin, browser: browser)
+                .id(turn.id).fixedSize(horizontal: false, vertical: true)
+            Button("复制", systemImage: "doc.on.doc") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(turn.reply, forType: .string)
+            }.help("复制 Markdown 原文")
             ForEach(Array(turn.links.enumerated()), id: \.offset) { _, link in
                 if let path = link.path {
                     Button(path, systemImage: "doc.text") { browser.open(path, line: link.line) }
@@ -162,7 +172,7 @@ struct AgentSidebar: View {
     let browser: BrowserModel
     @State private var include = false
     @State private var selection = NSRange()
-    @FocusState.Binding var composing: Bool
+    @State private var wholeNote = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -194,11 +204,12 @@ struct AgentSidebar: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         if let role = model.preset {
-                            if model.conversation.isEmpty {
-                                Text(role.body).foregroundStyle(.secondary).lineLimit(3).help(role.body)
+                            if role.output == .text, model.conversation.isEmpty, model.quickReply == nil, !model.busy {
+                                examples
                             }
-                            DisclosureGroup("范围、技能与工具") {
-                                VStack(alignment: .leading, spacing: 4) {
+                            DisclosureGroup("预设说明") {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(role.body)
                                     Text("范围  " + role.scope)
                                     if !role.skills.isEmpty { Text("技能  " + role.skills.joined(separator: "、")) }
                                     Text("工具  " + role.tools.joined(separator: "、"))
@@ -217,48 +228,70 @@ struct AgentSidebar: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 10) {
                     if role.output == .text, browser.isNote, let path = browser.path {
-                        Toggle(selection.length == 0 ? "附上当前笔记 · " + browser.title : "附上选区", isOn: $include)
+                        Toggle(wholeNote || selection.length == 0 ? "附上当前笔记 · " + browser.title : "附上选区", isOn: $include)
                             .lineLimit(1).truncationMode(.middle).help(path)
                     }
                     HStack(alignment: .bottom) {
                         if role.output == .records {
                             Spacer()
                         } else {
-                            TextField("输入指令，⌘↩ 发送", text: $model.draft, axis: .vertical)
-                                .lineLimit(1...6).textFieldStyle(.roundedBorder)
-                                .focused($composing).onAppear { composing = true }
+                            AgentComposer(text: $model.draft, browser: browser) { send(role) }
                         }
-                        Button(role.output == .text ? "发送" : role.name) {
-                            var context = ""
-                            if include && role.output == .text, browser.isNote, let path = browser.path {
-                                let view = browser.editor.textView
-                                let range = view.selectedRange()
-                                guard range == selection else {
-                                    include = false
-                                    model.selectionMessage = "选区已变化，请重新选择要附上的内容。"
-                                    return
-                                }
-                                let text = range.length == 0 ? view.string : (view.string as NSString).substring(with: range)
-                                context = "\n资料 [[@\(path)]]\n" + text
-                            }
-                            model.send(role, browser: browser, input: .draft(context: context))
-                            include = false
-                        }
+                        Button(role.output == .text ? "发送" : role.name) { send(role) }
                         .keyboardShortcut(.return, modifiers: .command).buttonStyle(.borderedProminent)
                         .disabled(model.busy).help("执行当前操作 (⌘↩)")
                     }
                 }.padding(14)
             }
         }
-        .onChange(of: model.presetID) { include = false }
+        .onChange(of: model.presetID) { include = false; wholeNote = false }
+        .onChange(of: include) { if !include { wholeNote = false } }
         .onChange(of: browser.active.id, initial: true) {
             include = false
+            wholeNote = false
             selection = browser.editor.textView.selectedRange()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification, object: browser.editor.textView)) { _ in
             let range = browser.editor.textView.selectedRange()
-            if range != selection { include = false }
+            if range != selection && !wholeNote { include = false }
             selection = range
         }
+    }
+
+    private var examples: some View {
+        let questions = browser.isNote
+            ? ["用三句话概括这篇笔记", "这篇笔记有哪些关键假设？", "根据这篇笔记出三道自测题"]
+            : ["最近有哪些笔记值得回顾？", "帮我梳理最近一周的学习主题", "找出知识库中讨论同一问题的不同观点"]
+        return VStack(alignment: .leading, spacing: 10) {
+            ForEach(questions, id: \.self) { question in
+                Button(question) {
+                    model.draft = question
+                    wholeNote = browser.isNote
+                    include = wholeNote
+                    browser.composerSelection = NSRange(location: question.utf16.count, length: 0)
+                    DispatchQueue.main.async { browser.focusComposer() }
+                }
+                .buttonStyle(.borderless).multilineTextAlignment(.leading)
+            }
+        }
+    }
+
+    private func send(_ role: AgentPreset) {
+        guard !model.busy, browser.composer?.hasMarkedText() != true else { return }
+        var context = ""
+        if include && role.output == .text, browser.isNote, let path = browser.path {
+            let view = browser.editor.textView
+            let range = view.selectedRange()
+            guard wholeNote || range == selection else {
+                include = false
+                model.selectionMessage = "选区已变化，请重新选择要附上的内容。"
+                return
+            }
+            let text = wholeNote || range.length == 0 ? view.string : (view.string as NSString).substring(with: range)
+            context = "\n资料 [[@\(path)]]\n" + text
+        }
+        model.send(role, browser: browser, input: .draft(context: context))
+        include = false
+        wholeNote = false
     }
 }

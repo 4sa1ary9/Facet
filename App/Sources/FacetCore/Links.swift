@@ -239,6 +239,39 @@ package struct LinkDestination: Sendable {
     package var path: String { library + "/" + relative }
     package var isNote: Bool { relative.lowercased().hasSuffix(".md") }
 
+    package static func quickOpen(_ query: String, in items: [Self], recent: [String],
+                                  fuzzy: (String) -> Int?) -> [(item: Self, alias: String?)] {
+        typealias Rank = (tier: Int, raw: Int, recent: Int, score: Int)
+        var results = [(item: Self, alias: String?, rank: Rank)]()
+        for item in items where item.isNote {
+            let path = item.path
+            var alias: String?
+            var score = 0
+            let tier: Int
+            if item.title.caseInsensitiveCompare(query) == .orderedSame { tier = 0 }
+            else if item.title.range(of: query, options: [.anchored, .caseInsensitive]) != nil { tier = 1 }
+            else if item.title.localizedCaseInsensitiveContains(query) { tier = 2 }
+            else if let hit = item.aliases.first(where: { $0.localizedCaseInsensitiveContains(query) }) {
+                alias = hit
+                tier = 3
+            } else if path.localizedCaseInsensitiveContains(query) { tier = 4 }
+            else {
+                let labels = [item.title, item.relative] + item.aliases
+                let matches = labels.enumerated().compactMap { index, label in
+                    fuzzy(label).map { (index, $0) }
+                }
+                guard let best = matches.max(by: { $0.1 < $1.1 }) else { continue }
+                tier = 5
+                score = best.1
+                if best.0 >= 2 { alias = labels[best.0] }
+            }
+            let raw = item.relative.hasPrefix("raw/") ? 1 : 0
+            let rank = (tier, raw, recent.firstIndex(of: path) ?? .max, -score)
+            results.append((item, alias, rank))
+        }
+        return results.sorted { $0.rank < $1.rank }.map { ($0.item, $0.alias) }
+    }
+
     package func matchScore(_ query: String, fuzzy: (String) -> Int?) -> Int? {
         let name = (relative as NSString).lastPathComponent
         let stem = isNote ? String(name.dropLast(3)) : name

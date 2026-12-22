@@ -11,6 +11,7 @@ enum DefaultsKey {
     static let expandProperties = "expandProperties"
     static let noteMode = "noteMode"
     static let wikiSuggestions = "wikiSuggestions"
+    static let autosave = "autosave"
     static let newNotesAtRoot = "newNotesAtRoot"
     static let sidebarVisible = "sidebarVisible"
     static let sidebarWidth = "sidebarWidth"

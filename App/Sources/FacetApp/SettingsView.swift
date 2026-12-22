@@ -16,13 +16,13 @@ private enum SettingsPage: String, CaseIterable {
     var info: (section: SettingsSection, symbol: String, subtitle: String, keywords: String) {
         switch self {
         case .startup: (.general, "power", "登录时打开、启动页面、日程和最近打开的笔记", "开机自启 上次打开的标签页 控制台 显示日程和提醒事项 日历")
-        case .shortcuts: (.general, "keyboard", "按命令或按键查找默认快捷键", "键盘 快速打开 搜索 查找 大纲 反向链接 标签页 保存 前进 后退 放大 缩小 分屏 控制台 侧栏 Agent 处理投递")
+        case .shortcuts: (.general, "keyboard", "按命令或按键查找默认快捷键", "键盘 快速打开 搜索 查找 大纲 反向链接 标签页 保存 前进 后退 放大 缩小 分屏 控制台 侧栏 Agent 处理投递 撤销学习操作")
         case .about: (.general, "info.circle", "版本、应用位置和本机数据", "工作区 应用数据")
         case .theme: (.appearance, "circle.lefthalf.filled", "界面模式、浅色主题和深色主题", "跟随系统 配色")
         case .fonts: (.appearance, "textformat.size", "界面、正文和代码的字体与大小", "界面字体 正文字体 代码字体 等宽字体 界面字号 正文字号 font")
         case .interface: (.appearance, "sidebar.left", "笔记名称、PDF 配图和工作台布局", "显示侧栏 侧栏宽度 边栏 文件名 笔记标题 自定义工具栏 界面")
         case .reading: (.appearance, "text.alignleft", "行距、段间距和正文宽度", "行高 列宽 窄 随窗口")
-        case .editor: (.notes, "square.and.pencil", "默认文档模式、输入辅助和新建笔记位置", "源码 实时预览 阅读 编辑器 属性 frontmatter 拼写检查 文本替换 文件夹 双向链接 自动补全 wikilink")
+        case .editor: (.notes, "square.and.pencil", "默认文档模式、输入辅助和新建笔记位置", "源码 实时预览 阅读 编辑器 属性 frontmatter 拼写检查 文本替换 文件夹 双向链接 自动保存 自动补全 wikilink")
         case .workspace: (.notes, "externaldrive", "工作区清单、刷新索引和检查链接", "路径 目录 配置 断链 workspace.json")
         case .library: (.notes, "folder", "查看各库的文件位置和配置文件", "路径 清单 facet.yaml")
         case .study: (.learning, "clock", "时间预算、学习记录和推荐范围", "每天 分钟 知识点 课题 个人积累 复习")
@@ -345,6 +345,8 @@ private struct EditorSettings: View {
             Toggle("使用 macOS 文本替换", isOn: $replacement)
         }
         SettingsGroup("文件") {
+            Toggle("自动保存", isOn: $browser.autosave)
+                .help("停止输入 2 秒后保存，切换标签页或离开应用时立即保存。")
             LabeledContent("新建笔记位置") {
                 Picker("新建笔记位置", selection: $browser.newNotesAtRoot) {
                     Text("当前文件夹").tag(false)
@@ -371,7 +373,7 @@ private struct ShortcutSettings: View {
         ("Agent 侧栏", "⌥⌘A"), ("右侧控制台", "⌃⇧D"), ("左右分屏或合并分屏", "⌘\\"),
         ("阅读", "⌃⌘1"), ("实时", "⌃⌘2"), ("源码", "⌃⌘3"),
         ("放大文字", "⌘="), ("缩小文字", "⌘-"), ("恢复默认字号", "⌘0"),
-        ("处理投递", "⌘R"), ("设置", "⌘,")
+        ("撤销学习操作", "⌥⌘Z"), ("处理投递", "⌘R"), ("设置", "⌘,")
     ]
 
     var body: some View {

@@ -69,10 +69,17 @@ final class WorkspaceDocument: Identifiable {
     }
 
     func acceptSavedText(_ data: Data) {
+        autosaveTask?.cancel()
         original = data
         savedUnits = editor.state.doc.units
         documentModified = false
         conflict = false
+    }
+
+    @ObservationIgnored var autosaveTask: Task<Void, Never>?
+    var composing: Bool {
+        editor.textView.hasMarkedText() || (editor.editingTableCell &&
+            (editor.textView.window?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true)
     }
 
     var documentModified = false

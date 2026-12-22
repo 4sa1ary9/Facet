@@ -200,8 +200,7 @@ extension BrowserModel {
     func closeCurrent() {
         guard !composingText else { return }
         if file != nil { close(active) }
-        else if hasDrafts { message = "请先保存或关闭有修改的标签页。" }
-        else { NSApp.keyWindow?.performClose(nil) }
+        else if let window = NSApp.keyWindow { closeWindow(window) }
     }
 
     func selectTab(number: Int) {
@@ -224,10 +223,16 @@ extension BrowserModel {
         else { split(active, onRight: file != nil) }
     }
 
+    private func finishEditing(_ tab: WorkspaceDocument) {
+        guard !tab.composing else { return }
+        tab.editor.commitTableCell()
+        autosaveIfNeeded(tab)
+    }
+
     func focus(_ tab: WorkspaceDocument) {
         guard let next = companionTab, tab === next.current else { return }
         dismissPicker()
-        editor.commitTableCell()
+        finishEditing(active)
         if let window = editor.scrollView.window, let responder = window.firstResponder as? NSView,
            responder.isDescendant(of: editor.scrollView) { window.makeFirstResponder(nil) }
         companionTab = activeTab
@@ -247,10 +252,14 @@ extension BrowserModel {
     func activate(_ tab: WorkspaceDocument, history: Bool = true) {
         dismissPicker()
         guard tab !== active, let owner = tabs.first(where: { $0.contains(tab) }) else { return }
-        editor.commitTableCell()
-        rememberReadingLine(active)
-        if owner === companionTab { focus(owner.current) }
+        if owner === companionTab {
+            let previous = active
+            focus(owner.current)
+            rememberReadingLine(previous)
+        }
         if tab !== active {
+            finishEditing(active)
+            rememberReadingLine(active)
             if history {
                 if let previous = visit(active) { self.history.back.append(previous) }
                 self.history.forward.removeAll()
@@ -286,8 +295,10 @@ extension BrowserModel {
     }
 
     func unsplit() {
-        companion?.editor.commitTableCell()
-        if let companion { rememberReadingLine(companion) }
+        if let companion {
+            finishEditing(companion)
+            rememberReadingLine(companion)
+        }
         companionTab = nil
         otherHistory = History()
         activeOnRight = false
@@ -301,7 +312,10 @@ extension BrowserModel {
             closedTabs.append(position)
             if closedTabs.count > 10 { closedTabs.removeFirst() }
         }
-        group.documents.forEach { rememberReadingLine($0) }
+        for document in group.documents {
+            document.autosaveTask?.cancel()
+            rememberReadingLine(document)
+        }
         if tab === companion { unsplit() }
         if tab === active {
             if let companion { focus(companion); unsplit() }
@@ -368,7 +382,7 @@ extension BrowserModel {
            let other = tabs.first(where: { $0 !== tab && $0.contains(document) }) {
             other.documents.removeAll { $0 === document }
             if other.current === document {
-                document.editor.commitTableCell()
+                finishEditing(document)
                 tab.documents.removeAll { $0 === tab.current }
                 other.documents.append(tab.current)
                 other.current = tab.current
@@ -486,12 +500,12 @@ extension BrowserModel {
             history.forward.removeAll()
         }
         if isPDF, let sourcePath { tab.paperPath = sourcePath }
+        if notice?.action == nil { message = nil }
         if beside {
             split(tab, onRight: true, beside: active)
         } else {
             showDocument(tab, restoring: position != nil)
         }
-        message = nil
         if let pdf = tab.pdf {
             if let number = page ?? position?.page {
                 guard number > 0, number <= pdf.pageCount else {

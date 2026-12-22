@@ -8,6 +8,100 @@ private let note = "agent/wiki/工具.md"
 
 @Suite(.serialized)
 struct LearningTests {
+    @Test func undoRestoresTaskBudgetAndDueDateBeforeRelearning() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            try Learning(index, at: start).addToToday(model, at: start)
+            let task = try Learning(index, at: start)
+            let learned = start + 1.1234
+            try task.learn([model], at: learned)
+            try index.workspace.undoStudy(learned, at: start + 2)
+            let before = try Learning(index, at: start + 1.5)
+            #expect(before.spent > 0 && before.points[model]?.due != nil)
+            #expect(try index.today(at: start + 1.5).items.map(\.done) == [true])
+            let restored = try Learning(index, at: start + 2)
+            #expect(restored.today.map(\.id) == [model] && restored.planned == task.planned)
+            #expect(restored.points[model]?.due == nil && restored.spent == 0 && restored.history.isEmpty)
+            #expect(try index.today(at: start + 2).items.map(\.done) == [false])
+            try restored.learn([model], at: start + 3)
+            let reopened = try Index(workspace: root, databaseURL: db)
+            #expect(try Learning(reopened, at: start + 4).spent == before.spent)
+            #expect(try reopened.today(at: start + 4).items.map(\.done) == [true])
+        }
+    }
+
+    @Test func undoAppliesToLocalBatchAcrossMonthsAndKeepsMovesAndDecisions() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let workspace = index.workspace
+            let end = start + 2 * 86400
+            let local = PlannedReading(at: start, path: note, day: localDay(start), reason: "本机", action: .today)
+            let remote = PlannedReading(at: start, path: "llm/notes/资料.md", day: localDay(start), reason: "其他设备", action: .today)
+            try workspace.appendLog([remote, PointEvent(type: .today, at: start, id: "旧路径")])
+            let file = try workspace.logFile(at: start)
+            try FileManager.default.moveItem(at: file, to: file.deletingLastPathComponent().appendingPathComponent("second.jsonl"))
+            try workspace.appendLog([local, PointEvent(type: .learn, at: start, id: model),
+                                     PointEvent(type: .move, at: start + 0.0005, id: "", redirects: ["旧路径": model]),
+                                     ReviewEvent(at: start, path: "决策", next: nil, conclusion: "保留", reason: nil)])
+            try workspace.undoStudy(start, at: end)
+            #expect(try WorkspaceLog(workspace, for: .reading, through: end - 1).reading.count == 2)
+            #expect(try WorkspaceLog(workspace, for: .reading, through: end).reading.map(\.reason) == ["其他设备"])
+            let log = try WorkspaceLog(workspace, for: .study)
+            #expect(log.points.map(\.id) == [model])
+            #expect(log.points.first?.type == .today && log.reading.map(\.path) == [remote.path])
+            #expect(try WorkspaceLog(workspace, for: .decisions).reviews.map(\.conclusion) == ["保留"])
+        }
+    }
+
+    @Test func undoDoesNotAffectLaterEventsInTheSameMillisecond() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let workspace = index.workspace
+            try workspace.appendLog([PointEvent(type: .today, at: start, id: model)])
+            try workspace.undoStudy(start, at: start + 0.0004)
+            try workspace.appendLog([PointEvent(type: .today, at: start + 0.0007, id: model)])
+            #expect(try index.today(at: start + 0.0005).items.isEmpty)
+            #expect(try index.today(at: start + 1).items.map(\.done) == [false])
+            #expect(try WorkspaceLog(workspace, for: .study).points.count == 1)
+        }
+    }
+
+    @Test func todaySkipsHistoryWhenTheOnlyTaskWasUndone() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let workspace = index.workspace
+            try workspace.appendLog([PointEvent(type: .today, at: start, id: model)])
+            try workspace.undoStudy(start, at: start + 1)
+            let file = try workspace.logFile(at: start)
+            var lines = try Data(contentsOf: file)
+            lines.append(Data(#"{"type":"point.review","at":1,"rating":false}"#.utf8))
+            try lines.write(to: file)
+            #expect(try index.today(at: start + 1).items.isEmpty)
+            #expect(throws: DecodingError.self) { try index.today(at: start) }
+        }
+    }
+
+    @Test func undoReadingAndGradeRestoresOnePendingReview() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            try Learning(index, at: start).learn([model], at: start)
+            let date = start + 86400
+            var plan = try ReadingPlan(index)
+            _ = try plan.add([.init(path: "llm/wiki/模型 A.md", reason: "重读")], day: localDay(date), wish: nil, at: date)
+            try Learning(index, at: date).generate([model], at: date + 1)
+            let ready = try Learning(index, at: date + 1)
+            try ready.rate(model, grade: .good, at: date + 2)
+            try index.workspace.undoStudy(date + 2, at: date + 3)
+            #expect(try index.today(at: date + 2).items.map(\.done) == [true])
+            #expect(try index.today(at: date + 3).items.map(\.done) == [false])
+            let undone = try Learning(index, at: date + 3)
+            #expect(undone.spent == 0 && undone.planned == ready.planned)
+            #expect(undone.reviews.first?.assignment?.reason == "重读")
+            #expect(undone.points[model]?.due == ready.points[model]?.due)
+            #expect(try ReadingPlan(index).items.map(\.action) == [.today])
+        }
+    }
+
     @Test func onlyExplicitChoicesBecomeTasks() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)

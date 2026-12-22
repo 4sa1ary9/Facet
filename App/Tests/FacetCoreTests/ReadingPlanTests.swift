@@ -831,11 +831,14 @@ struct ReadingPlanTests {
             plan.matchNewNotes(at: start + 4)
             #expect(plan.items.map(\.path).sorted() == [path, new].sorted())
             #expect(try ReadingPlan(index).items.isEmpty)
-            let preview = try Learning(index, at: start + 5)
+            let preview = try Learning(index, at: start + 4)
             let old = try #require(preview.candidates.first { $0.article?.path == path })
             try preview.generate([old.id], at: start + 5)
             #expect(try index.today(at: start + 5).items.map(\.text) == ["[[\(path)]]"])
             #expect(try ReadingPlan(index).items.map(\.path).sorted() == [path, new].sorted())
+            try index.workspace.undoStudy(start + 5, at: start + 7)
+            #expect(try ReadingPlan(index).items.isEmpty)
+            #expect(try index.today(at: start + 7).items.isEmpty)
         }
     }
 }

@@ -116,7 +116,7 @@ struct WorkspaceTests {
         #expect(await study.next() == true)
     }
 
-    @Test func studyWritesRequireFreshStateAndReflectSavedEventsAfterSnapshotFailure() throws {
+    @Test func studyWritesRequireFreshStateAndReflectSavedEventsAfterSnapshotFailure() async throws {
         let fm = FileManager.default
         let name = UUID().uuidString
         let base = fm.temporaryDirectory.appendingPathComponent(name)
@@ -146,13 +146,47 @@ struct WorkspaceTests {
         try fm.removeItem(at: broken)
         try Data().write(to: root.appendingPathComponent(".facet/plans"))
         #expect(throws: FacetError.self) {
-            try model.updateStudy(index) { study in
+            try model.updateStudy(index, name: "加入今日待办") { study in
                 var plan = study.plan
                 try plan.change(item, to: .today)
             }
         }
         #expect(model.learning?.reading.map(\.path) == [path])
         #expect(try ReadingPlan(index).items.map(\.action) == [.today])
+        #expect(model.lastStudy?.name == "加入今日待办")
+        let plans = root.appendingPathComponent(".facet/plans")
+        try fm.removeItem(at: plans)
+        try fm.createDirectory(at: plans, withIntermediateDirectories: true)
+        let day = localDay(.now)
+        let handwritten = plans.appendingPathComponent(day + ".md")
+        try Data("手写计划".utf8).write(to: handwritten)
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        model.undoStudy(browser)
+        #expect(model.lastStudy == nil)
+        #expect(try ReadingPlan(index).items.map(\.action) == [.next])
+        let files = try fm.contentsOfDirectory(at: plans, includingPropertiesForKeys: nil)
+        let snapshot = try #require(files.first { $0.pathExtension != "md" }).appendingPathComponent(day + ".md")
+        #expect(try !String(contentsOf: snapshot, encoding: .utf8).contains(path))
+
+        model.change(item, to: .today, browser: browser)
+        #expect(try String(contentsOf: snapshot, encoding: .utf8).contains("- [ ] [[\(path)]]"))
+        model.updateStudy(browser, "完成阅读") { try $0.finishDocument(path, status: .assigned(pointID: nil)) }
+        #expect(try String(contentsOf: snapshot, encoding: .utf8).contains("- [x] [[\(path)]]"))
+        let undo = try #require(browser.notice?.action)
+        #expect(undo.title == "撤销")
+        model.updateStudy(browser, "重复完成") { try $0.finishDocument(path, status: .assigned(pointID: nil)) }
+        #expect(browser.notice?.action == nil && browser.message?.contains("请重新确认") == true)
+        browser.message = nil
+        model.refreshStudy(browser)
+        #expect(model.lastStudy?.name == "完成阅读")
+        undo.perform()
+        #expect(model.lastStudy == nil && model.learning?.reading.map(\.path) == [path])
+        #expect(try String(contentsOf: snapshot, encoding: .utf8).contains("- [ ] [[\(path)]]"))
+        #expect(try String(contentsOf: handwritten, encoding: .utf8) == "手写计划")
+        #expect(try ReadingPlan(index).items.map(\.action) == [.today])
+        #expect(TodayModel(root: root, defaults: defaults).lastStudy == nil)
     }
 
     @Test func reminderSelectionSurvivesPanelChangesAndFailedConfirmation() throws {
@@ -454,6 +488,159 @@ extension WorkspaceTests {
         #expect(browser.editor.readingLine == line)
     }
 
+    @Test func autosaveWaitsForCompositionAndPreservesEditorStateAfterIndexing() async throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
+        let root = base.appendingPathComponent("Knowledge")
+        let wiki = root.appendingPathComponent("a/wiki", isDirectory: true)
+        try fm.createDirectory(at: wiki, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        let first = wiki.appendingPathComponent("甲.md")
+        let second = wiki.appendingPathComponent("乙.md")
+        let original = "---\nid: fixed\n---\n" + String(repeating: "用于定位的正文\n", count: 100)
+        try Data(original.utf8).write(to: first)
+        try Data("乙".utf8).write(to: second)
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        #expect(browser.autosave)
+        browser.openNote(first)
+        let left = browser.active
+        browser.openNote(second)
+        let right = browser.active
+        browser.split(left, onRight: false)
+        let editor = left.editor
+        editor.scrollView.frame = CGRect(x: 0, y: 0, width: 540, height: 300)
+        editor.layoutColumn()
+        editor.revealLine(42)
+        let text = editor.textView
+        text.insertText("修改", replacementRange: text.selectedRange())
+        let saved = left.encodedText
+        let input = right.editor.textView
+        input.insertText("草稿", replacementRange: NSRange(location: 0, length: 0))
+        input.setMarkedText("pin", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        try #require(input.hasMarkedText())
+        editor.features.openFind()
+        let selection = text.selectedRange()
+        let scroll = editor.scrollView.contentView.bounds.origin
+        #expect(try String(contentsOf: first, encoding: .utf8) == original)
+        try await Task.sleep(for: .milliseconds(2250))
+        #expect(!left.modified && right.modified)
+        #expect(try Data(contentsOf: first) == saved)
+        #expect(try String(contentsOf: second, encoding: .utf8) == "乙")
+        browser.autosaveAll()
+        #expect(try String(contentsOf: second, encoding: .utf8) == "乙")
+        input.insertText("拼", replacementRange: input.markedRange())
+        try #require(!input.hasMarkedText())
+        #expect(right.editor.text == "草稿拼乙")
+        browser.autosaveAll()
+        #expect(try Data(contentsOf: second) == right.encodedText)
+        browser.refresh(images: false)
+        while browser.refreshing { await Task.yield() }
+        let today = TodayModel(root: root, defaults: defaults)
+        today.refreshStudy(browser)
+        #expect(today.learning?.points["a:fixed"]?.path == "a/wiki/甲.md")
+        #expect(today.learning?.conflicts.isEmpty == true && today.studyError == nil)
+        #expect(browser.message == nil && editor.features.isFindOpen)
+        #expect(text.selectedRange() == selection && editor.scrollView.contentView.bounds.origin == scroll)
+        editor.features.closeFind()
+        #expect(editor.handleKey("Mod-z"))
+        #expect(editor.text == original)
+        browser.activate(right)
+        #expect(try String(contentsOf: first, encoding: .utf8) == original)
+        input.insertText("关闭", replacementRange: NSRange(location: 0, length: 0))
+        let final = right.encodedText
+        browser.close(right)
+        #expect(try Data(contentsOf: second) == final)
+        #expect(!browser.hasDrafts && browser.active === left)
+    }
+
+    @Test func autosaveDebouncesPaperFilesIndependently() async throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
+        let root = base.appendingPathComponent("Knowledge")
+        let folder = root.appendingPathComponent("cv/notes/论文")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        let note = folder.appendingPathComponent("note.md")
+        let original = folder.appendingPathComponent("paper.md")
+        try Data("# 论文".utf8).write(to: note)
+        try Data("原文".utf8).write(to: original)
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        let paper = try #require(browser.papers.first)
+        try #require(browser.open(paper.path))
+        let left = browser.active
+        let start = NSRange(location: 0, length: 0)
+        left.editor.textView.insertText("一", replacementRange: start)
+        let tab = browser.activeTab
+        browser.selectPart(try #require(paper.original), in: tab)
+        try #require(browser.activeTab === tab && tab.documents.count == 2)
+        #expect(try String(contentsOf: note, encoding: .utf8) == "一# 论文")
+        let right = browser.active
+        left.editor.textView.insertText("二", replacementRange: start)
+        right.editor.textView.insertText("修改", replacementRange: start)
+        try await Task.sleep(for: .milliseconds(1200))
+        right.editor.textView.insertText("继续", replacementRange: start)
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(!left.modified && right.modified)
+        #expect(try String(contentsOf: note, encoding: .utf8) == "二一# 论文")
+        #expect(try String(contentsOf: original, encoding: .utf8) == "原文")
+        right.editor.onTableCellModified?(true)
+        browser.autosaveAll()
+        #expect(try String(contentsOf: original, encoding: .utf8) == "原文")
+        right.editor.onTableCellModified?(false)
+        #expect(browser.canLeave())
+        #expect(try String(contentsOf: original, encoding: .utf8) == "继续修改原文")
+    }
+
+    @Test func autosaveStopsOnConflictAndRespectsManualMode() throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
+        let root = base.appendingPathComponent("Knowledge")
+        let file = root.appendingPathComponent("a/wiki/冲突.md")
+        try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        try Data("原文".utf8).write(to: file)
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        browser.openNote(file)
+        let tab = browser.active
+        let start = NSRange(location: 0, length: 0)
+        tab.editor.textView.insertText("手动", replacementRange: start)
+        browser.autosave = false
+        browser.showDashboard(browser.library)
+        browser.autosaveAll()
+        #expect(tab.modified && !defaults.bool(forKey: DefaultsKey.autosave))
+        #expect(try String(contentsOf: file, encoding: .utf8) == "原文")
+        browser.activate(tab)
+        browser.save()
+        #expect(try String(contentsOf: file, encoding: .utf8) == "手动原文")
+        browser.autosave = true
+        tab.editor.textView.insertText("草稿", replacementRange: start)
+        try Data("外部修改".utf8).write(to: file, options: .atomic)
+        browser.autosaveAll()
+        #expect(tab.modified && tab.conflict && browser.message?.contains("另存副本") == true)
+        tab.editor.textView.insertText("继续", replacementRange: start)
+        browser.message = nil
+        browser.autosaveAll()
+        #expect(browser.message == nil && tab.editor.text == "继续草稿手动原文")
+        #expect(try String(contentsOf: file, encoding: .utf8) == "外部修改")
+    }
+
     @Test func independentPanesAndDraftReferences() async throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -521,6 +708,7 @@ extension WorkspaceTests {
         browser.activate(left)
         #expect(browser.left === left && browser.right === right)
 
+        browser.autosave = false
         left.editor.textView.insertText("---\nid: fixed\n---\n[[丁]]", replacementRange: NSRange(location: 0, length: 0))
         let draft = left.encodedText
         #expect(throws: FacetError.self) { try browser.relocate(files[3], into: wiki, name: "改名") }
@@ -639,6 +827,7 @@ extension WorkspaceTests {
             try? fm.removeItem(at: base)
         }
         try Data("# QuickSSM".utf8).write(to: note)
+        defaults.set(false, forKey: DefaultsKey.autosave)
         let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
         browser.refresh()
         while browser.refreshing { await Task.yield() }
@@ -743,6 +932,7 @@ extension WorkspaceTests {
         try Data("原文".utf8).write(to: notes.appendingPathComponent("paper.md"))
         let understanding = notes.appendingPathComponent("understanding.md")
         try Data("我的理解".utf8).write(to: understanding)
+        defaults.set(false, forKey: DefaultsKey.autosave)
         let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
         browser.refresh()
         while browser.refreshing { await Task.yield() }

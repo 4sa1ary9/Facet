@@ -6,7 +6,20 @@ protocol LogEvent: Codable {
     var at: Date { get }
 }
 
+private struct UndoEvent: LogEvent {
+    enum Kind: String, Codable { case undo = "log.undo" }
+    var type = Kind.undo
+    let at: Date
+    // 与原事件用同一编码写入，解码后可精确比较，不受毫秒换算误差影响。
+    let target: Date
+}
+
 extension Workspace {
+    package func undoStudy(_ target: Date, at: Date = .now) throws {
+        guard at > target else { throw FacetError("撤销时间必须晚于学习操作。") }
+        try appendLog([UndoEvent(at: at, target: target)])
+    }
+
     static let logDirectory = ".facet/log"
     static let logDevice: String = {
         let defaults = UserDefaults.standard
@@ -47,7 +60,7 @@ struct WorkspaceLog {
         case reading(PlannedReading)
         case point(PointEvent)
     }
-    private typealias Entry = (at: Date, order: Int, change: Change)
+    private typealias Entry = (at: Date, order: Int, device: String, change: Change)
 
     private(set) var reviews = [ReviewEvent]()
     private(set) var reading = [PlannedReading]()
@@ -62,38 +75,42 @@ struct WorkspaceLog {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .millisecondsSince1970
         var entries = [Entry]()
-        var progress = [(order: Int, data: Data)]()
+        var progress = [(order: Int, device: String, data: Data)]()
+        var undos = [String: [Date: Date]]()
         let start = selection == .today ? Calendar.current.startOfDay(for: date) : .distantPast
-        var hasTasks = false
 
-        func read(_ data: Data) throws {
+        func read(_ data: Data, device: String) throws {
             for line in data.split(separator: 10) {
                 let type = try decoder.decode(Header.self, from: line).type
                 let order = entries.count + progress.count
                 if selection == .decisions {
                     if ReviewEvent.Kind(rawValue: type) != nil {
-                        reviews.append(try decoder.decode(ReviewEvent.self, from: line))
+                        let review = try decoder.decode(ReviewEvent.self, from: line)
+                        if review.at <= date { reviews.append(review) }
+                    }
+                } else if type == UndoEvent.Kind.undo.rawValue {
+                    let undo = try decoder.decode(UndoEvent.self, from: line)
+                    if undo.at <= date {
+                        let previous = undos[device]?[undo.target] ?? .distantPast
+                        undos[device, default: [:]][undo.target] = max(previous, undo.at)
                     }
                 } else if PlannedReading.Kind(rawValue: type) != nil {
                     let item = try decoder.decode(PlannedReading.self, from: line)
-                    entries.append((item.at, order, .reading(item)))
+                    entries.append((item.at, order, device, .reading(item)))
                 } else if let kind = PointEvent.Kind(rawValue: type) {
                     switch (selection, kind) {
                     case (.study, _), (_, .move), (.today, .today): break
                     case (.today, .backlog), (.today, .learn), (.today, .review):
                         // 仅当今天有知识点待办时，才需要解码这些进度记录。
-                        if !hasTasks {
-                            progress.append((order, line))
-                            continue
-                        }
+                        progress.append((order, device, line))
+                        continue
                     default: continue
                     }
                     let event = try decoder.decode(PointEvent.self, from: line)
                     if selection == .today && kind == .today {
                         guard (start...date).contains(event.at) else { continue }
-                        hasTasks = true
                     }
-                    entries.append((event.at, order, .point(event)))
+                    entries.append((event.at, order, device, .point(event)))
                 }
             }
         }
@@ -101,17 +118,29 @@ struct WorkspaceLog {
             let folder = try workspace.file("\(directory)/\(month)")
             for name in try fm.contentsOfDirectory(atPath: folder.path).sorted() where name.hasSuffix(".jsonl") {
                 let url = try workspace.file("\(directory)/\(month)/\(name)")
-                try read(Data(contentsOf: url))
+                try read(Data(contentsOf: url), device: name)
             }
         }
         if selection == .decisions {
             reviews.sort { $0.at < $1.at }
             return
         }
+        func undone(_ at: Date, on device: String) -> Bool {
+            guard let undo = undos[device]?[at] else { return false }
+            return at < undo
+        }
+        entries.removeAll { entry in
+            if case .point(let event) = entry.change, event.type == .move { return false }
+            return undone(entry.at, on: entry.device)
+        }
+        let hasTasks = selection == .today && entries.contains {
+            if case .point(let event) = $0.change { return event.type == .today }
+            return false
+        }
         if hasTasks {
-            for (order, line) in progress {
+            for (order, device, line) in progress {
                 let event = try decoder.decode(PointEvent.self, from: line)
-                entries.append((event.at, order, .point(event)))
+                if !undone(event.at, on: device) { entries.append((event.at, order, device, .point(event))) }
             }
         }
         // 同一毫秒内按月份、设备文件名和行序重放，移动只影响它之前的记录。

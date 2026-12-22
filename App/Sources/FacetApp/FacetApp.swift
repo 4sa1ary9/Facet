@@ -42,9 +42,13 @@ private struct WorkspaceCommands: Commands {
                 Button("关闭标签页", action: model.closeCurrent)
                     .keyboardShortcut("w").disabled(model.file == nil)
             }
-            Button("关闭窗口") { NSApp.keyWindow?.performClose(nil) }
-                .keyboardShortcut("w", modifiers: model == nil ? .command : [.command, .shift])
-                .disabled(model?.hasDrafts == true)
+            Button("关闭窗口") {
+                guard let window = NSApp.keyWindow else { return }
+                if let model { model.closeWindow(window) }
+                else { window.performClose(nil) }
+            }
+            .keyboardShortcut("w", modifiers: model == nil ? .command : [.command, .shift])
+            .disabled(model?.autosave == false && model?.hasDrafts == true)
             Button("重新打开关闭的标签页") { model?.reopenTab() }
                 .keyboardShortcut("t", modifiers: [.control, .shift]).disabled(model?.closedTabs.isEmpty != false)
         }
@@ -84,6 +88,10 @@ private struct WorkspaceCommands: Commands {
             }
         }
         CommandMenu("学习") {
+            Button("撤销学习操作") { if let model { today.undoStudy(model) } }
+                .keyboardShortcut("z", modifiers: [.option, .command])
+                .disabled(model == nil || today.lastStudy == nil)
+            Divider()
             Button("处理投递", action: today.process).keyboardShortcut("r").disabled(model == nil || today.busy)
         }
         CommandMenu("前往") {
@@ -126,6 +134,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         let saved = UserDefaults.standard.string(forKey: DefaultsKey.appearance)
         (saved.flatMap(Appearance.init) ?? .system).apply()
+    }
+
+    func applicationWillResignActive(_ notification: Notification) {
+        browser.autosaveAll()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

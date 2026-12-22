@@ -383,7 +383,7 @@ extension Learning {
             var plan = plan
             try plan.ignore(article, at: at)
         } else if let point = item.point {
-            try plan.workspace.appendLog([PointEvent(type: .ignore, at: at, id: point.id)])
+            try plan.appendLog([PointEvent(type: .ignore, at: at, id: point.id)])
         }
     }
 
@@ -404,7 +404,7 @@ extension Learning {
             var plan = plan
             try plan.change(item, to: .add, at: at)
         } else {
-            try plan.workspace.appendLog([PointEvent(type: .backlog, at: at, id: current.id, minutes: current.minutes)])
+            try plan.appendLog([PointEvent(type: .backlog, at: at, id: current.id, minutes: current.minutes)])
         }
     }
 
@@ -412,6 +412,6 @@ extension Learning {
         guard day == localDay(at), candidates.contains(where: { $0.id == id && $0.removable }) else {
             throw FacetError("候选已变化，请刷新后重试。")
         }
-        try plan.workspace.appendLog([PointEvent(type: .remove, at: at, id: id)])
+        try plan.appendLog([PointEvent(type: .remove, at: at, id: id)])
     }
 }

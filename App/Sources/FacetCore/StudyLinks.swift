@@ -125,7 +125,7 @@ extension Learning {
         guard relatedTasks[source.id]?.contains(where: { $0.id == peer.id }) == true else {
             throw FacetError("关联内容已变化，请重新选择。")
         }
-        try plan.workspace.appendLog([PointEvent(type: .separate, at: at, id: peer.key, material: source.key)])
+        try plan.appendLog([PointEvent(type: .separate, at: at, id: peer.key, material: source.key)])
     }
 
     package func offerRelated(_ ids: Set<String>, to source: String, at: Date = .now) throws {

@@ -88,6 +88,7 @@ final class TodayModel {
     var choosingTopic = false
     var wish = ""
     var tomorrow = false
+    private(set) var lastStudy: (at: Date, name: String, days: Set<String>)?
     var plan: ReadingPlan? { learning?.plan }
     private(set) var active: String?
     private(set) var message: String?
@@ -261,35 +262,81 @@ extension TodayModel {
         }
     }
 
-    func updateStudy(_ index: FacetCore.Index?, _ change: (Learning) throws -> Void) throws {
+    func updateStudy(_ index: FacetCore.Index?, name: String? = nil, _ change: (Learning) throws -> Void) throws {
         guard let index else { throw FacetError("正在准备索引，请稍后重试。") }
         let current = try Learning(index, minutes: minutes, preview: false)
-        // 日志可能已写入，但生成阅读快照失败。
-        defer { refreshLearning(index) }
+        defer {
+            if let name, let write = current.plan.lastWrite {
+                lastStudy = (write.at, name, write.days)
+            }
+            refreshLearning(index)
+        }
         try change(current)
     }
 
-    func offerReading(_ path: String, browser: BrowserModel, next: Bool = false) {
+    @discardableResult
+    func updateStudy(_ browser: BrowserModel, _ name: @autoclosure () -> String, undoable: Bool = true,
+                     _ change: (Learning) throws -> Void) -> String? {
+        let previous = lastStudy?.at
+        let text: String
         do {
-            try updateStudy(browser.index) { try $0.offerReading(path, next: next) }
-            browser.message = next ? "下次学习 \(path.prefix { $0 != "/" }) 时，这篇文章会出现在候选区。" : "已加入控制台的阅读候选。"
+            try updateStudy(browser.index, name: undoable ? name() : nil, change)
+            text = studyError.map { "无法刷新学习记录。" + $0 } ?? "已" + name()
+        } catch {
+            text = error.localizedDescription
+            if lastStudy?.at == previous {
+                browser.message = text
+                return text
+            }
+        }
+        guard let action = lastStudy, action.at != previous else {
+            browser.message = text
+            return nil
+        }
+        browser.notice = .init(text: text, action: ("撤销", { [weak self, weak browser] in
+            guard let self, let browser, lastStudy?.at == action.at else { return }
+            undoStudy(browser)
+        }))
+        return nil
+    }
+
+    func undoStudy(_ browser: BrowserModel) {
+        guard let action = lastStudy, let index = browser.index else { return }
+        do {
+            try index.workspace.undoStudy(action.at)
+            lastStudy = nil
+            refreshLearning(index)
+            guard let plan else { throw FacetError(studyError ?? "学习记录读取失败。") }
+            try plan.writeSnapshots(action.days)
+            candidateNotice = nil
+            browser.message = "已撤销“\(action.name)”"
         } catch { browser.message = error.localizedDescription }
     }
 
+    func offerReading(_ path: String, browser: BrowserModel, next: Bool = false) {
+        updateStudy(browser, next ? "安排在下次学习 \(path.prefix { $0 != "/" }) 时阅读" : "加入阅读候选") {
+            try $0.offerReading(path, next: next)
+        }
+    }
+
     func change(_ item: PlannedReading, to action: PlannedReading.Action, browser: BrowserModel) {
-        do {
-            try updateStudy(browser.index) { study in
-                var plan = study.plan
-                try plan.change(item, to: action)
+        var name = switch action {
+        case .progress: "保留进度，明天回到候选区继续读"
+        case .tomorrow, .unread: "安排在明天再推荐"
+        case .revisit: "安排回访"
+        case .similar: "安排在同目录有新笔记时再推荐"
+        case .next: "安排在下次学习时再推荐"
+        case .dismiss: "移除阅读安排"
+        case .today: "加入今日待办"
+        default: "更新阅读安排"
+        }
+        updateStudy(browser, name) { study in
+            var plan = study.plan
+            try plan.change(item, to: action)
+            if action == .revisit, let next = plan.items.first(where: { $0.path == item.path }) {
+                name = "安排在 \(next.day) 回访"
             }
-            if action == .progress {
-                browser.message = "已保留进度，明天回到候选区继续读。"
-            } else if action == .revisit, let next = plan?.items.first(where: { $0.path == item.path }) {
-                browser.message = "已安排在 \(next.day) 回访。"
-            } else if action == .similar {
-                browser.message = "同目录出现新笔记时，将一起列入候选区。"
-            }
-        } catch { browser.message = error.localizedDescription }
+        }
     }
 
     func presentMaterial(_ path: String, browser: BrowserModel, finish: Bool = false, pointID: String? = nil) {

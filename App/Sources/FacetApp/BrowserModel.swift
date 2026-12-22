@@ -34,7 +34,16 @@ final class BrowserModel {
         active.outlineTask = task
         return await task.value
     }
-    var message: String?
+    struct Notice: Identifiable {
+        let id = UUID()
+        let text: String
+        var action: (title: String, perform: () -> Void)?
+    }
+    var notice: Notice?
+    var message: String? {
+        get { notice?.text }
+        set { notice = newValue.map { Notice(text: $0) } }
+    }
     let root: URL
     let databaseURL: URL?
     let defaults: UserDefaults
@@ -56,6 +65,12 @@ final class BrowserModel {
     }
 
     private(set) var notes = [String: LinkDestination]()
+    var autosave: Bool {
+        didSet {
+            defaults.set(autosave, forKey: DefaultsKey.autosave)
+            for tab in documents { scheduleSave(tab) }
+        }
+    }
     var newNotesAtRoot: Bool {
         didSet { defaults.set(newNotesAtRoot, forKey: DefaultsKey.newNotesAtRoot) }
     }
@@ -115,13 +130,18 @@ final class BrowserModel {
         editor.topInset = 20
         editor.textView.checksSpelling = false
         editor.textView.isEditable = false
-        editor.onDocChanged = { [weak tab] state in
+        editor.onDocChanged = { [weak self, weak tab] state in
             // 外部移动使文件变为只读后，表格或输入法仍可能提交最后一次编辑。
             guard let tab, tab.editable || tab.conflict else { return }
             tab.outlineTask = nil
             tab.documentModified = state.doc.units != tab.savedUnits
+            self?.scheduleSave(tab)
         }
-        editor.onTableCellModified = { [weak tab] changed in tab?.cellModified = changed }
+        editor.onTableCellModified = { [weak self, weak tab] changed in
+            guard let tab else { return }
+            tab.cellModified = changed
+            self?.scheduleSave(tab)
+        }
         editor.onLinkClick = { [weak self, weak tab] click in
             guard let self, let tab else { return }
             self.focus(tab)
@@ -147,6 +167,7 @@ final class BrowserModel {
         self.databaseURL = databaseURL
         self.defaults = defaults
         reading = .saved(from: defaults)
+        autosave = defaults.object(forKey: DefaultsKey.autosave) as? Bool ?? true
         newNotesAtRoot = defaults.bool(forKey: DefaultsKey.newNotesAtRoot)
         sidebarVisible = defaults.object(forKey: DefaultsKey.sidebarVisible) as? Bool ?? true
         self.root = root.standardizedFileURL.resolvingSymlinksInPath()
@@ -271,12 +292,13 @@ final class BrowserModel {
                 try load(data, into: tab, restoring: visit(tab))
             }
         } else {
-            tab.conflict = false
+            if !tab.modified { tab.conflict = false }
             if images && !editing { editor.reloadImages() }
         }
         tab.editable = current.allowsEditing(file, workspace: root) && tab.roundTrips
         if !tab.editable && (tab.modified || editing) { tab.conflict = true }
-        editor.textView.isEditable = tab.editable && tab.mode != .preview
+        let editable = tab.editable && tab.mode != .preview
+        if editor.textView.isEditable != editable { editor.textView.isEditable = editable }
         if !tab.conflict { tab.trackFile() }
     }
 
@@ -338,20 +360,46 @@ final class BrowserModel {
     }
 
 
+    private func scheduleSave(_ tab: WorkspaceDocument) {
+        tab.autosaveTask?.cancel()
+        guard autosave, tab.editable, tab.documentModified, !tab.cellModified, !tab.conflict else { return }
+        tab.autosaveTask = Task { [weak self, weak tab] in
+            // 输入法取消组字时不一定再发正文变更通知。
+            repeat {
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            } while tab?.composing == true && !Task.isCancelled
+            guard !Task.isCancelled, let tab else { return }
+            self?.autosaveIfNeeded(tab)
+        }
+    }
+
+    func autosaveAll() {
+        for tab in documents { autosaveIfNeeded(tab) }
+    }
+
+    func autosaveIfNeeded(_ tab: WorkspaceDocument) {
+        guard autosave, tab.documentModified, !tab.conflict, !tab.editor.textView.hasMarkedText(),
+              !tab.editor.editingTableCell, !tab.cellModified else { return }
+        save(tab, automatic: true)
+    }
+
     func save() { save(active) }
 
-    private func save(_ tab: WorkspaceDocument) {
+    private func save(_ tab: WorkspaceDocument, automatic: Bool = false) {
         let editor = tab.editor
-        editor.commitTableCell()
+        if !automatic {
+            guard !tab.composing else { message = "请先完成输入再保存。"; return }
+            editor.commitTableCell()
+        }
         guard let file = tab.file, let library = tab.library, tab.editable, tab.modified else { return }
-        guard !editor.textView.hasMarkedText() else { message = "请先完成输入再保存。"; return }
+        tab.autosaveTask?.cancel()
         do {
             let data = tab.encodedText
             // 文件事件可能还没送达，保存时按磁盘上的最新清单核对权限。
             try Workspace(root).saveNote(data, at: file, in: library, replacing: tab.original)
             tab.trackFile()
             tab.acceptSavedText(data)
-            editor.refreshViewport()
+            if !automatic { editor.refreshViewport() }
         } catch {
             tab.conflict = true
             message = error.localizedDescription
@@ -372,8 +420,8 @@ final class BrowserModel {
     }
 
     func saveCopy(_ tab: WorkspaceDocument, to target: URL) throws {
+        guard !tab.composing else { throw FacetError("请先完成输入再另存。") }
         tab.editor.commitTableCell()
-        guard !tab.editor.textView.hasMarkedText() else { throw FacetError("请先完成输入再另存。") }
         let workspace = try Workspace(root)
         guard target.pathExtension.lowercased() == "md",
               let library = workspace.libraries.first(where: { $0.allowsEditing(target, workspace: root) }),
@@ -389,13 +437,29 @@ final class BrowserModel {
         refresh()
     }
 
+    func closeWindow(_ window: NSWindow) {
+        if autosave {
+            guard canLeave() else { return }
+            // 主窗口关闭后进程还在。用户明确放弃的冲突草稿不能在重开后继续保存。
+            for tab in documents where tab.modified {
+                do { try load(tab.original, into: tab, restoring: visit(tab)) }
+                catch { message = error.localizedDescription; return }
+            }
+        } else if hasDrafts {
+            message = "请先保存或关闭有修改的标签页。"
+            return
+        }
+        window.close()
+    }
+
     func canLeave() -> Bool {
         documents.allSatisfy { canLeave($0) }
     }
 
     func canLeave(_ tab: WorkspaceDocument) -> Bool {
+        guard !tab.composing else { message = "请先完成输入再关闭。"; return false }
         tab.editor.commitTableCell()
-        guard !tab.editor.textView.hasMarkedText() else { message = "请先完成输入再关闭。"; return false }
+        autosaveIfNeeded(tab)
         guard tab.modified else { return true }
         let alert = NSAlert()
         alert.messageText = "要保存对“\(title(of: tab))”的修改吗？"

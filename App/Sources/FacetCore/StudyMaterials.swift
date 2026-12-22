@@ -150,7 +150,7 @@ extension Learning {
         let events = changed.sorted().map { id in
             PointEvent(type: chosen.contains(id) ? .pin : .unpin, at: at, id: id, material: path)
         }
-        try plan.workspace.appendLog(events)
+        try plan.appendLog(events)
     }
 
     func learn(_ ids: Set<String>, request: MaterialRequest? = nil, actualMinutes: Int? = nil, at: Date = .now) throws {

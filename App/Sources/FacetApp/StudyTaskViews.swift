@@ -114,10 +114,8 @@ struct RelatedTaskSheet: View {
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
                 if model.learning?.choices(for: source.id).isEmpty == false {
                     Button(chosen.isEmpty ? "确认关联" : "确认关联（\(chosen.count)）") {
-                        do {
-                            try model.updateStudy(browser.index) { try $0.offerRelated(chosen, to: source.id) }
-                            dismiss()
-                        } catch { self.error = error.localizedDescription }
+                        error = model.updateStudy(browser, "添加关联任务", undoable: false) { try $0.offerRelated(chosen, to: source.id) }
+                        if error == nil { dismiss() }
                     }.keyboardShortcut(.defaultAction).disabled(chosen.isEmpty)
                 }
             }
@@ -136,19 +134,14 @@ struct RelatedTaskSheet: View {
             if let item = study.candidates.first(where: { $0.id == task.id }) {
                 let limit = study.limit(for: [item])
                 Button("加入待办") {
-                    do {
-                        try model.updateStudy(browser.index) { try $0.generate([item.id]) }
-                        error = nil
-                    } catch { self.error = error.localizedDescription }
+                    error = model.updateStudy(browser, "加入今日待办") { try $0.generate([item.id]) }
+                    if error == nil { dismiss() }
                 }.disabled(limit != nil).help(limit ?? "加入今天的待办")
             } else if let status = task.status {
                 Text(status).interfaceFont(.callout).foregroundStyle(.secondary)
             }
             Button("解除关联") {
-                do {
-                    try model.updateStudy(browser.index) { try $0.separate(task, from: source) }
-                    error = nil
-                } catch { self.error = error.localizedDescription }
+                error = model.updateStudy(browser, "解除关联", undoable: false) { try $0.separate(task, from: source) }
             }.buttonStyle(.borderless).help("只解除关联，保留各自的任务")
         }
     }

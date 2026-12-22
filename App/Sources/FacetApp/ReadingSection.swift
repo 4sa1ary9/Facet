@@ -75,10 +75,11 @@ struct MaterialSheet: View {
         let input = duration.trimmingCharacters(in: .whitespacesAndNewlines)
         let minutes = Int(input)
         guard input.isEmpty || minutes != nil else { error = "请填写整数分钟，或留空。"; return }
-        do {
-            try model.updateStudy(browser.index) { try $0.confirm(request, chosen: chosen, actualMinutes: minutes) }
-            dismiss()
-        } catch { self.error = error.localizedDescription }
+        let title = request.pointID.flatMap { model.learning?.points[$0]?.title } ?? browser.notes[request.id]?.title ?? request.id
+        error = model.updateStudy(browser, request.finish ? "完成 \(title)" : "更新参考资料", undoable: request.finish) {
+            try $0.confirm(request, chosen: chosen, actualMinutes: minutes)
+        }
+        if error == nil { dismiss() }
     }
 }
 
@@ -295,8 +296,7 @@ struct TodayTaskOptions: View {
 
     var body: some View {
         Button("退回候选区", systemImage: "arrow.uturn.backward") {
-            do { try model.updateStudy(browser.index) { try $0.returnToCandidates(task) } }
-            catch { browser.message = error.localizedDescription }
+            model.updateStudy(browser, "退回候选区") { try $0.returnToCandidates(task) }
         }
         if let item = task.article {
             Menu("阅读安排", systemImage: "calendar.badge.clock") {
@@ -386,12 +386,11 @@ struct DocumentCompletion: View {
     }
 
     private func finish(_ status: Learning.DocumentStatus, grade: Learning.Grade? = nil) {
-        do {
-            try model.updateStudy(browser.index) { current in
-                guard current.day == study.day else { throw FacetError("日期已更新，请重新确认。") }
-                try current.finishDocument(path, status: status, grade: grade)
-            }
-        } catch { browser.message = error.localizedDescription }
+        let title = study.link(path).title
+        model.updateStudy(browser, grade == nil ? "完成 \(title)" : "为 \(title) 评分") { current in
+            guard current.day == study.day else { throw FacetError("日期已更新，请重新确认。") }
+            try current.finishDocument(path, status: status, grade: grade)
+        }
     }
 }
 
@@ -419,6 +418,10 @@ struct StudyRow: View {
 
     private func togglePreview() {
         if answer != nil { answer = nil; return }
+        refreshPreview()
+    }
+
+    private func refreshPreview() {
         guard let index = browser.index else { return }
         let line = model.plan?.inProgress(task.path) == true ? browser.readingLines[task.path] : nil
         do { answer = try index.excerpt(task, readingLine: line) }
@@ -517,9 +520,7 @@ struct StudyRow: View {
                             HStack(spacing: 6) {
                                 ForEach(Learning.Grade.allCases, id: \.self) { grade in
                                     Button(grade.label) {
-                                        do {
-                                            try model.updateStudy(browser.index) { try $0.rate(point.id, grade: grade) }
-                                        } catch { browser.message = error.localizedDescription }
+                                        model.updateStudy(browser, "为 \(point.title) 评分") { try $0.rate(point.id, grade: grade) }
                                     }.pointerStyle(.link)
                                 }
                             }.buttonStyle(.bordered)
@@ -536,9 +537,9 @@ struct StudyRow: View {
                                 Button(browser.notes[path]?.title ?? path) { browser.resume(path) }.help(path)
                                 Spacer()
                                 Button("解除关联") {
-                                    do {
-                                        try model.updateStudy(browser.index) { try $0.updatePins(path, from: [point.id], to: []) }
-                                    } catch { browser.message = error.localizedDescription }
+                                    model.updateStudy(browser, "解除参考资料关联", undoable: false) {
+                                        try $0.updatePins(path, from: [point.id], to: [])
+                                    }
                                 }
                             }
                         }
@@ -546,7 +547,7 @@ struct StudyRow: View {
                 }
             }.padding(.leading, 30)
         }.padding(.vertical, 5).buttonStyle(.borderless)
-        .onChange(of: browser.revision) { answer = nil }
+        .onChange(of: browser.revision) { if answer != nil { refreshPreview() } }
         .contextMenu { actions }
     }
 }

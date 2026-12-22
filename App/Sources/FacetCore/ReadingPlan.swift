@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 package struct PlannedReading: LogEvent, Sendable, Identifiable {
     package enum Action: String, Codable, Sendable {
@@ -7,7 +8,7 @@ package struct PlannedReading: LogEvent, Sendable, Identifiable {
 
     enum Kind: String, Codable { case plan = "reading.plan" }
     var type = Kind.plan
-    let at: Date
+    var at: Date
     package internal(set) var path: String
     package var id: String { path }
     package var day: String
@@ -66,7 +67,17 @@ package struct ReadingPlan: Sendable {
         let picks: [Item]
     }
 
-    let workspace: Workspace
+    // 一次学习操作会复制计划。各副本共享写入结果，快照失败时仍可撤销已追加的日志。
+    private let write = OSAllocatedUnfairLock<(at: Date, days: Set<String>)?>(initialState: nil)
+    package var lastWrite: (at: Date, days: Set<String>)? { write.withLock { $0 } }
+
+    func appendLog(_ events: [any LogEvent], days: Set<String> = []) throws {
+        guard let at = events.first?.at else { return }
+        try workspace.appendLog(events)
+        write.withLock { $0 = (at, days) }
+    }
+
+    private let workspace: Workspace
     // 日志和 Agent 用磁盘路径，编辑器用库 ID。两者未必相同。
     package let targets: [String: String]
     let files: [String: String]
@@ -222,7 +233,7 @@ package struct ReadingPlan: Sendable {
         let physical = try file(for: path)
         let day = localDay(at)
         if sessions[day + "/" + physical]?.action == .done {
-            try workspace.appendLog(points)
+            try appendLog(points)
             return
         }
         try save([.init(at: at, path: physical, day: day, reason: "直接读完", action: .done,
@@ -317,18 +328,26 @@ package struct ReadingPlan: Sendable {
         }
         // 配对是只读预览。用户处理其中一篇时，另一篇仍保留在候选区。
         let paths = Set(events.map(\.path))
-        let paired = matches.filter { !paths.contains($0.path) && !paths.isDisjoint(with: $0.siblings ?? []) }
-        try workspace.appendLog(((paired + events) as [any LogEvent]) + points)
-        matches.removeAll { paths.contains($0.path) || !paths.isDisjoint(with: $0.siblings ?? []) }
+        var paired = matches.filter { !paths.contains($0.path) && !paths.isDisjoint(with: $0.siblings ?? []) }
+        // 配对沿用预览的内容，时间与实际处理动作一致，才能一起撤销。
+        if let at = events.first?.at {
+            for i in paired.indices { paired[i].at = at }
+        }
         var days = Set<String>()
         for event in events {
             let old = latest[event.path]
-            apply(event)
             if old?.action == .today && event.action == .today && old?.day == event.day { continue }
             if let old, old.action == .today { days.insert(old.day) }
             if event.confirmed { days.insert(event.day) }
         }
-        // 日志合并后生成本机快照，不改其他设备或用户手写的清单。
+        try appendLog(((paired + events) as [any LogEvent]) + points, days: days)
+        matches.removeAll { paths.contains($0.path) || !paths.isDisjoint(with: $0.siblings ?? []) }
+        for event in events { apply(event) }
+        try writeSnapshots(days)
+    }
+
+    // 日志合并后生成本机快照，不改其他设备或用户手写的清单。
+    package func writeSnapshots(_ days: Set<String>) throws {
         do {
             for day in days { try writeSnapshot(day) }
         } catch {

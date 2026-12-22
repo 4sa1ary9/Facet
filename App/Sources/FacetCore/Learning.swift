@@ -251,7 +251,7 @@ package struct Learning: Sendable {
             var plan = plan
             try plan.change(item, to: .done, points: events, at: at, minutes: actualMinutes)
         } else {
-            try plan.workspace.appendLog(events)
+            try plan.appendLog(events)
         }
     }
 }

@@ -193,16 +193,13 @@ struct CandidateSection: View {
             Button("设为参考资料…") { model.presentMaterial(item.path, browser: browser) }
             if item.suggestion != nil {
                 Button(item.article?.suggested == true && item.article?.automatic != true ? "今天不优先推荐" : "忽略这条推荐") {
-                    do {
-                        try model.updateStudy(browser.index) { try $0.ignore(item.id) }
-                        model.candidateNotice = nil
-                    } catch { model.candidateNotice = error.localizedDescription }
+                    model.candidateNotice = nil
+                    model.updateStudy(browser, "忽略推荐") { try $0.ignore(item.id) }
                 }
             }
             if item.removable {
                 Button("移出候选区") {
-                    do { try model.updateStudy(browser.index) { try $0.removeCandidate(item.id) } }
-                    catch { model.candidateNotice = error.localizedDescription }
+                    model.updateStudy(browser, "移出候选区") { try $0.removeCandidate(item.id) }
                 }
             }
             if let article = item.article, study.plan.items.contains(where: { $0.path == article.path }) {
@@ -216,12 +213,10 @@ struct CandidateSection: View {
     }
 
     private func addToToday(_ items: [StudyTask]) {
-        do {
-            try model.updateStudy(browser.index) { current in
-                guard current.day == study.day else { throw FacetError("日期已变更，请重新确认候选。") }
-                try current.generate(Set(items.map(\.id)))
-            }
-            model.candidateNotice = nil
-        } catch { model.candidateNotice = error.localizedDescription }
+        model.candidateNotice = nil
+        model.updateStudy(browser, "将 \(items.count) 项加入今日待办") { current in
+            guard current.day == study.day else { throw FacetError("日期已变更，请重新确认候选。") }
+            try current.generate(Set(items.map(\.id)))
+        }
     }
 }

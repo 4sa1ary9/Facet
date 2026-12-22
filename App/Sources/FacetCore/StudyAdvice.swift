@@ -44,7 +44,7 @@ extension Learning {
                            advice: .init(question: group.question, keyPoints: group.keyPoints))
             }
         }
-        try plan.workspace.appendLog(events)
+        try plan.appendLog(events)
     }
 }
 

@@ -209,9 +209,8 @@ private struct CardButton: View {
                     else if let due = point.due, due > (today.learning?.day ?? "") { Text("下次复习 " + due) }
                     else {
                         Button("加入今日待办") {
-                            do {
-                                try today.updateStudy(browser.index) { try $0.addToToday(point.id) }
-                            } catch { showing = false; browser.message = error.localizedDescription }
+                            today.updateStudy(browser, "加入今日待办") { try $0.addToToday(point.id) }
+                            showing = false
                         }
                     }
                 }

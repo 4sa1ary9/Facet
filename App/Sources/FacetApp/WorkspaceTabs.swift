@@ -97,6 +97,7 @@ extension WorkspaceView {
             else { "笔记" }
         } else { nil }
         let label = part.map { title + " · " + $0 } ?? title
+        let indicateDraft = model.autosave ? group.documents.contains(where: \.conflict) : group.modified
         let symbol = if paper != nil || tab.editable { "doc.text" }
                      else if tab.pdf != nil { "doc.richtext" }
                      else { "lock" }
@@ -119,9 +120,9 @@ extension WorkspaceView {
         .accessibilityHint(paper == nil ? tab.path ?? title : "悬停或点击切换论文文档")
         .overlay(alignment: .trailing) {
             Button { model.close(tab) } label: {
-                Image(systemName: group.modified ? "circle.fill" : "xmark")
+                Image(systemName: indicateDraft ? "circle.fill" : "xmark")
                     .font(.caption2).frame(width: 28).frame(maxHeight: .infinity).contentShape(Rectangle())
-            }.accessibilityLabel("关闭" + label).help(group.modified ? "有未保存的修改，点按关闭" : "关闭标签页")
+            }.accessibilityLabel("关闭" + label).help(indicateDraft ? "修改尚未写入，点按关闭" : "关闭标签页")
         }
         .buttonStyle(.plain)
         .onHover { inside in
@@ -198,7 +199,7 @@ extension WorkspaceView {
             if tab.conflict {
                 Label("保存冲突", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 Button("另存副本…") { model.saveCopy(tab) }.controlSize(.small)
-            } else if tab.modified { Text("未保存") }
+            } else if !model.autosave && tab.modified { Text("未保存") }
             if let pdf = tab.pdf {
                 let sources = model.paperChoices(for: tab)
                 if sources.count > 1 {

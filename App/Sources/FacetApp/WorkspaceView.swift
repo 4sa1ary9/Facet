@@ -143,7 +143,8 @@ struct WorkspaceView: View {
         .windowToolbarFullScreenVisibility(.visible)
         .tint(themes.active.palette.accent)
         .focusedSceneValue(model)
-        .windowDismissBehavior(model.hasDrafts ? .disabled : .automatic)
+        .windowDismissBehavior(!model.autosave && model.hasDrafts ? .disabled : .automatic)
+        .background(WindowCloseButton(model: model))
         .onChange(of: composing) { _, focused in
             guard focused, let range = model.composerSelection else { return }
             model.composerSelection = nil
@@ -183,25 +184,19 @@ struct WorkspaceView: View {
         .onAppear(perform: model.start)
         .onDisappear(perform: model.stop)
         .overlay(alignment: .bottom) {
-            if let message = model.message {
-                HStack {
-                    Text(message)
-                    Button("关闭", systemImage: "xmark") { model.message = nil }
-                        .buttonStyle(.plain).labelStyle(.iconOnly)
+            if let notice = model.notice {
+                WorkspaceNotice(notice: notice) {
+                    if model.notice?.id == notice.id { model.notice = nil }
                 }
-                .padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-                .shadow(color: .black.opacity(0.12), radius: 6).padding()
-                .task(id: message) {
-                    try? await Task.sleep(for: .seconds(5))
-                    if !Task.isCancelled { model.message = nil }
-                }
+                .id(notice.id)
+                .padding(.bottom, notice.action == nil ? 0 : 52)
             }
         }
     }
 
     private var subtitle: String {
         guard let path = model.path else { return "" }
-        let state = model.modified ? "未保存  ·  " : model.editable ? "" : "只读  ·  "
+        let state = !model.autosave && model.modified ? "未保存  ·  " : model.editable ? "" : "只读  ·  "
         return state + path.split(separator: "/").dropLast().joined(separator: " › ")
     }
 
@@ -268,7 +263,7 @@ struct WorkspaceView: View {
                 Button("反向链接", systemImage: "link") { model.present(.backlinks) }
                     .help("反向链接（\(model.backlinks.count)） ⇧⌘L").pointerStyle(.link)
             }.defaultCustomization(.hidden)
-            if model.editable && model.modified {
+            if !model.autosave && model.editable && model.modified {
                 ToolbarItem(id: "save", placement: .primaryAction) {
                     Button(Copy.save, action: model.save).help("保存 (⌘S)").pointerStyle(.link)
                 }
@@ -521,5 +516,69 @@ private struct NewItems: View {
             Button("新建笔记…", systemImage: "square.and.pencil") { model.manage(.note, folder, in: library) }
             Button("新建文件夹…", systemImage: "folder.badge.plus") { model.manage(.folder, folder, in: library) }
         }
+    }
+}
+
+// willClose 通知已无法取消关窗。让红色关闭按钮与菜单在关闭前走同一保存检查。
+private struct WindowCloseButton: NSViewRepresentable {
+    let model: BrowserModel
+
+    final class Anchor: NSView {
+        var model: BrowserModel?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let button = window?.standardWindowButton(.closeButton) else { return }
+            button.target = self
+            button.action = #selector(closeWindow)
+        }
+
+        @objc private func closeWindow() {
+            if let window { model?.closeWindow(window) }
+        }
+    }
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func updateNSView(_ view: Anchor, context: Context) { view.model = model }
+}
+
+private struct WorkspaceNotice: View {
+    let notice: BrowserModel.Notice
+    let dismiss: () -> Void
+    @State private var hovering = false
+    @State private var remaining: Duration
+
+    init(notice: BrowserModel.Notice, dismiss: @escaping () -> Void) {
+        self.notice = notice
+        self.dismiss = dismiss
+        _remaining = State(initialValue: .seconds(notice.action == nil ? 5 : 8))
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(verbatim: notice.text).lineLimit(notice.action == nil ? nil : 3)
+                .allowsHitTesting(false)
+            if let action = notice.action {
+                Button(action.title, action: action.perform).fixedSize()
+            }
+            Button("关闭提示", systemImage: "xmark", action: dismiss)
+                .buttonStyle(.plain).labelStyle(.iconOnly)
+        }
+        .padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .shadow(color: .black.opacity(0.12), radius: 6)
+        .accessibilityElement(children: .contain)
+        .onAppear {
+            let hint = notice.action.map { "。可\($0.title)" } ?? ""
+            AccessibilityNotification.Announcement(notice.text + hint).post()
+        }
+        .onHover { if notice.action != nil { hovering = $0 } }
+        .task(id: hovering) {
+            guard !hovering else { return }
+            let start = ContinuousClock.now
+            do {
+                try await Task.sleep(for: remaining)
+                dismiss()
+            } catch { remaining -= start.duration(to: .now) }
+        }
+        .padding()
     }
 }

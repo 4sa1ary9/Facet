@@ -631,9 +631,9 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
                             range editedRange: NSRange, changeInLength delta: Int) {
         guard !suppressSync, editedMask.contains(.editedCharacters) else { return }
         if let p = pendingEdit {
-            // merge (rare: multiple processEditing before textDidChange)
+            // 组字提交可能将较长的拼音替换为单字。上次编辑的末端也要换算到新文本坐标。
             let lo = min(p.range.location, editedRange.location)
-            let hi = max(p.range.location + p.range.length, editedRange.location + editedRange.length)
+            let hi = max(NSMaxRange(p.range) + delta, NSMaxRange(editedRange))
             pendingEdit = (NSRange(location: lo, length: hi - lo), p.delta + delta)
         } else {
             pendingEdit = (editedRange, delta)

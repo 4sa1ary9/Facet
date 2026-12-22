@@ -46,7 +46,7 @@ struct WorkspaceView: View {
         return HStack(spacing: 8) {
             Menu {
                 ForEach(StudySection.allCases, id: \.self) { section in
-                    Button(section.rawValue, systemImage: section.symbol) { model.section = section; model.focusOnly = false }
+                    Button(section.rawValue, systemImage: section.symbol) { model.showSection(section) }
                 }
             } label: {
                 let label = Label(model.section.rawValue, systemImage: model.section.symbol)
@@ -76,23 +76,10 @@ struct WorkspaceView: View {
         .listStyle(.sidebar)
     }
 
-    private var showsDashboard: Bool {
-        model.file == nil || model.companion.map { $0.file == nil } == true
-    }
-
-    private func toggle(_ target: BrowserModel.Panel) {
-        model.dismissPicker()
-        model.rightPanel = panel == target ? nil : target
-        if panel == .agent {
-            model.composerSelection = NSRange(location: today.draft.utf16.count, length: 0)
-            today.loadPresets()
-        }
-    }
-
     private var workspace: some View {
         let fits = model.windowWidth >= model.minimumDetailWidth + rightPanelWidth
         return WorkspaceLayout(sidebarVisible: model.showsSidebar, minimumDetailWidth: model.minimumDetailWidth) {
-            behindPicker(sidebar)
+            behindPicker(sidebar.disabled(model.picker != nil))
         } detail: {
             behindPicker(panes).overlay {
                 if let mode = model.picker {
@@ -118,7 +105,7 @@ struct WorkspaceView: View {
                         AgentSidebar(model: today, browser: model, composing: $composing)
                     case .dashboard: TodayView(model: today, browser: model)
                     }
-                })
+                }.disabled(model.picker != nil))
                 .frame(width: rightPanelWidth)
                 .background(.background)
                 .background(panelAnchor)
@@ -128,8 +115,8 @@ struct WorkspaceView: View {
                 .accessibilityHidden(covered)
             }
         }
-        .onChange(of: showsDashboard) {
-            if showsDashboard && panel == .dashboard { model.rightPanel = nil }
+        .onChange(of: model.showsDashboard) {
+            if model.showsDashboard && panel == .dashboard { model.rightPanel = nil }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { model.windowWidth = $0 }
         .background(themes.active.palette.background)
@@ -156,7 +143,7 @@ struct WorkspaceView: View {
         .windowToolbarFullScreenVisibility(.visible)
         .tint(themes.active.palette.accent)
         .focusedSceneValue(model)
-        .windowDismissBehavior(model.tabs.contains(where: \.modified) ? .disabled : .automatic)
+        .windowDismissBehavior(model.hasDrafts ? .disabled : .automatic)
         .onChange(of: composing) { _, focused in
             guard focused, let range = model.composerSelection else { return }
             model.composerSelection = nil
@@ -219,7 +206,7 @@ struct WorkspaceView: View {
     }
 
     private func behindPicker(_ content: some View) -> some View {
-        content.disabled(model.picker != nil).allowsHitTesting(model.picker == nil).overlay {
+        content.allowsHitTesting(model.picker == nil).accessibilityHidden(model.picker != nil).overlay {
             if model.picker != nil {
                 Color.primary.opacity(0.05).contentShape(Rectangle()).onTapGesture { model.dismissPicker(cancelled: true) }
             }
@@ -247,11 +234,11 @@ struct WorkspaceView: View {
         ToolbarItem(id: "dashboard", placement: .navigation) {
             Button("控制台", systemImage: model.file == nil ? "rectangle.grid.2x2.fill" : "rectangle.grid.2x2") {
                 model.showDashboard(model.library)
-            }.help("完整控制台").pointerStyle(.link)
+            }.help("完整控制台 (⌘1)").pointerStyle(.link)
                 .accessibilityAddTraits(model.file == nil ? .isSelected : [])
         }.customizationBehavior(.disabled)
         ToolbarItem(id: "tabs", placement: .navigation) {
-            behindPicker(tabBar)
+            tabBar.disabled(model.picker != nil).allowsHitTesting(model.picker == nil)
         }.customizationBehavior(.disabled)
     }
 
@@ -268,7 +255,7 @@ struct WorkspaceView: View {
         }.defaultCustomization(.hidden)
         if model.companion != nil {
             ToolbarItem(id: "unsplit", placement: .primaryAction) {
-                Button("合并分屏", systemImage: "rectangle") { model.unsplit() }
+                Button("合并分屏", systemImage: "rectangle", action: model.toggleSplit)
                     .help("合并分屏，保留所有标签页")
             }
         }
@@ -290,30 +277,29 @@ struct WorkspaceView: View {
                 .customizationBehavior(.disabled)
         } else if model.file == nil {
             ToolbarItem(id: "process", placement: .primaryAction) {
-                Button("处理投递", systemImage: "play", action: today.process)
-                    .help("处理投递 (⌘R)").keyboardShortcut("r").disabled(today.busy)
+                Button("处理投递", systemImage: "tray", action: today.process)
+                    .help("处理投递 (⌘R)").disabled(today.busy)
             }
         }
         ToolbarItem(id: "agent", placement: .primaryAction) {
             Button("Agent", systemImage: panel == .agent ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right") {
-                toggle(.agent)
-            }.help(panel == .agent ? "收起 Agent" : "打开 Agent 侧栏").pointerStyle(.link)
+                model.togglePanel(.agent, today: today)
+            }.help(panel == .agent ? "收起 Agent (⌥⌘A)" : "打开 Agent 侧栏 (⌥⌘A)").pointerStyle(.link)
                 .accessibilityAddTraits(panel == .agent ? .isSelected : [])
         }
         ToolbarItem(id: "today", placement: .primaryAction) {
-            Button("右侧控制台", systemImage: panel == .dashboard ? "square.grid.2x2.fill" : "square.grid.2x2") {
-                toggle(.dashboard)
+            Button("右侧控制台", systemImage: "sidebar.right") {
+                model.togglePanel(.dashboard, today: today)
             }
-            .disabled(showsDashboard)
-            .help(showsDashboard ? "已显示完整控制台" : panel == .dashboard ? "收起右侧控制台" : "在右侧打开控制台")
+            .symbolVariant(panel == .dashboard ? .fill : .none)
+            .disabled(model.showsDashboard)
+            .help(model.showsDashboard ? "已显示完整控制台" : panel == .dashboard ? "收起右侧控制台 (⌃⇧D)" : "在右侧打开控制台 (⌃⇧D)")
             .accessibilityAddTraits(panel == .dashboard ? .isSelected : [])
         }
         ToolbarItem(id: "more", placement: .primaryAction) {
             Menu("更多", systemImage: "ellipsis.circle") {
                 if model.companion == nil, model.tabs.count > 1 {
-                    Button("左右分屏", systemImage: "rectangle.split.2x1") {
-                        model.split(model.active, onRight: model.file != nil)
-                    }
+                    Button("左右分屏", systemImage: "rectangle.split.2x1", action: model.toggleSplit)
                 }
                 if let path = model.readingTarget {
                     FavoriteButton(browser: model, id: path)
@@ -484,6 +470,7 @@ private struct NoteList: View {
             }
             .buttonStyle(.plain).accessibilityLabel(url.lastPathComponent)
             .accessibilityValue(expanded ? "已展开" : "已折叠")
+            .help(url.lastPathComponent + "\n" + url.path)
         } else if url.pathExtension.lowercased() == "pdf" {
             Button { model.openFile(url) } label: {
                 entry(url.deletingPathExtension().lastPathComponent) {
@@ -492,15 +479,16 @@ private struct NoteList: View {
                 }
             }
             .buttonStyle(.plain).accessibilityLabel("打开 PDF \(url.lastPathComponent)")
-            .help("打开 PDF \(url.lastPathComponent)")
+            .help(url.lastPathComponent + "\n" + url.path)
         } else {
             let filename = url.deletingPathExtension().lastPathComponent
             let key = library.id + "/" + url.path.dropFirst(root.path.count + 1)
             let useTitle = sidebar.names == .title || (sidebar.names == .automatic && filename == "note")
-            entry(useTitle ? model.notes[key]?.title ?? filename : filename) {
+            let name = useTitle ? model.notes[key]?.title ?? filename : filename
+            entry(name) {
                 Text("M↓").font(.system(size: 9, weight: .semibold, design: .rounded))
                     .foregroundStyle(.secondary)
-            }.help(url.lastPathComponent).tag(url.path)
+            }.help(name + "\n" + url.path).tag(url.path)
         }
     }
 
@@ -513,7 +501,7 @@ private struct NoteList: View {
                 .frame(width: Self.iconWidth, height: Self.iconWidth, alignment: .leading)
                 .accessibilityHidden(true)
             Text(name).interfaceFont(.body).fontWeight(expanded == nil ? .regular : .medium)
-                .lineLimit(1).truncationMode(.middle)
+                .lineLimit(1).truncationMode(.tail)
         }
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
     }

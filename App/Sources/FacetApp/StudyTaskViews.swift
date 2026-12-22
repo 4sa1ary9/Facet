@@ -2,6 +2,7 @@ import FacetCore
 import SwiftUI
 
 struct StudyTag: View {
+    @Environment(\.colorScheme) private var scheme
     let path: String
     var point: StudyPoint?
     let study: Learning
@@ -31,9 +32,9 @@ struct StudyTag: View {
         let (name, color) = tag
         Text(verbatim: name)
             .interfaceFont(.callout).fontWeight(.regular)
-            .foregroundStyle(color.mix(with: .primary, by: 0.35))
+            .foregroundStyle(color.mix(with: .primary, by: scheme == .dark ? 0.65 : 0.35))
             .padding(.horizontal, 6).padding(.vertical, 1)
-            .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
+            .background(color.opacity(scheme == .dark ? 0.24 : 0.10), in: RoundedRectangle(cornerRadius: 4))
             .lineLimit(1).layoutPriority(1)
     }
 }

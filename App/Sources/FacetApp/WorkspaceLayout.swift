@@ -19,6 +19,26 @@ extension BrowserModel {
     }
 
     func toggleSidebar() { showsSidebar.toggle() }
+
+    func showSection(_ section: StudySection) {
+        dismissPicker()
+        self.section = section
+        focusOnly = false
+        showsSidebar = true
+    }
+
+    var showsDashboard: Bool {
+        file == nil || companion.map { $0.file == nil } == true
+    }
+
+    func togglePanel(_ target: Panel, today: TodayModel) {
+        dismissPicker()
+        rightPanel = rightPanel == target ? nil : target
+        if rightPanel == .agent {
+            composerSelection = NSRange(location: today.draft.utf16.count, length: 0)
+            today.loadPresets()
+        }
+    }
 }
 
 struct WorkspaceLayout<Sidebar: View, Detail: View>: View {

@@ -1,4 +1,5 @@
 import FacetCore
+import enum FloCore.RenderPlanner
 import FloKit
 import SwiftUI
 
@@ -18,6 +19,18 @@ enum DefaultsKey {
     static let historyDays = "historyDays"
     static let checkSpelling = "checkSpelling"
     static let textReplacement = "textReplacement"
+}
+
+extension RenderPlanner.Mode {
+    static let displayOrder: [Self] = [.preview, .live, .source]
+
+    var title: String {
+        switch self {
+        case .source: "源码"
+        case .live: "实时"
+        case .preview: "阅读"
+        }
+    }
 }
 
 enum Appearance: String {

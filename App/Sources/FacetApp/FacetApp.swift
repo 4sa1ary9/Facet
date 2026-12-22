@@ -1,4 +1,5 @@
 import FacetCore
+import enum FloCore.RenderPlanner
 import ServiceManagement
 import SwiftUI
 
@@ -15,7 +16,7 @@ struct FacetApp: App {
         }
         .defaultSize(width: 1160, height: 760)
         .windowToolbarStyle(.unified)
-        .commands { WorkspaceCommands() }
+        .commands { WorkspaceCommands(today: delegate.model) }
         Settings {
             SettingsView(browser: delegate.browser, today: delegate.model)
                 .modifier(InterfaceTypography())
@@ -26,33 +27,80 @@ struct FacetApp: App {
 }
 
 private struct WorkspaceCommands: Commands {
+    let today: TodayModel
     @FocusedValue(BrowserModel.self) private var model
 
     var body: some Commands {
-        CommandMenu("笔记") {
-            Button("新建笔记…") { model?.newNote() }.keyboardShortcut("t").disabled(model?.newNoteFolder == nil)
-            Button("关闭标签页") {
-                if let model { model.close(model.active) }
-            }.keyboardShortcut("w", modifiers: [.command, .option])
-                .disabled(model?.file == nil)
-            Divider()
+        CommandGroup(replacing: .newItem) {
+            Button("新建笔记…") { model?.newNote() }.keyboardShortcut("n").disabled(model?.newNoteFolder == nil)
             Button("快速打开…") { model?.present(.notes) }.keyboardShortcut("o").disabled(model == nil)
-            Button("全文搜索…") { model?.present(.fullText) }.keyboardShortcut("f", modifiers: [.command, .shift]).disabled(model == nil)
+        }
+        CommandGroup(replacing: .saveItem) {
+            Button(Copy.save) { model?.save() }.keyboardShortcut("s").disabled(model?.editable != true)
+            Divider()
+            if let model {
+                Button("关闭标签页", action: model.closeCurrent)
+                    .keyboardShortcut("w").disabled(model.file == nil)
+            }
+            Button("关闭窗口") { NSApp.keyWindow?.performClose(nil) }
+                .keyboardShortcut("w", modifiers: model == nil ? .command : [.command, .shift])
+                .disabled(model?.hasDrafts == true)
+            Button("重新打开关闭的标签页") { model?.reopenTab() }
+                .keyboardShortcut("t", modifiers: [.control, .shift]).disabled(model?.closedTabs.isEmpty != false)
+        }
+        CommandGroup(after: .pasteboard) {
+            Divider()
             Button("在笔记中查找…") { model?.find() }.keyboardShortcut("f").disabled(model?.isNote != true)
+            Button("全文搜索…") { model?.present(.fullText) }.keyboardShortcut("f", modifiers: [.command, .shift]).disabled(model == nil)
+        }
+        CommandGroup(replacing: .sidebar) {
+            Button(model?.showsSidebar == true ? "隐藏边栏" : "显示边栏") { model?.toggleSidebar() }
+                .keyboardShortcut("s", modifiers: [.control, .command]).disabled(model == nil)
+            ForEach(StudySection.allCases.indices, id: \.self) { i in
+                let section = StudySection.allCases[i]
+                Button(section.rawValue, systemImage: section.symbol) { model?.showSection(section) }
+                    .keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: [.control, .shift])
+                    .disabled(model == nil)
+            }
+            Divider()
+            Button(model?.rightPanel == .agent ? "收起 Agent 侧栏" : "打开 Agent 侧栏") {
+                model?.togglePanel(.agent, today: today)
+            }.keyboardShortcut("a", modifiers: [.option, .command]).disabled(model == nil)
+            Button(model?.rightPanel == .dashboard ? "收起右侧控制台" : "打开右侧控制台") {
+                model?.togglePanel(.dashboard, today: today)
+            }.keyboardShortcut("d", modifiers: [.control, .shift]).disabled(model?.showsDashboard != false)
+            Button(model?.companion == nil ? "左右分屏" : "合并分屏") { model?.toggleSplit() }
+                .keyboardShortcut("\\").disabled((model?.tabs.count ?? 0) < 2)
+            Divider()
+            ForEach(RenderPlanner.Mode.displayOrder.indices, id: \.self) { i in
+                let mode = RenderPlanner.Mode.displayOrder[i]
+                Button(mode.title) { model?.active.setMode(mode) }
+                    .keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: [.control, .command])
+                    .disabled(model?.isNote != true)
+            }
+            if let model {
+                Divider()
+                TextSizeCommands(model: model)
+            }
+        }
+        CommandMenu("学习") {
+            Button("处理投递", action: today.process).keyboardShortcut("r").disabled(model == nil || today.busy)
+        }
+        CommandMenu("前往") {
+            Button("后退") { model?.navigate(backwards: true) }.keyboardShortcut("[").disabled(model?.canGoBack != true)
+            Button("前进") { model?.navigate(backwards: false) }.keyboardShortcut("]").disabled(model?.canGoForward != true)
             Button("大纲…") { model?.present(.outline) }.keyboardShortcut("o", modifiers: [.command, .shift]).disabled(model?.isNote != true)
             Button("反向链接…") { model?.present(.backlinks) }.keyboardShortcut("l", modifiers: [.command, .shift]).disabled(model?.isNote != true)
             Divider()
-            Button("后退") { model?.navigate(backwards: true) }.keyboardShortcut("[").disabled(model?.canGoBack != true)
-            Button("前进") { model?.navigate(backwards: false) }.keyboardShortcut("]").disabled(model?.canGoForward != true)
-            Divider()
-            Button(Copy.save) { model?.save() }.keyboardShortcut("s").disabled(model?.editable != true)
-        }
-        CommandGroup(replacing: .sidebar) {
-            if let model {
-                Button(model.showsSidebar ? "隐藏边栏" : "显示边栏", action: model.toggleSidebar)
-                    .keyboardShortcut("s", modifiers: [.control, .command])
-                Divider()
-                TextSizeCommands(model: model)
+            Button("下一个标签页") { model?.cycleTab(backwards: false) }
+                .keyboardShortcut(.tab, modifiers: .control).disabled((model?.tabs.count ?? 0) < 2)
+            Button("上一个标签页") { model?.cycleTab(backwards: true) }
+                .keyboardShortcut(.tab, modifiers: [.control, .shift]).disabled((model?.tabs.count ?? 0) < 2)
+            ForEach(1...9, id: \.self) { number in
+                let title = number == 1 ? "控制台" : number == 9 ? "最后一个标签页" : "第 \(number) 个标签页"
+                Button(title) { model?.selectTab(number: number) }
+                    .keyboardShortcut(KeyEquivalent(Character(String(number))))
+                    .disabled((model?.tabs.count ?? 0) < (number == 9 ? 2 : number))
             }
         }
     }
@@ -99,7 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
     func applicationWillTerminate(_ notification: Notification) {
-        browser.rememberReadingLine()
+        browser.stop()
         model.run?.cancel()
     }
 }
@@ -114,7 +162,7 @@ struct GeneralPreferences: View {
             LabeledContent("启动时打开") {
                 Picker("启动时打开", selection: $resume) {
                     Text("控制台").tag(false)
-                    Text("上次阅读的笔记").tag(true)
+                    Text("上次打开的标签页").tag(true)
                 }.labelsHidden().frame(width: 170)
             }
             Toggle(isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: setLogin)) {

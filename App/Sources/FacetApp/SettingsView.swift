@@ -15,8 +15,8 @@ private enum SettingsPage: String, CaseIterable {
 
     var info: (section: SettingsSection, symbol: String, subtitle: String, keywords: String) {
         switch self {
-        case .startup: (.general, "power", "登录时打开、启动页面、日程和最近打开的笔记", "开机自启 上次阅读的笔记 控制台 显示日程和提醒事项 日历")
-        case .shortcuts: (.general, "keyboard", "按命令或按键查找默认快捷键", "键盘 快速打开 搜索 查找 大纲 反向链接 标签页 保存 前进 后退 放大 缩小")
+        case .startup: (.general, "power", "登录时打开、启动页面、日程和最近打开的笔记", "开机自启 上次打开的标签页 控制台 显示日程和提醒事项 日历")
+        case .shortcuts: (.general, "keyboard", "按命令或按键查找默认快捷键", "键盘 快速打开 搜索 查找 大纲 反向链接 标签页 保存 前进 后退 放大 缩小 分屏 控制台 侧栏 Agent 处理投递")
         case .about: (.general, "info.circle", "版本、应用位置和本机数据", "工作区 应用数据")
         case .theme: (.appearance, "circle.lefthalf.filled", "界面模式、浅色主题和深色主题", "跟随系统 配色")
         case .fonts: (.appearance, "textformat.size", "界面、正文和代码的字体与大小", "界面字体 正文字体 代码字体 等宽字体 界面字号 正文字号 font")
@@ -331,9 +331,9 @@ private struct EditorSettings: View {
         SettingsGroup("打开笔记") {
             LabeledContent("默认文档模式") {
                 Picker("默认文档模式", selection: $mode) {
-                    Text("源码").tag("source")
-                    Text("实时预览").tag("live")
                     Text("阅读").tag("preview")
+                    Text("实时").tag("live")
+                    Text("源码").tag("source")
                 }.labelsHidden().frame(width: 170)
             }
             Text("仅影响之后打开的笔记。空白笔记始终以实时预览打开。").interfaceFont(.callout).foregroundStyle(.secondary)
@@ -351,7 +351,7 @@ private struct EditorSettings: View {
                     Text("当前库根目录").tag(true)
                 }.labelsHidden().frame(width: 170)
             }
-            Text("从「笔记」菜单或按 ⌘T 新建时使用此位置。在侧栏右键新建时使用选中的文件夹。")
+            Text("从「文件」菜单或按 ⌘N 新建时使用此位置。在侧栏右键新建时使用选中的文件夹。")
                 .interfaceFont(.callout).foregroundStyle(.secondary)
         }
     }
@@ -361,11 +361,17 @@ private struct ShortcutSettings: View {
     @State private var filter = ""
 
     private let bindings = [
-        ("新建笔记", "⌘T"), ("关闭标签页", "⌥⌘W"), ("保存", "⌘S"),
+        ("新建笔记", "⌘N"), ("保存", "⌘S"), ("关闭标签页（控制台中关闭窗口）", "⌘W"),
+        ("关闭窗口", "⇧⌘W"), ("重新打开关闭的标签页", "⌃⇧T"),
+        ("下一个标签页", "⌃Tab"), ("上一个标签页", "⌃⇧Tab"),
+        ("控制台", "⌘1"), ("第 2 至 8 个标签页", "⌘2–⌘8"), ("最后一个标签页", "⌘9"),
         ("快速打开", "⌘O"), ("全文搜索", "⇧⌘F"), ("在笔记中查找", "⌘F"),
         ("大纲", "⇧⌘O"), ("反向链接", "⇧⌘L"), ("后退", "⌘["), ("前进", "⌘]"),
-        ("显示或隐藏边栏", "⌃⌘S"), ("放大文字", "⌘="), ("缩小文字", "⌘-"),
-        ("恢复默认字号", "⌘0"), ("处理投递（控制台）", "⌘R"), ("设置", "⌘,")
+        ("显示或隐藏边栏", "⌃⌘S"), ("文件", "⌃⇧1"), ("知识点", "⌃⇧2"), ("论文", "⌃⇧3"), ("求职", "⌃⇧4"),
+        ("Agent 侧栏", "⌥⌘A"), ("右侧控制台", "⌃⇧D"), ("左右分屏或合并分屏", "⌘\\"),
+        ("阅读", "⌃⌘1"), ("实时", "⌃⌘2"), ("源码", "⌃⌘3"),
+        ("放大文字", "⌘="), ("缩小文字", "⌘-"), ("恢复默认字号", "⌘0"),
+        ("处理投递", "⌘R"), ("设置", "⌘,")
     ]
 
     var body: some View {

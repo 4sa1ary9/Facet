@@ -43,7 +43,12 @@ struct TodayView: View {
                             if !showingAgent && !model.recommending && (model.busy || model.pending != nil || model.selectionMessage != nil || model.quickReply != nil || !model.conversation.isEmpty) {
                                 AgentResult(model: model, browser: browser, compact: true).dashboardCard()
                             }
-                            ReadingSection(model: model, browser: browser, now: now)
+                            if browser.refreshing && browser.revision == 0 {
+                                ProgressView("正在索引工作区…")
+                                    .frame(maxWidth: .infinity, minHeight: 160)
+                            } else {
+                                ReadingSection(model: model, browser: browser, now: now)
+                            }
                             if !wide { sidebar(sections) }
                         }
                         .padding(16).padding(.trailing, wide ? -8 : 0)
@@ -61,6 +66,7 @@ struct TodayView: View {
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now = $0 }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in now = .now }
         .tint(themes.active.palette.accent)
+        .background(themes.active.isDark ? themes.active.palette.background : Color.clear)
         .frame(minWidth: 370, minHeight: 350)
         .sheet(isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })) {
             if let decision { DecisionView(record: decision, model: model) }
@@ -74,7 +80,7 @@ struct TodayView: View {
                 Text(now, format: .dateTime.weekday(.wide)).foregroundStyle(.secondary)
             }
             .environment(\.locale, Locale(identifier: "zh_CN"))
-            if browser.refreshing {
+            if browser.refreshing && browser.revision > 0 {
                 ProgressView().controlSize(.small).help("正在更新索引…")
             }
             Spacer(minLength: 0)
@@ -247,9 +253,19 @@ private struct RecentButton: ButtonStyle {
 
 extension View {
     func dashboardCard() -> some View {
-        self.frame(maxWidth: .infinity, alignment: .leading)
+        modifier(DashboardCard())
+    }
+}
+
+private struct DashboardCard: ViewModifier {
+    private var themes = ThemeChoice()
+
+    func body(content: Content) -> some View {
+        let theme = themes.active
+        let fill = theme.isDark ? theme.palette.background.mix(with: .white, by: 0.08) : Color(nsColor: .controlBackgroundColor)
+        content.frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 13))
+            .background(fill, in: RoundedRectangle(cornerRadius: 13))
             .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(.primary.opacity(0.09), lineWidth: 1) }
     }
 }

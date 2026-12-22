@@ -259,6 +259,27 @@ final class AttributeApplier {
             i += 1
         }
 
+        // 透明的引用标记仍占宽度，callout 收起时用的是极小字体。先量前缀，避免计入行内代码的留白。
+        var quoteEnd = line.from
+        var quoteWidth: CGFloat = 0
+        var quoteIndent = CGFloat(ls.blockquoteDepth) * base
+        for _ in 0..<ls.blockquoteDepth {
+            let start = quoteEnd
+            var mark = quoteEnd
+            while mark < line.to && state_units[mark] == 32 { mark += 1 }
+            guard mark < line.to, state_units[mark] == 62 else { break }
+            quoteIndent = max(quoteIndent, quoteWidth + base)
+            quoteEnd = mark + 1
+            if quoteEnd < line.to, state_units[quoteEnd] == 32 { quoteEnd += 1 }
+            let prefix = NSRange(location: start, length: quoteEnd - start)
+            quoteWidth += storage.attributedSubstring(from: prefix).size().width
+            if quoteEnd == mark + 1, quoteEnd < line.to, state_units[quoteEnd] == 9,
+               lineWidgets.contains(where: { $0.from == quoteEnd && $0.kind == .tab }) {
+                quoteWidth += 4 * ch
+                quoteEnd += 1
+            }
+        }
+
         // `.cm-inline-code { padding: 0.2rem }`: the padding takes inline space on both sides
         // of the InlineCode node (kern after the char before it / after its last char).
         var codeStartIndent: CGFloat = 0
@@ -311,21 +332,22 @@ final class AttributeApplier {
                 // The prefix source is invisible. CodeMirror splits the fixed-width
                 // prefix span around tab widgets and each piece keeps the full width.
                 let prefixWidth = CGFloat(depth + 1) * RenderPlanner.listUnitCh * ch
-                let len = min(w.to, end) - w.from
+                let start = max(w.from, quoteEnd)
+                let len = min(w.to, end) - start
                 guard len > 0 else { continue }
                 storage.addAttributes([.font: hiddenFont, .foregroundColor: NSColor.clear],
-                                      range: NSRange(location: w.from, length: len))
-                storage.removeAttribute(.kern, range: NSRange(location: w.from, length: len))
+                                      range: NSRange(location: start, length: len))
+                storage.removeAttribute(.kern, range: NSRange(location: start, length: len))
                 var total: CGFloat = 0, segOpen = false, markerX: CGFloat = 0
-                let markPos = (0..<len).first { i in let c = state_units[w.from + i]; return c == 45 || c == 42 || c == 43 } ?? 0
+                let markPos = (0..<len).first { i in let c = state_units[start + i]; return c == 45 || c == 42 || c == 43 } ?? 0
                 for i in 0..<len {
-                    let c = state_units[w.from + i]
+                    let c = state_units[start + i]
                     if c == 9 { if segOpen { total += prefixWidth; segOpen = false }; total += 4 * ch; continue }
                     if !segOpen { segOpen = true; if i <= markPos { markerX = total } }
                 }
                 if segOpen { total += prefixWidth }
                 listFirstIndent = total
-                storage.addAttribute(.floWidget, value: WidgetBox(w, width: markerX + CGFloat(depth) * RenderPlanner.listUnitCh * ch),
+                storage.addAttribute(.floWidget, value: WidgetBox(w, width: quoteIndent + markerX + CGFloat(depth) * RenderPlanner.listUnitCh * ch),
                                      range: NSRange(location: w.from, length: 1))
             case .image(let src, _, let width, let block):
                 guard let img = images.resolve(markdownSource: src) else { continue }
@@ -400,7 +422,7 @@ final class AttributeApplier {
                     storage.addAttribute(.kern, value: box.width, range: NSRange(location: w.from, length: 1))
                 }
                 storage.addAttribute(.floWidget, value: box, range: NSRange(location: w.from, length: 1))
-            case .tab where lineWidgets.contains { o in
+            case .tab where w.from >= quoteEnd && lineWidgets.contains { o in
                     if case .bullet = o.kind { return o.from <= w.from && w.from < o.to }
                     if case .checkbox = o.kind { return o.from <= w.from && w.from < o.to }
                     return false }:
@@ -473,7 +495,7 @@ final class AttributeApplier {
         // TextKit repeats paragraph line height on every soft wrap. Reserve overflowing images only once.
         if !inlineImages.isEmpty {
             let textWidth = storage.attributedSubstring(from: NSRange(location: line.from, length: line.length)).size().width
-            let available = columnWidth - theme.spaceWidth - (listFirstIndent ?? 0) - (ls.blockquoteDepth > 0 ? base : 0)
+            let available = columnWidth - theme.spaceWidth - (listFirstIndent ?? 0) - quoteIndent + quoteWidth
             let fits = inlineImages.reduce(textWidth) { $0 + $1.width } <= available && !inlineImages.contains { $0.widget.block }
             for box in inlineImages {
                 if fits {
@@ -523,11 +545,6 @@ final class AttributeApplier {
             head += CGFloat(ls.paddingLeftCh) * ch
             first += CGFloat(ls.paddingLeftCh + ls.textIndentCh) * ch
         }
-        if ls.blockquoteDepth > 0 {
-            // `.cm-blockquote-line { padding-inline-start: 1em }` whatever the depth;
-            // nested quotes only add a bar at the nested `>`
-            head += base; first += base
-        }
         if ls.callout != nil {
             para.tailIndent = -12
             if ls.calloutTitle {
@@ -574,10 +591,15 @@ final class AttributeApplier {
         let spaceW = theme.spaceWidth
         para.tailIndent = para.tailIndent - spaceW
         if let lf = listFirstIndent { first = ls.isListLine ? gutter + lf : first + lf }
-        if case .orderedItem = ls.kind { first += orderedMarkerOffset(line: line, storage: storage) }
+        if case .orderedItem = ls.kind {
+            if quoteEnd > line.from, let marker = line.text.dropFirst(quoteEnd - line.from).prefixMatch(of: #/^ *\d+[.)] /#) {
+                let range = NSRange(location: quoteEnd, length: marker.0.utf16.count)
+                first = head - storage.attributedSubstring(from: range).size().width
+            } else { first += orderedMarkerOffset(line: line, storage: storage) }
+        }
         first += codeStartIndent
-        para.headIndent = head
-        para.firstLineHeadIndent = first
+        para.headIndent = head + quoteIndent
+        para.firstLineHeadIndent = max(0, first + quoteIndent - quoteWidth)
         para.lineBreakMode = .byWordWrapping
         // Tabs are rendered as fixed 4ch widgets (tabWidthExtension); stop
         // TextKit from advancing the hidden tab char to a tab stop.

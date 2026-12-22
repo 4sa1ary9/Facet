@@ -2,16 +2,6 @@ import enum FloCore.RenderPlanner
 import FloKit
 import SwiftUI
 
-private extension RenderPlanner.Mode {
-    var title: String {
-        switch self {
-        case .source: "源码"
-        case .live: "实时"
-        case .preview: "阅读"
-        }
-    }
-}
-
 // 标题栏与正文由不同的 SwiftUI 根视图托管，标签的位置要经窗口换算到工作区。
 struct WorkspaceAnchor: NSViewRepresentable {
     private let view = NSView()
@@ -38,7 +28,7 @@ extension WorkspaceView {
     var modePicker: some View {
         let tab = model.active
         return Picker("文档模式", selection: Binding(get: { tab.mode }, set: tab.setMode)) {
-            ForEach([RenderPlanner.Mode.live, .source, .preview], id: \.self) { mode in
+            ForEach(RenderPlanner.Mode.displayOrder, id: \.self) { mode in
                 Text(mode.title).tag(mode)
             }
         }
@@ -68,9 +58,15 @@ extension WorkspaceView {
     }
 
     var panes: some View {
-        HSplitView {
-            pane(model.left)
-            if let right = model.right { pane(right) }
+        Group {
+            if let right = model.right {
+                HSplitView {
+                    pane(model.left)
+                    pane(right)
+                }
+            } else {
+                pane(model.left)
+            }
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("workspace")) } action: { contentFrame = $0 }
         .overlay {
@@ -92,6 +88,15 @@ extension WorkspaceView {
         let paper = model.paper(for: tab)
         let active = tab === model.active
         let title = paper?.title ?? model.title(of: tab)
+        let part: String? = if let paper, model.tabs.contains(where: {
+            $0 !== group && model.paper(for: $0.current)?.path == paper.path
+        }) {
+            if tab.pdf != nil { "PDF" }
+            else if tab.path == paper.understanding { "理解" }
+            else if tab.path == paper.original { "原文" }
+            else { "笔记" }
+        } else { nil }
+        let label = part.map { title + " · " + $0 } ?? title
         let symbol = if paper != nil || tab.editable { "doc.text" }
                      else if tab.pdf != nil { "doc.richtext" }
                      else { "lock" }
@@ -101,21 +106,22 @@ extension WorkspaceView {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: symbol)
-                Text(title).lineLimit(1).truncationMode(.middle).frame(maxWidth: 170)
+                Text(title).lineLimit(1).truncationMode(.tail).frame(maxWidth: 170)
+                if let part { Text(part).interfaceFont(.caption).fontWeight(.medium).fixedSize() }
             }
             .padding(.trailing, 22)
             .foregroundStyle(active ? .primary : .secondary)
             .workspaceTab(background: .tint.opacity(active ? 0.14 : tab === model.companion ? 0.06 : 0))
         }
-        .accessibilityLabel(title)
+        .accessibilityLabel(label)
         .accessibilityAddTraits(active ? .isSelected : [])
-        .help(paper == nil ? tab.path ?? title : "")
+        .help(label + "\n" + (tab.file?.path ?? ""))
         .accessibilityHint(paper == nil ? tab.path ?? title : "悬停或点击切换论文文档")
         .overlay(alignment: .trailing) {
             Button { model.close(tab) } label: {
                 Image(systemName: group.modified ? "circle.fill" : "xmark")
                     .font(.caption2).frame(width: 28).frame(maxHeight: .infinity).contentShape(Rectangle())
-            }.accessibilityLabel("关闭" + title).help(group.modified ? "有未保存的修改，点按关闭" : "关闭标签页")
+            }.accessibilityLabel("关闭" + label).help(group.modified ? "有未保存的修改，点按关闭" : "关闭标签页")
         }
         .buttonStyle(.plain)
         .onHover { inside in
@@ -261,8 +267,27 @@ private struct PaneFocus: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
-        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak view] event in
-            if let view, event.window === view.window, model.picker == nil, tab === model.companion,
+        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak view] event in
+            guard let view, let window = view.window, event.window === window else { return event }
+            if event.type == .keyDown {
+                // 在 Window 的默认关闭命令和编辑器之前处理，仅活动窗格接管本窗口的按键。
+                guard tab === model.active, window.isKeyWindow, window.attachedSheet == nil,
+                      !model.composingText else { return event }
+                let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+                if flags == .command, let key = event.charactersIgnoringModifiers {
+                    if key == "w" { model.closeCurrent(); return nil }
+                    if let number = Int(key), (1...9).contains(number) {
+                        model.selectTab(number: number)
+                        return nil
+                    }
+                }
+                if event.keyCode == 48, flags == .control || flags == [.control, .shift] {
+                    model.cycleTab(backwards: flags.contains(.shift))
+                    return nil
+                }
+                return event
+            }
+            if model.picker == nil, tab === model.companion,
                view.bounds.contains(view.convert(event.locationInWindow, from: nil)),
                !panel.contains(event), !paper.contains(event) {
                 model.focus(tab)

@@ -87,10 +87,11 @@ final class FloLayoutFragment: NSTextLayoutFragment {
                 NSBezierPath(rect: CGRect(x: columnLeft, y: top, width: w, height: bottom - top)).fill()
                 // blockQuote.ts: a bar per nested QuoteMark at 6px + its measured offset from the line start
                 let str = (paragraph?.string ?? "") as NSString
-                var i = 0
+                var i = 0, marks = 0
                 let x0 = charOrigin(0, origin: point)?.x
-                while i < str.length, let c = Optional(str.character(at: i)), c == 32 || c == 9 || c == 62 {
-                    if c == 62, i > 0, let x0 = x0, let xm = charOrigin(i, origin: point)?.x {
+                while marks < ls.blockquoteDepth, i < str.length, let c = Optional(str.character(at: i)), c == 32 || c == 9 || c == 62 {
+                    if c == 62 { marks += 1 }
+                    if c == 62, marks > 1, let x0 = x0, let xm = charOrigin(i, origin: point)?.x {
                         NSBezierPath(rect: CGRect(x: columnLeft + 6 + (xm - x0), y: top, width: w, height: bottom - top)).fill()
                     }
                     i += 1

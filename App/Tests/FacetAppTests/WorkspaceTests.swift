@@ -7,6 +7,28 @@ import Testing
 
 @MainActor
 struct WorkspaceTests {
+    @Test func quotedTextAlignsWithWrappedLines() throws {
+        let document = WorkspaceDocument()
+        let text = "> 正文\n\n> > 嵌套\n\n> - 列表\n> - [ ] 任务\n\n> 1. 编号\n\n> ```\n> 代码\n> ```\n\n> [!note] 标题\n> 内容"
+        document.editor.load(text)
+        let storage = try #require(document.editor.textView.textStorage)
+        let source = text as NSString
+        for mode in [document.mode, .preview] {
+            document.setMode(mode)
+            for word in ["正文", "嵌套", "列表", "任务", "编号", "代码", "标题", "内容"] {
+                let index = source.range(of: word).location
+                let start = source.lineRange(for: NSRange(location: index, length: 0)).location
+                let style = try #require(storage.attribute(.paragraphStyle, at: index, effectiveRange: nil) as? NSParagraphStyle)
+                let prefix = NSMutableAttributedString(attributedString: storage.attributedSubstring(
+                    from: NSRange(location: start, length: index - start)))
+                prefix.removeAttribute(.paragraphStyle, range: NSRange(location: 0, length: prefix.length))
+                #expect(style.firstLineHeadIndent >= 0)
+                #expect(abs(style.firstLineHeadIndent + prefix.size().width - style.headIndent) < 0.1, "\(mode) · \(word)")
+            }
+        }
+        #expect(document.editor.text == text)
+    }
+
     @Test func switchingFontsRestylesMarkdownWithoutEditingIt() throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -328,6 +350,110 @@ extension WorkspaceTests {
         #expect(reopened.newNotesAtRoot)
     }
 
+    @Test func restoreTabOrderAndSplitAcrossMissingFiles() async throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
+        let root = base.appendingPathComponent("Knowledge")
+        let wiki = root.appendingPathComponent("a/wiki")
+        try fm.createDirectory(at: wiki, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        let files = ["甲", "乙", "丙", "丁"].map { wiki.appendingPathComponent($0 + ".md") }
+        for file in files { try Data("标题\n正文".utf8).write(to: file) }
+        func browser() -> BrowserModel {
+            BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        }
+        defaults.set(true, forKey: DefaultsKey.resumeOnLaunch)
+        let first = browser()
+        first.refresh()
+        while first.refreshing { await Task.yield() }
+        for file in files { first.openNote(file) }
+        first.move(first.activeTab, to: first.tabs[2])
+        first.selectTab(number: 9)
+        first.toggleSplit()
+        #expect(first.left.file == files[1] && first.right?.file == files[2] && first.activeOnRight)
+        first.stop()
+        browser().stop()
+        try fm.removeItem(at: files[0])
+        let second = browser()
+        second.refresh()
+        while second.refreshing { await Task.yield() }
+        #expect(second.tabs.map { $0.current.file } == [nil, files[3], files[1], files[2]])
+        #expect(second.left.file == files[1] && second.right?.file == files[2] && second.activeOnRight)
+        #expect(second.file == files[2] && !second.canGoBack)
+        second.cycleTab(backwards: false)
+        #expect(second.file == nil && second.left.file == files[1])
+        second.cycleTab(backwards: true)
+        second.focus(second.left)
+        second.stop()
+        try fm.removeItem(at: files[2])
+        let third = browser()
+        third.refresh()
+        while third.refreshing { await Task.yield() }
+        #expect(third.file == files[1] && third.companion == nil && !third.activeOnRight)
+        third.selectTab(number: 1)
+        third.stop()
+        let dashboard = browser()
+        dashboard.refresh()
+        while dashboard.refreshing { await Task.yield() }
+        #expect(dashboard.file == nil && dashboard.tabs.count == 3)
+        defaults.set(false, forKey: DefaultsKey.resumeOnLaunch)
+        let disabled = browser()
+        disabled.refresh()
+        while disabled.refreshing { await Task.yield() }
+        #expect(disabled.file == nil && disabled.tabs.count == 1)
+    }
+
+    @Test func reopenClosedTabsReadsDiskAndKeepsLastTenPositions() throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
+        let wiki = root.appendingPathComponent("a/wiki")
+        try fm.createDirectory(at: wiki, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: root)
+        }
+        let browser = BrowserModel(root: root, defaults: defaults)
+        let files = (0...10).map { wiki.appendingPathComponent("\($0).md") }
+        for file in files {
+            try Data("首行\n正文".utf8).write(to: file)
+            browser.openNote(file)
+            browser.editor.revealLine(1)
+            browser.close(browser.active)
+        }
+        try fm.removeItem(at: files[9])
+        try Data("首行\n新内容".utf8).write(to: files[10])
+        browser.reopenTab()
+        #expect(browser.editor.text == "首行\n新内容")
+        #expect(browser.editor.textView.selectedRange().location == 3)
+        for i in (1...8).reversed() {
+            browser.reopenTab()
+            #expect(browser.file == files[i])
+        }
+        #expect(browser.closedTabs.isEmpty && browser.tabs.count == 10)
+        #expect(BrowserModel(root: root, defaults: defaults).closedTabs.isEmpty)
+
+        let frame = CGRect(x: 0, y: 0, width: 540, height: 300)
+        try Data(String(repeating: "一段用于定位的正文\n", count: 90).utf8).write(to: files[0])
+        browser.openNote(files[0])
+        browser.editor.scrollView.frame = frame
+        browser.editor.layoutColumn()
+        browser.editor.revealLine(42)
+        let line = browser.editor.readingLine
+        try #require(line > 0)
+        browser.closeCurrent()
+        browser.reopenTab()
+        browser.editor.scrollView.frame = frame
+        browser.editor.layoutColumn()
+        #expect(browser.editor.readingLine == line)
+    }
+
     @Test func independentPanesAndDraftReferences() async throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -565,6 +691,22 @@ extension WorkspaceTests {
         browser.activate(comparison.current)
         browser.close(browser.active)
         #expect(browser.activeTab === tab && browser.tabs.count == 2)
+
+        let pdfPath = try #require(browser.papers.first?.pdfs.first)
+        browser.openBeside(pdfPath)
+        browser.active.page = 2
+        browser.closeCurrent()
+        browser.reopenTab()
+        #expect(browser.tabs.count == 3 && browser.path == pdfPath && browser.active.page == 2)
+        browser.toggleSplit()
+        defaults.set(true, forKey: DefaultsKey.resumeOnLaunch)
+        browser.stop()
+        let restored = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        restored.refresh()
+        while restored.refreshing { await Task.yield() }
+        #expect(restored.tabs.count == 3 && restored.left.path == paper.path && restored.right?.path == pdfPath)
+        #expect(restored.active.page == 2 && restored.readingTarget == paper.path)
+        browser.closeCurrent()
 
         let renamed = folder.appendingPathComponent("单独保留.md")
         try fm.moveItem(at: understanding, to: renamed)

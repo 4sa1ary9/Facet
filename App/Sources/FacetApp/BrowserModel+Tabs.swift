@@ -1,0 +1,550 @@
+import AppKit
+import FacetCore
+import enum FloCore.WikiLinks
+
+extension BrowserModel {
+    var documents: [WorkspaceDocument] { tabs.flatMap(\.documents) }
+    var active: WorkspaceDocument { activeTab.current }
+    var companion: WorkspaceDocument? { companionTab?.current }
+    var left: WorkspaceDocument { activeOnRight ? companion ?? active : active }
+    var right: WorkspaceDocument? { activeOnRight ? active : companion }
+    var hasDrafts: Bool { tabs.contains(where: \.modified) }
+
+    func rememberReadingLine() {
+        for tab in documents where tab !== active && tab.file != nil { rememberReadingLine(tab) }
+        rememberReadingLine(active)
+    }
+
+    private func rememberReadingLine(_ tab: WorkspaceDocument) {
+        guard let path = tab.path else { return }
+        if tab.pdf != nil {
+            pdfPages[path] = tab.page > 1 ? tab.page : nil
+            if let paper = tab.paperPath {
+                pdfPages[path + "|" + paper] = tab.page
+            }
+            defaults.set(pdfPages, forKey: pdfKey)
+            return
+        }
+        guard recent.contains(path), !tab.modified else { return }
+        let line = tab.editor.readingLine
+        readingLines[path] = line > 0 ? line : nil
+        defaults.set(readingLines, forKey: readingKey)
+    }
+
+    func resume(_ path: String, line: Int? = nil) {
+        if let line {
+            open(path, line: line)
+            return
+        }
+        if let tab = documents.first(where: { $0.path == path && $0.pdf == nil }) {
+            showDocument(tab)
+            return
+        }
+        guard open(path), let line = readingLines[path] else { return }
+        // 首次从首页打开时，等窗口结束布局再定位，避免初始滚动覆盖阅读位置。
+        DispatchQueue.main.async { [active] in
+            guard self.active === active else { return }
+            active.editor.revealLine(line)
+        }
+    }
+
+    func title(of tab: WorkspaceDocument) -> String {
+        guard let path = tab.path else { return "控制台" }
+        if let paper = paper(for: tab) { return paper.title }
+        // 新建的文件要等索引更新后才会出现在论文目录中。
+        if refreshing, let source = tab.paperPath, let paper = papers.first(where: { $0.path == source }) { return paper.title }
+        if tab.pdf != nil { return tab.file?.lastPathComponent ?? path }
+        return notes[path]?.title ?? tab.file?.deletingPathExtension().lastPathComponent ?? path
+    }
+    var title: String { title(of: active) }
+
+    func paper(for tab: WorkspaceDocument) -> Paper? {
+        guard let path = tab.path else { return nil }
+        if tab.pdf == nil { return papers.first { $0.contains(path) } }
+        let matches = papers.filter { $0.pdfs.contains(path) }
+        if matches.count == 1 { return matches.first }
+        return matches.first { $0.path == tab.paperPath }
+    }
+
+    func paperChoices(for document: WorkspaceDocument) -> [Paper] {
+        guard let path = document.path, let tab = tabs.first(where: { $0.current === document }),
+              tab.documents.count == 1 else { return [] }
+        return papers.filter { $0.pdfs.contains(path) }
+    }
+
+    func associate(_ document: WorkspaceDocument, with paper: Paper) {
+        guard let path = document.path, let pdf = document.pdf,
+              paperChoices(for: document).contains(where: { $0.path == paper.path }) else { return }
+        focus(document)
+        guard document.paperPath != paper.path else { return }
+        if let existing = documents.first(where: { $0.path == path && $0.paperPath == paper.path }) {
+            activate(existing)
+            return
+        }
+        rememberReadingLine(document)
+        let page = pdfPages[path + "|" + paper.path] ?? (document.paperPath == nil ? document.page : 1)
+        document.paperPath = paper.path
+        document.page = min(max(1, page), pdf.pageCount)
+    }
+
+    func readingTarget(for tab: WorkspaceDocument) -> String? {
+        tab.pdf == nil ? tab.path : paper(for: tab)?.path
+    }
+
+    var readingTarget: String? { readingTarget(for: active) }
+
+    struct Visit: Codable {
+        var path: String
+        var paperPath: String?
+        let offset: Int?
+        let dy: CGFloat
+        let page: Int?
+        let caret: Int
+        let propertiesFolded: Bool
+
+        mutating func rename(_ updated: (String) -> String) {
+            path = updated(path)
+            paperPath = paperPath.map(updated)
+        }
+    }
+    struct History {
+        var back = [Visit]()
+        var forward = [Visit]()
+
+        mutating func prune(_ available: Set<String>) {
+            back.removeAll { !available.contains($0.path) }
+            forward.removeAll { !available.contains($0.path) }
+        }
+
+        mutating func rename(_ updated: (String) -> String) {
+            for i in back.indices { back[i].rename(updated) }
+            for i in forward.indices { forward[i].rename(updated) }
+        }
+    }
+
+    var canGoBack: Bool { !history.back.isEmpty }
+    var canGoForward: Bool { !history.forward.isEmpty }
+    func visit(_ tab: WorkspaceDocument) -> Visit? {
+        guard let path = tab.path else { return nil }
+        let editor = tab.editor
+        let anchor = editor.scrollAnchor()
+        return Visit(path: path, paperPath: tab.paperPath, offset: anchor?.offset, dy: anchor?.dy ?? 0, page: tab.pdf == nil ? nil : tab.page,
+                     caret: editor.textView.selectedRange().location, propertiesFolded: editor.propertiesFolded)
+    }
+
+    private struct TabSession: Codable {
+        let documents: [Visit]
+        let active: Int
+        let companion: Int?
+        let activeOnRight: Bool
+    }
+
+    private var tabsKey: String { "tabs:" + root.path }
+
+    func saveTabs() {
+        // 索引完成前只有初始控制台，此时退出不能覆盖上次会话。
+        guard index != nil, let active = tabs.firstIndex(where: { $0 === activeTab }) else { return }
+        let session = TabSession(documents: tabs.dropFirst().compactMap { visit($0.current) }, active: active,
+                                 companion: tabs.firstIndex { $0 === companionTab }, activeOnRight: activeOnRight)
+        do { defaults.set(try PropertyListEncoder().encode(session), forKey: tabsKey) }
+        catch { message = "无法保存标签页。\(error.localizedDescription)" }
+    }
+
+    func restoreTabs() throws {
+        guard let data = defaults.data(forKey: tabsKey) else {
+            if file == nil, picker == nil, let last = recent.first, last.hasPrefix((library?.id ?? "") + "/") {
+                resume(last)
+            }
+            return
+        }
+        let session = try PropertyListDecoder().decode(TabSession.self, from: data)
+        let restoreSelection = tabs.count == 1 && picker == nil
+        // 以原下标匹配分屏，跳过失效路径时不让后续标签顶替它。
+        var restored = [0: tabs[0]]
+        for (i, position) in session.documents.enumerated() {
+            guard let url = try? index?.fileURL(for: position.path),
+                  let library = libraries.first(where: { position.path.hasPrefix($0.id + "/") }),
+                  ["md", "pdf"].contains(url.pathExtension.lowercased()),
+                  matchingDocument(url, source: position.paperPath) == nil else { continue }
+            do {
+                let tab = WorkspaceTab(try loadDocument(url, in: library, source: position.paperPath, restoring: position))
+                tabs.append(tab)
+                restored[i + 1] = tab
+            } catch { message = error.localizedDescription }
+        }
+        guard restoreSelection else { return }
+        let other = session.companion.flatMap { restored[$0] }
+        activeTab = restored[session.active] ?? other ?? tabs[0]
+        if let other, other !== activeTab {
+            companionTab = other
+            activeOnRight = session.activeOnRight
+        }
+    }
+
+    func select(_ library: FacetCore.Library) {
+        guard library.id != self.library?.id else { return }
+        showDashboard(library)
+    }
+
+    func showDashboard(_ library: FacetCore.Library?) {
+        // 首个标签固定为控制台，不参与文档的关闭和重排。
+        let home = tabs[0].current
+        home.library = library
+        activate(home)
+    }
+
+    var composingText: Bool {
+        (NSApp?.keyWindow?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+    }
+
+    func closeCurrent() {
+        guard !composingText else { return }
+        if file != nil { close(active) }
+        else if hasDrafts { message = "请先保存或关闭有修改的标签页。" }
+        else { NSApp.keyWindow?.performClose(nil) }
+    }
+
+    func selectTab(number: Int) {
+        let index = number == 9 ? tabs.count - 1 : number - 1
+        guard !composingText, tabs.indices.contains(index), number != 9 || tabs.count > 1 else { return }
+        if index == 0 { showDashboard(library) }
+        else { activate(tabs[index].current) }
+    }
+
+    func cycleTab(backwards: Bool) {
+        guard !composingText, tabs.count > 1, let i = tabs.firstIndex(where: { $0 === activeTab }) else { return }
+        let next = (i + (backwards ? tabs.count - 1 : 1)) % tabs.count
+        activate(tabs[next].current)
+    }
+
+    func toggleSplit() {
+        guard !composingText else { return }
+        dismissPicker()
+        if companion != nil { unsplit() }
+        else { split(active, onRight: file != nil) }
+    }
+
+    func focus(_ tab: WorkspaceDocument) {
+        guard let next = companionTab, tab === next.current else { return }
+        dismissPicker()
+        editor.commitTableCell()
+        if let window = editor.scrollView.window, let responder = window.firstResponder as? NSView,
+           responder.isDescendant(of: editor.scrollView) { window.makeFirstResponder(nil) }
+        companionTab = activeTab
+        activeTab = next
+        swap(&history, &otherHistory)
+        activeOnRight.toggle()
+        if isNote, let path { recordRecent(path) }
+        updateBacklinks()
+    }
+
+    // 从分屏控制台打开文档时始终使用另一栏，包括已经打开的标签。
+    private func showDocument(_ tab: WorkspaceDocument, restoring: Bool = false) {
+        if !restoring, file == nil, tab !== companion, let companion { focus(companion) }
+        activate(tab, history: !restoring)
+    }
+
+    func activate(_ tab: WorkspaceDocument, history: Bool = true) {
+        dismissPicker()
+        guard tab !== active, let owner = tabs.first(where: { $0.contains(tab) }) else { return }
+        editor.commitTableCell()
+        rememberReadingLine(active)
+        if owner === companionTab { focus(owner.current) }
+        if tab !== active {
+            if history {
+                if let previous = visit(active) { self.history.back.append(previous) }
+                self.history.forward.removeAll()
+            }
+            activeTab = owner
+            owner.current = tab
+            updateBacklinks()
+        }
+        if isNote, let path { recordRecent(path) }
+    }
+
+    func split(_ tab: WorkspaceDocument, onRight: Bool, beside other: WorkspaceDocument? = nil) {
+        let partner: WorkspaceDocument?
+        if tab === active { partner = companion ?? tabs.last(where: { $0.current !== tab })?.current }
+        else if tab === companion { partner = active }
+        else { partner = other ?? (onRight ? left : right ?? active) }
+        guard let partner else { return }
+        if tab !== active && tab !== companion && partner === active {
+            // 分栏保留原侧历史，仅新开的另一侧从当前位置开始导航。
+            if let companion { focus(companion) }
+            else { otherHistory = history; history = History() }
+        }
+        activate(tab)
+        companionTab = tabs.first { $0.current === partner }
+        activeOnRight = onRight
+    }
+
+    func move(_ tab: WorkspaceTab, to destination: WorkspaceTab) {
+        guard let start = tabs.firstIndex(where: { $0 === tab }),
+              let end = tabs.firstIndex(where: { $0 === destination }), start != end, start > 0, end > 0 else { return }
+        tabs.remove(at: start)
+        tabs.insert(tab, at: end)
+    }
+
+    func unsplit() {
+        companion?.editor.commitTableCell()
+        if let companion { rememberReadingLine(companion) }
+        companionTab = nil
+        otherHistory = History()
+        activeOnRight = false
+    }
+
+    func close(_ tab: WorkspaceDocument, remember: Bool = true) {
+        guard let i = tabs.firstIndex(where: { $0.current === tab }), i > 0 else { return }
+        let group = tabs[i]
+        guard group.documents.allSatisfy({ canLeave($0) }) else { return }
+        if remember, let position = visit(tab) {
+            closedTabs.append(position)
+            if closedTabs.count > 10 { closedTabs.removeFirst() }
+        }
+        group.documents.forEach { rememberReadingLine($0) }
+        if tab === companion { unsplit() }
+        if tab === active {
+            if let companion { focus(companion); unsplit() }
+            else { activate(tabs[i - 1].current, history: false) }
+        }
+        tabs.removeAll { $0 === group }
+    }
+
+    func reopenTab() {
+        guard !composingText else { return }
+        while let position = closedTabs.popLast() {
+            guard let library = libraries.first(where: { position.path.hasPrefix($0.id + "/") }) else { continue }
+            let url = library.root.appendingPathComponent(String(position.path.dropFirst(library.id.count + 1)))
+            guard url.matchesResolvedPath, FileManager.default.fileExists(atPath: url.path) else { continue }
+            if let existing = matchingDocument(url, source: position.paperPath) {
+                activate(existing)
+                return
+            }
+            do {
+                let document = try loadDocument(url, in: library, source: position.paperPath, restoring: position)
+                tabs.append(WorkspaceTab(document))
+                activate(document)
+            } catch { message = error.localizedDescription }
+            return
+        }
+    }
+
+    func removeDocument(_ document: WorkspaceDocument) {
+        guard let owner = tabs.first(where: { $0.contains(document) }) else { return }
+        guard let other = owner.documents.first(where: { $0 !== document }) else { close(document, remember: false); return }
+        owner.documents.removeAll { $0 === document }
+        if owner.current === document { owner.current = other }
+    }
+
+    // 改名、另存或删除论文后，原来的草稿仍要能从标签栏打开。
+    func separateMovedDocuments() {
+        for tab in tabs where tab.documents.count > 1 {
+            let paper = paper(for: tab.current)
+            for document in tab.documents where document !== tab.current {
+                if let path = document.path, paper?.contains(path) == true { continue }
+                tab.documents.removeAll { $0 === document }
+                tabs.append(WorkspaceTab(document))
+            }
+        }
+    }
+
+    func openNote(_ url: URL) {
+        dismissPicker()
+        guard let destination = libraries.first(where: { url.path.hasPrefix($0.root.path + "/") }),
+              url.matchesResolvedPath else { message = Copy.openFailed; return }
+        do { _ = try show(url, in: destination, line: nil, restoring: nil) }
+        catch { message = error.localizedDescription }
+    }
+
+    func selectPart(_ path: String, in tab: WorkspaceTab) {
+        guard let paper = paper(for: tab.current), paper.contains(path) else { return }
+        activate(tab.current)
+        if let current = tab.documents.first(where: { $0.path == path }) {
+            activate(current)
+            return
+        }
+        // 分屏已打开目标时就地交换两份文档，避免切到另一栏或复制编辑器。
+        if let document = documents.first(where: { $0.path == path && self.paper(for: $0)?.path == paper.path }),
+           let other = tabs.first(where: { $0 !== tab && $0.contains(document) }) {
+            other.documents.removeAll { $0 === document }
+            if other.current === document {
+                document.editor.commitTableCell()
+                tab.documents.removeAll { $0 === tab.current }
+                other.documents.append(tab.current)
+                other.current = tab.current
+            }
+            tab.documents.append(document)
+            activate(document)
+        } else { open(path) }
+    }
+
+    func openBeside(_ target: String) {
+        open(target, beside: true)
+    }
+
+    func openBeside(_ url: URL) {
+        openFile(url, beside: true)
+    }
+
+    func openFile(_ url: URL?, beside: Bool = false) {
+        // 冷启动的全文索引可能还没完成，目录树里的笔记可以直接打开。
+        guard let url, let library,
+              url.path.hasPrefix(library.root.path + "/"), url.matchesResolvedPath else { return }
+        guard ["md", "pdf"].contains(url.pathExtension.lowercased()) else { return }
+        do { _ = try show(url, in: library, line: nil, restoring: nil, beside: beside) }
+        catch { message = error.localizedDescription }
+    }
+
+    func openAttachment(_ url: URL) {
+        guard url.pathExtension.lowercased() == "pdf" else {
+            if !NSWorkspace.shared.open(url) { message = "无法打开附件。" }
+            return
+        }
+        guard let library = libraries.first(where: { url.path.hasPrefix($0.root.path + "/") }) else { return }
+        let path = library.id + "/" + url.path.dropFirst(library.root.path.count + 1)
+        open(path, page: WikiLinks.pdfPage(in: url.absoluteString))
+    }
+
+    @discardableResult
+    func open(_ target: String, line: Int? = nil, page: Int? = nil, restoring position: Visit? = nil, beside: Bool = false) -> Bool {
+        do {
+            if target == path, let file, let library {
+                return try show(file, in: library, line: line, page: page, restoring: position, beside: beside)
+            }
+            guard let index else { message = "正在准备索引，请稍后再试。"; return false }
+            let url = try index.fileURL(for: target)
+            guard ["md", "pdf"].contains(url.pathExtension.lowercased()) else {
+                if !NSWorkspace.shared.open(url) { message = "无法打开附件。" }
+                return false
+            }
+            guard let destination = libraries.first(where: { target.hasPrefix($0.id + "/") }) else { return false }
+            return try show(url, in: destination, line: line, page: page, restoring: position, beside: beside)
+        } catch { message = error.localizedDescription; return false }
+    }
+
+    private func matchingDocument(_ url: URL, source sourcePath: String?) -> WorkspaceDocument? {
+        documents.first {
+            guard $0.file == url else { return false }
+            guard $0.pdf != nil else { return true }
+            // 共用 PDF 的各论文和独立打开的 PDF 应分别记页。
+            guard let path = $0.path else { return false }
+            return $0.paperPath == sourcePath || papers.lazy.filter { $0.pdfs.contains(path) }.prefix(2).count < 2
+        }
+    }
+
+    private func loadDocument(_ url: URL, in destination: FacetCore.Library, source sourcePath: String?,
+                              restoring position: Visit? = nil) throws -> WorkspaceDocument {
+        let tab = WorkspaceDocument()
+        tab.relocate(to: url, in: destination)
+        configure(tab)
+        tab.paperPath = sourcePath
+        if url.pathExtension.lowercased() == "pdf", let target = tab.path {
+            let shared = papers.lazy.filter { $0.pdfs.contains(target) }.prefix(2).count > 1
+            let key = shared ? sourcePath.map { target + "|" + $0 } ?? target : target
+            tab.page = max(1, position?.page ?? pdfPages[key] ?? 1)
+            try tab.loadPDF(url)
+        } else {
+            let data = try Data(contentsOf: url)
+            if !data.isEmpty {
+                switch defaults.string(forKey: DefaultsKey.noteMode) {
+                case "source": tab.setMode(.source)
+                case "preview": tab.setMode(.preview)
+                default: break
+                }
+            }
+            try load(data, into: tab, restoring: position)
+        }
+        return tab
+    }
+
+    func show(_ url: URL, in destination: FacetCore.Library, line: Int?, page: Int? = nil,
+              restoring position: Visit?, beside: Bool = false, createdIn paperTab: WorkspaceTab? = nil) throws -> Bool {
+        let target = destination.id + "/" + url.path.dropFirst(destination.root.path.count + 1)
+        let isPDF = url.pathExtension.lowercased() == "pdf"
+        let sourcePath: String?
+        if let paperTab { sourcePath = paper(for: paperTab.current)?.path }
+        else if let position { sourcePath = position.paperPath }
+        else if isPDF, let source = paper(for: active), source.pdfs.contains(target) { sourcePath = source.path }
+        else { sourcePath = nil }
+        let tab: WorkspaceDocument
+        if let existing = matchingDocument(url, source: sourcePath) {
+            tab = existing
+            if beside, let owner = tabs.first(where: { $0.contains(tab) }), owner.current !== tab {
+                owner.documents.removeAll { $0 === tab }
+                tabs.append(WorkspaceTab(tab))
+            }
+        } else {
+            tab = try loadDocument(url, in: destination, source: sourcePath)
+            if !beside, let owner = paperTab ?? paperTabForDocument(tab) {
+                owner.documents.append(tab)
+            } else {
+                tabs.append(WorkspaceTab(tab))
+            }
+        }
+        if tab === active, line != nil || page != nil, position == nil, let previous = visit(active) {
+            history.back.append(previous)
+            history.forward.removeAll()
+        }
+        if isPDF, let sourcePath { tab.paperPath = sourcePath }
+        if beside {
+            split(tab, onRight: true, beside: active)
+        } else {
+            showDocument(tab, restoring: position != nil)
+        }
+        message = nil
+        if let pdf = tab.pdf {
+            if let number = page ?? position?.page {
+                guard number > 0, number <= pdf.pageCount else {
+                    message = "页码超出范围，PDF 共 \(pdf.pageCount) 页。"
+                    return true
+                }
+                tab.page = number
+            }
+        } else {
+            if let position { restore(position, in: tab) }
+            if let line { editor.revealLine(line) }
+        }
+        return true
+    }
+
+    private func paperTabForDocument(_ document: WorkspaceDocument) -> WorkspaceTab? {
+        guard let paper = paper(for: document) else { return nil }
+        if self.paper(for: active)?.path == paper.path { return activeTab }
+        return tabs.first { self.paper(for: $0.current)?.path == paper.path }
+    }
+
+    func navigate(backwards: Bool) {
+        guard let target = backwards ? history.back.popLast() : history.forward.popLast() else { return }
+        dismissPicker()
+        let previous = visit(active)
+        guard open(target.path, restoring: target) else {
+            if backwards { history.back.append(target) } else { history.forward.append(target) }
+            return
+        }
+        guard let previous else { return }
+        if backwards { history.forward.append(previous) } else { history.back.append(previous) }
+    }
+
+    func restore(_ position: Visit, in tab: WorkspaceDocument) {
+        let editor = tab.editor
+        if position.propertiesFolded != editor.propertiesFolded, editor.state.doc.line(1).text == "---" {
+            editor.toggleFold(line: 1)
+        }
+        if (0...editor.state.doc.length).contains(position.caret) {
+            editor.textView.setSelectedRange(NSRange(location: position.caret, length: 0))
+        }
+        if let offset = position.offset, (0...editor.state.doc.length).contains(offset) {
+            editor.restoreScrollAnchor((offset, position.dy))
+        } else { editor.scrollView.contentView.scroll(to: .zero) }
+    }
+
+    func recordRecent(_ path: String) {
+        if recent.first != path {
+            recent.removeAll { $0 == path }
+            recent.insert(path, at: 0)
+            recent = Array(recent.prefix(12))
+            readingLines = readingLines.filter { recent.contains($0.key) }
+            defaults.set(recent, forKey: recentKey)
+        }
+    }
+}

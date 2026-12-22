@@ -8,6 +8,7 @@ struct CandidateSection: View {
     let change: (PlannedReading, PlannedReading.Action) -> Void
     @FocusState private var enteringTopic: Bool
     @State private var expanded = false
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let items = study.candidates
@@ -126,6 +127,11 @@ struct CandidateSection: View {
             Toggle(title, isOn: Binding(get: { selected }, set: { value in
                 if value { model.checkedCandidates.insert(item.id) } else { model.checkedCandidates.remove(item.id) }
             })).toggleStyle(.checkbox).labelsHidden()
+                .overlay {
+                    if scheme == .dark && !selected {
+                        RoundedRectangle(cornerRadius: 4).strokeBorder(.primary.opacity(0.55)).allowsHitTesting(false)
+                    }
+                }
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Button {
@@ -156,7 +162,8 @@ struct CandidateSection: View {
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(selected ? Color.accentColor.opacity(0.09) : Color.primary.opacity(0.035),
+        .background(selected ? Color.accentColor.opacity(scheme == .dark ? 0.22 : 0.09)
+                             : Color.primary.opacity(scheme == .dark ? 0.075 : 0.035),
                     in: RoundedRectangle(cornerRadius: 9))
     }
 

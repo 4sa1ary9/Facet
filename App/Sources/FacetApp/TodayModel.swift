@@ -65,6 +65,7 @@ final class TodayModel {
     var minutes: Int {
         didSet { defaults.set(minutes, forKey: "studyMinutes") }
     }
+    var review: ReviewSession?
     var materials: MaterialRequest?
     var relatedSource: StudyLink?
     private(set) var presets = [AgentPreset]()
@@ -241,6 +242,7 @@ extension TodayModel {
         handwritten = []
         guard let index = browser.index else { learning = nil; studyError = nil; return }
         refreshLearning(index)
+        checkReview(browser)
         do { handwritten = try index.handwritten(on: localDay(.now), local: true) }
         catch { browser.message = "手写计划读取失败。\(error.localizedDescription)" }
     }
@@ -290,7 +292,7 @@ extension TodayModel {
             }
         }
         guard let action = lastStudy, action.at != previous else {
-            browser.message = text
+            if !undoable || studyError != nil { browser.message = text }
             return nil
         }
         browser.notice = .init(text: text, action: ("撤销", { [weak self, weak browser] in
@@ -306,6 +308,7 @@ extension TodayModel {
             try index.workspace.undoStudy(action.at)
             lastStudy = nil
             refreshLearning(index)
+            restoreReview(afterUndo: action.at, browser: browser)
             guard let plan else { throw FacetError(studyError ?? "学习记录读取失败。") }
             try plan.writeSnapshots(action.days)
             candidateNotice = nil
@@ -336,6 +339,17 @@ extension TodayModel {
             if action == .revisit, let next = plan.items.first(where: { $0.path == item.path }) {
                 name = "安排在 \(next.day) 回访"
             }
+        }
+    }
+
+    func complete(_ task: StudyTask, browser: BrowserModel) {
+        let title = task.point?.title ?? browser.notes[task.path]?.title ?? task.path
+        updateStudy(browser, "完成 \(title)") { current in
+            guard let latest = current.today.first(where: { $0.matchesAssignment(task) }),
+                  latest.point?.due == nil else { throw FacetError("待办已变化，请重新确认。") }
+            let request = try current.material(task.path, finish: true, pointID: task.point?.id)
+            if request.needsConfirmation { materials = request }
+            else { try current.confirm(request, chosen: request.preselected) }
         }
     }
 

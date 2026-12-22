@@ -116,6 +116,152 @@ struct WorkspaceTests {
         #expect(await study.next() == true)
     }
 
+    @Test func focusedReviewKeepsItsQueueAndRestoresRevealedScoreOnUndo() async throws {
+        let fm = FileManager.default
+        let name = UUID().uuidString
+        let base = fm.temporaryDirectory.appendingPathComponent(name)
+        let root = base.appendingPathComponent("Knowledge")
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        try fm.createDirectory(at: root.appendingPathComponent("a/wiki"), withIntermediateDirectories: true)
+        let paths = ["a/wiki/甲.md", "a/wiki/乙.md", "a/wiki/丙.md", "a/wiki/丁.md"]
+        for path in paths {
+            try Data("# \(path)\n\n答案".utf8).write(to: root.appendingPathComponent(path))
+        }
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        let index = try #require(browser.index)
+        let model = TodayModel(root: root, defaults: defaults)
+        func press(_ key: String, code: UInt16 = 0, flags: NSEvent.ModifierFlags = []) throws {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: 0, context: nil, characters: key, charactersIgnoringModifiers: key,
+                isARepeat: false, keyCode: code))
+            #expect(model.handleReviewKey(event, flags: flags, browser: browser))
+        }
+        model.refreshStudy(browser)
+        #expect(!model.canStartReview)
+        // 取整秒。带小数的时间经 JSON 往返后可能略晚于原值，同一时刻重放会漏掉刚写入的事件。
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: .now))!
+        for path in paths {
+            let id = "a:" + path.dropFirst(2)
+            try Learning(index, at: yesterday).addToToday(id, at: yesterday)
+            try Learning(index, at: yesterday).finishDocument(path, status: .assigned(pointID: id), at: yesterday)
+        }
+        try Learning(index, preview: false).ignore("a:wiki/丁.md")
+        model.refreshStudy(browser)
+        #expect(model.canStartReview && model.learning?.reviews.isEmpty == true)
+        #expect(model.learning?.candidates.count == 4)
+        browser.open(paths[0])
+        model.startReview(browser)
+        #expect(browser.file == nil && model.review?.queue.count == 3)
+        #expect(model.learning?.candidates.map(\.id) == ["a:wiki/丁.md"])
+        try press("z", flags: .command)
+        #expect(model.review == nil && model.learning?.reviews.isEmpty == true)
+        model.startReview(browser)
+        let first = try #require(model.review?.current)
+        let added = try #require(model.lastStudy?.at)
+        try press("3")
+        #expect(model.lastStudy?.at == added && model.review?.position == 0)
+        try press(" ", code: 49)
+        try press(" ", code: 49)
+        #expect(model.lastStudy?.at == added)
+        #expect(model.review?.answer?.text == "答案")
+        try press("o")
+        #expect(browser.path == first.path)
+        browser.selectTab(number: 1)
+        #expect(browser.file == nil && model.review?.answer?.text == "答案")
+        try press("1")
+        #expect(model.review?.scores.first?.grade == .again && model.review?.answer == nil)
+        #expect(model.learning?.reviews.count == 2 && model.review?.queue.count == 3)
+        let undo = try #require(browser.notice?.action)
+        undo.perform()
+        #expect(model.review?.current?.id == first.id && model.review?.answer != nil)
+        #expect(model.review?.scores.isEmpty == true && model.learning?.reviews.count == 3)
+        try press("4")
+        try press("", code: 53)
+        #expect(model.review == nil)
+        model.startReview(browser)
+        #expect(model.review?.queue.count == 2 && model.review?.addedAt == nil)
+        #expect(model.learning?.completed(on: localDay(.now)) == [.point(first.id)])
+        let second = try #require(model.review?.current)
+        model.revealReview(browser)
+        try model.learning?.returnToCandidates(StudyTask(point: second))
+        model.gradeReview(.hard, browser: browser)
+        #expect(model.review?.position == 1 && model.review?.answer == nil)
+        #expect(model.review?.scores.isEmpty == true && browser.message?.contains("跳过") == true)
+        let last = try #require(model.review?.current)
+        model.revealReview(browser)
+        model.gradeReview(.good, browser: browser)
+        #expect(model.review?.current == nil && model.review?.scores.count == 1)
+        try press("z", flags: [.command, .option])
+        #expect(model.review?.current?.id == last.id && model.review?.answer != nil)
+        try fm.removeItem(at: root.appendingPathComponent(last.path))
+        model.gradeReview(.easy, browser: browser)
+        #expect(model.review?.current == nil && model.review?.scores.isEmpty == true)
+        #expect(model.learning?.completed(on: localDay(.now)) == [.point(first.id)])
+        #expect(model.canContinueReview)
+        try press("\r", code: 36)
+        #expect(model.review?.queue.map(\.id) == [second.id])
+        model.checkReview(browser, now: .now + 86400)
+        #expect(model.review == nil && browser.message?.contains("日期已更新") == true)
+        #expect([0, 1, 4, 30, 62].map(ReviewSessionView.interval) == ["明天", "明天", "4 天", "1 个月", "2 个月"])
+    }
+
+    @Test func circleCompletionWritesDefaultConfirmationAndPromptsForOtherPoints() async throws {
+        let fm = FileManager.default
+        let name = UUID().uuidString
+        let base = fm.temporaryDirectory.appendingPathComponent(name)
+        let root = base.appendingPathComponent("Knowledge")
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        try fm.createDirectory(at: root.appendingPathComponent("a/wiki"), withIntermediateDirectories: true)
+        try Data("# 甲".utf8).write(to: root.appendingPathComponent("a/wiki/甲.md"))
+        try Data("# 乙\n\n还有一道题 ^q-test".utf8).write(to: root.appendingPathComponent("a/wiki/乙.md"))
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        let model = TodayModel(root: root, defaults: defaults)
+        let path = "a/wiki/甲.md"
+        try model.updateStudy(browser.index) { try $0.offerReading(path) }
+        try model.updateStudy(browser.index) { try $0.generate(["a:wiki/甲.md"]) }
+        let task = try #require(model.learning?.today.first)
+        let folder = root.appendingPathComponent(".facet/log/" + localDay(.now).prefix(7))
+        let file = try #require(fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first)
+        func events() throws -> [NSDictionary] {
+            try Data(contentsOf: file).split(separator: 10).map { line in
+                var fields = try #require(JSONSerialization.jsonObject(with: Data(line)) as? [String: Any])
+                fields["at"] = nil
+                return fields as NSDictionary
+            }
+        }
+        let before = try events().count
+        model.complete(task, browser: browser)
+        let direct = try Array(events().dropFirst(before))
+        #expect(model.materials == nil && direct.count == 2)
+        #expect(model.learning?.completed(on: localDay(.now)) == [.point(task.id)])
+        model.undoStudy(browser)
+        #expect(model.learning?.today.map(\.id) == [task.id])
+        let offset = try events().count
+        model.presentMaterial(path, browser: browser, finish: true, pointID: task.id)
+        let request = try #require(model.materials)
+        try model.updateStudy(browser.index) { try $0.confirm(request, chosen: request.preselected) }
+        #expect(try Array(events().dropFirst(offset)) == direct)
+        model.materials = nil
+        try model.updateStudy(browser.index) { try $0.addToToday("a:wiki/乙.md") }
+        let other = try #require(model.learning?.today.first)
+        let saved = try events()
+        model.complete(other, browser: browser)
+        #expect(model.materials?.needsConfirmation == true && model.materials?.preselected == [other.id])
+        #expect(try events() == saved)
+    }
+
     @Test func studyWritesRequireFreshStateAndReflectSavedEventsAfterSnapshotFailure() async throws {
         let fm = FileManager.default
         let name = UUID().uuidString

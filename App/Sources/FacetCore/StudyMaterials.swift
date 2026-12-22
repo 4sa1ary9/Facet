@@ -12,6 +12,9 @@ package struct MaterialRequest: Identifiable, Sendable {
     let target: String
     let task: StudyTask?
     package let preselected: Set<String>
+    package var needsConfirmation: Bool {
+        !suggested.subtracting(separate).subtracting(preselected).isEmpty
+    }
 }
 
 extension Learning {
@@ -60,7 +63,7 @@ extension Learning {
     package func nextDocument(after path: String) -> StudyLink? {
         let target = plan.canonical(path)
         let tasks = today.filter { $0.point?.block == nil && plan.canonical($0.path) != target }
-        for stage in StudyTask.Stage.allCases {
+        for stage in [StudyTask.Stage.fresh, .review, .ongoing] {
             if let next = tasks.first(where: { $0.stage(in: plan) == stage }) {
                 return link(next.path, point: next.point, status: "今日待办")
             }
@@ -108,7 +111,12 @@ extension Learning {
         let preselected = finish && pointID == nil
             ? initial.filter { points[$0]?.path == target && points[$0]?.block == nil }
             : initial
-        let suggested = finish ? initial : initial.union(directLinks(link(target)).compactMap(\.pointID))
+        var suggested = finish ? initial : initial.union(directLinks(link(target)).compactMap(\.pointID))
+        if finish {
+            suggested.formUnion(points.values.lazy.filter {
+                $0.due == nil && ($0.path == target || $0.pins.contains(path))
+            }.map(\.id))
+        }
         return MaterialRequest(id: path, finish: finish, canRecordTime: finish && canRecordTime(target, pointID: pointID),
                                initial: initial, suggested: suggested,
                                separate: finish ? independentTasks(target, pointID: pointID) : [], pointID: pointID,

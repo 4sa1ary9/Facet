@@ -16,7 +16,7 @@ private enum SettingsPage: String, CaseIterable {
     var info: (section: SettingsSection, symbol: String, subtitle: String, keywords: String) {
         switch self {
         case .startup: (.general, "power", "登录时打开、启动页面、日程和最近打开的笔记", "开机自启 上次打开的标签页 控制台 显示日程和提醒事项 日历")
-        case .shortcuts: (.general, "keyboard", "按命令或按键查找默认快捷键", "键盘 快速打开 搜索 查找 大纲 反向链接 标签页 保存 前进 后退 放大 缩小 分屏 控制台 侧栏 Agent 处理投递 撤销学习操作")
+        case .shortcuts: (.general, "keyboard", "按命令或按键查找默认快捷键", "键盘 快速打开 搜索 查找 大纲 反向链接 标签页 保存 前进 后退 放大 缩小 分屏 控制台 侧栏 Agent 处理投递 开始复习 撤销学习操作")
         case .about: (.general, "info.circle", "版本、应用位置和本机数据", "工作区 应用数据")
         case .theme: (.appearance, "circle.lefthalf.filled", "界面模式、浅色主题和深色主题", "跟随系统 配色")
         case .fonts: (.appearance, "textformat.size", "界面、正文和代码的字体与大小", "界面字体 正文字体 代码字体 等宽字体 界面字号 正文字号 font")
@@ -373,6 +373,8 @@ private struct ShortcutSettings: View {
         ("Agent 侧栏", "⌥⌘A"), ("右侧控制台", "⌃⇧D"), ("左右分屏或合并分屏", "⌘\\"),
         ("阅读", "⌃⌘1"), ("实时", "⌃⌘2"), ("源码", "⌃⌘3"),
         ("放大文字", "⌘="), ("缩小文字", "⌘-"), ("恢复默认字号", "⌘0"),
+        ("开始复习", "⌃⇧R"), ("复习时显示学习重点", "空格"), ("复习评分", "1–4"),
+        ("复习时打开笔记", "O"), ("撤销上一次复习评分", "⌘Z"), ("退出复习", "Esc"), ("继续下一批复习", "↩"),
         ("撤销学习操作", "⌥⌘Z"), ("处理投递", "⌘R"), ("设置", "⌘,")
     ]
 

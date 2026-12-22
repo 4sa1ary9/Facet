@@ -7,9 +7,9 @@ package enum StudyArea: String, CaseIterable {
 
 package struct StudyTask: Identifiable, Sendable {
     package enum Stage: String, CaseIterable, Sendable {
-        case fresh = "新"
-        case review = "复习"
         case ongoing = "继续"
+        case review = "复习"
+        case fresh = "新内容"
     }
 
     package let path: String
@@ -35,7 +35,7 @@ package struct StudyTask: Identifiable, Sendable {
     package var id: String { point?.id ?? Self.readingID(path) }
     package static func readingID(_ path: String) -> String { "reading/" + path }
 
-    func matchesAssignment(_ other: StudyTask) -> Bool {
+    package func matchesAssignment(_ other: StudyTask) -> Bool {
         id == other.id && path == other.path && article?.at == other.article?.at && point?.task?.at == other.point?.task?.at
     }
 
@@ -298,6 +298,10 @@ extension Learning {
         }
 
         candidates = candidates.filter(\.recommended) + candidates.filter { !$0.recommended }
+    }
+
+    package var recommendedReviews: [StudyTask] {
+        candidates.filter { $0.recommended && $0.point?.due != nil }
     }
 
     package func generate(_ ids: Set<String>, at: Date = .now) throws {

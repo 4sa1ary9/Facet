@@ -88,6 +88,9 @@ private struct WorkspaceCommands: Commands {
             }
         }
         CommandMenu("学习") {
+            Button("开始复习") { if let model { today.startReview(model) } }
+                .keyboardShortcut("r", modifiers: [.control, .shift])
+                .disabled(model == nil || !today.canStartReview)
             Button("撤销学习操作") { if let model { today.undoStudy(model) } }
                 .keyboardShortcut("z", modifiers: [.option, .command])
                 .disabled(model == nil || today.lastStudy == nil)

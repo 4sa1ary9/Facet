@@ -8,6 +8,63 @@ private let note = "agent/wiki/工具.md"
 
 @Suite(.serialized)
 struct LearningTests {
+    @Test func overviewCountsMergedHistoryAndNaturalDaysAcrossMonths() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let empty = try Learning(index, at: start).overview()
+            #expect(empty.recentDays == 0 && empty.days.allSatisfy { $0.count == 0 })
+            #expect(empty.overdue == 0 && empty.due.map(\.count) == Array(repeating: 0, count: 7))
+            #expect((0...7).map { Learning.Day(date: start, count: $0).level } == [0, 1, 2, 2, 3, 3, 4, 4])
+
+            let today = start + 2 * 86400
+            let ids = try Learning(index, at: start).points.keys.filter { $0 != model }.sorted()
+            try #require(ids.count >= 2)
+            let day = localDay(today)
+            let article = PlannedReading(at: today, path: "llm/wiki/模型 A.md", day: day, reason: "", action: .done)
+            let missing = PlannedReading(at: today, path: "llm/wiki/失效.md", day: day, reason: "", action: .done)
+            try index.workspace.appendLog([
+                PointEvent(type: .learn, at: today - 7 * 86400, id: "更早"),
+                PointEvent(type: .learn, at: start, id: ids[0]),
+                PointEvent(type: .learn, at: start + 86400, id: ids[1])
+            ])
+            try index.workspace.appendLog([article, missing, missing,
+                PointEvent(type: .learn, at: today, id: model),
+                PointEvent(type: .learn, at: today, id: model),
+                PointEvent(type: .learn, at: today, id: "缺失的知识点")
+            ])
+            let study = try Learning(index, at: today, preview: false)
+            var calendar = Calendar.current
+            calendar.firstWeekday = 2
+            let data = study.overview(calendar: calendar)
+            #expect(calendar.component(.weekday, from: data.days[0].date) == 2)
+            #expect(data.days.last?.id == "2027-01-01")
+            #expect(data.days.suffix(3).map(\.count) == [1, 1, 3] && data.recentDays == 3)
+            #expect(Set(study.completed(on: day)) == [.reading(missing.path), .point(model), .point("缺失的知识点")])
+            #expect(data.overdue == 1 && data.due.map(\.count) == [2, 1, 0, 0, 0, 0, 0])
+            #expect(data.due.last?.id == "2027-01-07")
+            #expect(try Learning(index, at: start).overview().due[2].id == "2027-01-01")
+        }
+    }
+
+    @Test(arguments: Learning.Grade.allCases)
+    func nextReviewAgreesWithRecordedGrade(_ grade: Learning.Grade) throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            try Learning(index, at: start).learn([model], at: start)
+            for (offset, rating) in [(1, Learning.Grade.again), (2, grade)] {
+                let at = start + Double(offset) * 86400
+                try Learning(index, at: at).generate([model], at: at)
+                let study = try Learning(index, at: at)
+                let preview = study.nextReview(model, grade: rating, at: at + 1)
+                try study.rate(model, grade: rating, at: at + 1)
+                let actual = try Learning(index, at: at + 2).points[model]?.due
+                #expect(actual == preview.due && preview.days >= 1)
+                #expect(localDay(Calendar.current.date(byAdding: .day, value: preview.days, to: at)!) == actual)
+                if rating == .again { #expect(preview.days == 1) }
+            }
+        }
+    }
+
     @Test func undoRestoresTaskBudgetAndDueDateBeforeRelearning() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)

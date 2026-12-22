@@ -50,6 +50,8 @@ package struct StudyPoint: Identifiable, Sendable {
 package struct Learning: Sendable {
     let index: Index
     package let day: String
+    let date: Date
+    private var ratings = [String: [(Date, Grade)]]()
     package let budget: Int
     package private(set) var points = [String: StudyPoint]()
     package private(set) var conflicts = [String: Set<String>]()
@@ -97,6 +99,7 @@ package struct Learning: Sendable {
 
     package init(_ index: Index, at: Date = .now, minutes: Int = defaultMinutes, preview: Bool = true) throws {
         self.index = index
+        date = at
         let log = try WorkspaceLog(index.workspace, for: .study, through: at)
         var plan = ReadingPlan(index, events: log.reading)
         plan.matchNewNotes(at: at)
@@ -143,7 +146,6 @@ package struct Learning: Sendable {
     private mutating func restore(_ log: [PointEvent], through at: Date) -> Set<String> {
         var used = Set<String>()
         var samples = [String: (path: String, at: Date, minutes: Int)]()
-        var reviews = [String: [(Date, Grade)]]()
         var last = [String: Date]()
         var charged = [String: Int]()
         let since = localDay(Calendar.current.date(byAdding: .day, value: -6, to: at)!)
@@ -186,17 +188,16 @@ package struct Learning: Sendable {
                 points[id]?.suggestion = nil
                 last[id] = event.at
                 if let rating = event.rating {
-                    if let previous = reviews[id]?.last, localDay(previous.0) == date { reviews[id]?.removeLast() }
-                    reviews[id, default: []].append((event.at, rating))
+                    if let previous = ratings[id]?.last, localDay(previous.0) == date { ratings[id]?.removeLast() }
+                    ratings[id, default: []].append((event.at, rating))
                 }
             case .move, .relate, .separate: continue
             }
         }
         for (id, date) in last {
-            let tomorrow = localDay(Calendar.current.date(byAdding: .day, value: 1, to: date)!)
-            let ratings = reviews[id] ?? []
-            points[id]?.due = max(tomorrow, replay(ratings).map { localDay($0.due) } ?? tomorrow)
-            points[id]?.forgot = ratings.last?.1 == .again
+            let grades = ratings[id] ?? []
+            points[id]?.due = localDay(Self.due(after: date, grades: grades))
+            points[id]?.forgot = grades.last?.1 == .again
         }
         for item in plan.readingSessions {
             let date = localDay(item.at)
@@ -238,6 +239,23 @@ package struct Learning: Sendable {
         return kind == .paper ? min(kind.rawValue, max(5, budget)) : kind.rawValue
     }
 
+    package func containsReview(_ point: StudyPoint) -> Bool {
+        reviews.contains {
+            $0.title == point.title && $0.due == point.due &&
+                StudyTask(point: $0).matchesAssignment(StudyTask(point: point))
+        }
+    }
+
+    package func nextReview(_ id: String, grade: Grade, at: Date) -> (due: String, days: Int) {
+        var grades = ratings[id] ?? []
+        if let previous = grades.last, localDay(previous.0) == localDay(at) { grades.removeLast() }
+        grades.append((at, grade))
+        let due = Self.due(after: at, grades: grades)
+        let calendar = Calendar.current
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: at), to: calendar.startOfDay(for: due)).day!
+        return (localDay(due), days)
+    }
+
     package func rate(_ id: String, grade: Grade, at: Date = .now) throws {
         guard day == localDay(at), let item = selected.first(where: { $0.id == id }), item.due != nil
         else { throw FacetError.denied }
@@ -257,11 +275,21 @@ package struct Learning: Sendable {
 }
 
 extension Index {
-    package func excerpt(_ task: StudyTask, readingLine: Int?) throws -> (path: String, line: Int?, text: String) {
+    // 文件监听可能尚未更新索引，不能把旧卡片的评分写到已替换的题目上。
+    package func checkReviewSource(_ point: StudyPoint) throws {
+        let doc = try document(point.path)
+        let source = try String(contentsOf: doc.url, encoding: .utf8)
+        let note = Markdown(source, filename: doc.url.deletingPathExtension().lastPathComponent).note
+        guard note.id == doc.note.id, note.cards(in: doc.library, relative: doc.relative).contains(where: {
+            doc.cardID($0) == point.id && $0.title == point.title
+        }) else { throw FacetError("知识点已变化。") }
+    }
+
+    package func excerpt(_ task: StudyTask, readingLine: Int?) throws -> (path: String, line: Int?, text: String, truncated: Bool) {
         let summaries = ["TL;DR", "摘要", "核心理解", "概述", "Abstract"]
         let source: (path: String, line: Int?, text: String)
         if let point = task.point {
-            source = try excerpt(point)
+            source = try excerpt(point, limit: nil)
         } else {
             let note = try document(task.path).note
             let section = readingLine.flatMap { note.heading(at: $0) } ?? note.headings.first {
@@ -276,14 +304,14 @@ extension Index {
             body = body.dropFirst()
         }
         let text = body.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        return (source.path, source.line, String(text.prefix(600)))
+        return (source.path, source.line, String(text.prefix(600)), !text.dropFirst(600).isEmpty)
     }
 
     package func coreText(_ point: StudyPoint) throws -> String {
         try excerpt(point, followAnswer: false).text
     }
 
-    package func excerpt(_ point: StudyPoint, followAnswer: Bool = true) throws -> (path: String, line: Int?, text: String) {
+    package func excerpt(_ point: StudyPoint, followAnswer: Bool = true, limit: Int? = 600) throws -> (path: String, line: Int?, text: String) {
         let doc = try document(point.path)
         if followAnswer, let id = point.block, id.hasPrefix("q-"), let block = doc.note.blocks.first(where: { $0.id == id }) {
             for link in doc.note.links where (block.line..<block.end).contains(link.line) {
@@ -293,11 +321,11 @@ extension Index {
                 let anchor = target.anchor?.hasPrefix("^") == true ? target.anchor : nil
                 guard anchor != nil || note.headings.contains(where: { $0.line == line }) else { continue }
                 let page = try read(path, line: anchor == nil ? line : nil, block: anchor)
-                return (path, line, String(page.markdown.prefix(600)))
+                return (path, line, String(page.markdown.prefix(limit ?? .max)))
             }
         }
         let heading = point.back.flatMap { name in doc.note.headings.first { $0.path.last == name } }
         let text = try read(point.path, line: heading?.line, block: point.block).markdown
-        return (point.path, point.answerLine ?? heading?.line ?? point.line, String(text.prefix(600)))
+        return (point.path, point.answerLine ?? heading?.line ?? point.line, String(text.prefix(limit ?? .max)))
     }
 }

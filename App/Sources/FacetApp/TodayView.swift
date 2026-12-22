@@ -22,6 +22,8 @@ struct TodayView: View {
     let model: TodayModel
     let browser: BrowserModel
     var showingAgent = false
+    var sidePanel = false
+    @State private var recentExpanded = true
     @State private var now = Date()
     @AppStorage(DefaultsKey.showAgenda) private var showAgenda = true
     @AppStorage(DefaultsKey.recentCount) private var recentCount = 5
@@ -29,38 +31,13 @@ struct TodayView: View {
     @FocusState private var selection: String?
     @State private var decision: Record?
 
-
     var body: some View {
-        let sections = groups()
         VStack(spacing: 0) {
-            header.workspaceHeader()
-            GeometryReader { proxy in
-                let showSidebar = showAgenda || !sections.isEmpty || (recentCount > 0 && !browser.recent.isEmpty)
-                let wide = proxy.size.width >= 850 && showSidebar
-                HStack(alignment: .top, spacing: 0) {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            if !showingAgent && !model.recommending && (model.busy || model.pending != nil || model.selectionMessage != nil || model.quickReply != nil || !model.conversation.isEmpty) {
-                                AgentResult(model: model, browser: browser, compact: true).dashboardCard()
-                            }
-                            if browser.refreshing && browser.revision == 0 {
-                                ProgressView("正在索引工作区…")
-                                    .frame(maxWidth: .infinity, minHeight: 160)
-                            } else {
-                                ReadingSection(model: model, browser: browser, now: now)
-                            }
-                            if !wide { sidebar(sections) }
-                        }
-                        .padding(16).padding(.trailing, wide ? -8 : 0)
-                    }
-                    if wide {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 14) { sidebar(sections) }
-                                .padding(16).padding(.leading, -8)
-                        }.frame(width: min(376, proxy.size.width * 0.35))
-                    }
-                }
-                .background(.primary.opacity(0.035))
+            if !sidePanel, let session = model.review {
+                ReviewSessionView(session: session, model: model, browser: browser)
+            } else {
+                header.workspaceHeader()
+                dashboard
             }
         }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now = $0 }
@@ -70,6 +47,42 @@ struct TodayView: View {
         .frame(minWidth: 370, minHeight: 350)
         .sheet(isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })) {
             if let decision { DecisionView(record: decision, model: model) }
+        }
+    }
+
+    private var dashboard: some View {
+        let sections = groups()
+        return GeometryReader { proxy in
+            let showSidebar = showAgenda || !sections.isEmpty || (recentCount > 0 && !browser.recent.isEmpty)
+            let width = min(1260, proxy.size.width)
+            let wide = !sidePanel && browser.companion == nil && width >= 850 && showSidebar
+            let secondary = wide ? min(400, width * 0.35) : 0
+            let primary = min(860, width - secondary)
+            HStack(alignment: .top, spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if !showingAgent && !model.recommending && (model.busy || model.pending != nil || model.selectionMessage != nil || model.quickReply != nil || !model.conversation.isEmpty) {
+                            AgentResult(model: model, browser: browser, compact: true).dashboardCard()
+                        }
+                        if browser.refreshing && browser.revision == 0 {
+                            ProgressView("正在索引工作区…")
+                                .frame(maxWidth: .infinity, minHeight: 160)
+                        } else {
+                            ReadingSection(model: model, browser: browser, now: now, compact: sidePanel || primary - (wide ? 24 : 32) < 520)
+                        }
+                        if !wide { sidebar(sections) }
+                    }
+                    .padding(16).padding(.trailing, wide ? -8 : 0)
+                }.frame(width: primary)
+                if wide {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) { sidebar(sections) }
+                            .padding(16).padding(.leading, -8)
+                    }.frame(width: secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(.primary.opacity(0.035))
         }
     }
 
@@ -127,7 +140,7 @@ struct TodayView: View {
         }
         let recent = browser.recent.compactMap { browser.notes[$0] }.prefix(max(0, recentCount))
         if !recent.isEmpty {
-            DisclosureGroup("最近打开") {
+            DisclosureGroup("最近打开", isExpanded: $recentExpanded) {
                 ForEach(recent, id: \.path) { item in
                     Button { browser.resume(item.path) } label: {
                         HStack(spacing: 12) {

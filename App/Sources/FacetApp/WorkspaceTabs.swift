@@ -249,7 +249,7 @@ extension WorkspaceView {
             if model.companion != nil, tab === model.active { Rectangle().fill(.tint).frame(height: 2) }
         }
         .background {
-            PaneFocus(model: model, tab: tab, panel: panelAnchor, paper: paperAnchor)
+            PaneFocus(model: model, today: today, tab: tab, panel: panelAnchor, paper: paperAnchor)
                 .padding(.leading, model.showsSidebar && tab === model.left ? sidebarResizeInset : 0)
         }
         .id(tab.id)
@@ -263,6 +263,7 @@ extension WorkspaceView {
 // NSTextView 和表格会自己处理鼠标事件，在控件接收点击前选中对应的分栏。
 private struct PaneFocus: NSViewRepresentable {
     let model: BrowserModel
+    let today: TodayModel
     let tab: WorkspaceDocument
     let panel, paper: WorkspaceAnchor
 
@@ -275,6 +276,9 @@ private struct PaneFocus: NSViewRepresentable {
                 guard tab === model.active, window.isKeyWindow, window.attachedSheet == nil,
                       !model.composingText else { return event }
                 let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+                if tab.file == nil, today.review != nil, model.picker == nil,
+                   (window.firstResponder as? NSTextView)?.isEditable != true,
+                   today.handleReviewKey(event, flags: flags, browser: model) { return nil }
                 if flags == .command, let key = event.charactersIgnoringModifiers {
                     if key == "w" { model.closeCurrent(); return nil }
                     if let number = Int(key), (1...9).contains(number) {

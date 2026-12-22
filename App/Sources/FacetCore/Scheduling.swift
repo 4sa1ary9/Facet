@@ -3,6 +3,12 @@ package import FSRS
 
 extension Learning {
     package typealias Grade = Rating
+
+    static func due(after date: Date, grades: [(Date, Grade)]) -> Date {
+        let calendar = Calendar.current
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: date))!
+        return max(tomorrow, replay(grades)?.due ?? tomorrow)
+    }
 }
 
 func replay(_ reviews: [(date: Date, rating: Rating)]) -> Card? {

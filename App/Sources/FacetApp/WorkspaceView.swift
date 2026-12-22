@@ -103,7 +103,7 @@ struct WorkspaceView: View {
                     switch panel {
                     case .agent:
                         AgentSidebar(model: today, browser: model, composing: $composing)
-                    case .dashboard: TodayView(model: today, browser: model)
+                    case .dashboard: TodayView(model: today, browser: model, sidePanel: true)
                     }
                 }.disabled(model.picker != nil))
                 .frame(width: rightPanelWidth)

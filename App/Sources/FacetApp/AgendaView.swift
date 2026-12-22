@@ -13,11 +13,18 @@ struct AgendaView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if let agenda {
-                if agenda.reminderAccess == .fullAccess { tasks }
-                else { access(.reminder, agenda.reminderAccess) }
-                Divider()
-                if agenda.eventAccess == .fullAccess { schedule(agenda.events) }
-                else { access(.event, agenda.eventAccess) }
+                if agenda.reminderAccess != .fullAccess && agenda.eventAccess != .fullAccess {
+                    DisclosureGroup("连接提醒事项与日历") {
+                        access(.reminder, agenda.reminderAccess)
+                        access(.event, agenda.eventAccess)
+                    }
+                } else {
+                    if agenda.reminderAccess == .fullAccess { tasks }
+                    else { access(.reminder, agenda.reminderAccess) }
+                    Divider()
+                    if agenda.eventAccess == .fullAccess { schedule(agenda.events) }
+                    else { access(.event, agenda.eventAccess) }
+                }
             }
             if let error {
                 Button(error + "  ·  重试") { self.error = nil; refresh() }.buttonStyle(.borderless)

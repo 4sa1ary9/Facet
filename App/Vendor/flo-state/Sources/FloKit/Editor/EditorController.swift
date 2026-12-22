@@ -299,12 +299,19 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         if textView.textContainer?.size != size { textView.textContainer?.size = size }
         if widthChanged { scheduleFullLayout() }
         if applier.columnWidth != textW {
+            let narrower = min(applier.columnWidth, textW)
             applier.columnWidth = textW
-            // 表格的换行和行高也随正文宽度变化，只重排承载这些组件的行。
+            // 表格的换行和行高、超宽公式的缩放也随正文宽度变化，只重排承载这些组件的行。
             if let plan {
                 for widget in plan.widgets {
                     switch widget.kind {
                     case .table, .image, .wikiLink(_, true):
+                        forceLines.insert(state.doc.lineAt(widget.from).number - 1)
+                    case .math(_, false):
+                        // 不到半列的公式总能放下，不必重排。
+                        guard let storage = textView.textStorage, widget.from < storage.length,
+                              let box = storage.attribute(.floWidget, at: widget.from, effectiveRange: nil) as? WidgetBox,
+                              box.width > narrower / 2 else { continue }
                         forceLines.insert(state.doc.lineAt(widget.from).number - 1)
                     default: break
                     }
@@ -872,6 +879,13 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         let f = FloLayoutFragment(textElement: textElement, range: textElement.elementRange)
         f.editor = self
         return f
+    }
+
+    public func textLayoutManager(_ textLayoutManager: NSTextLayoutManager, shouldBreakLineBefore location: NSTextLocation,
+                                  hyphenating: Bool) -> Bool {
+        let i = contentStorage.offset(from: contentStorage.documentRange.location, to: location)
+        guard let storage = textView.textStorage, i < storage.length else { return true }
+        return storage.attribute(.floNoBreak, at: i, effectiveRange: nil) == nil
     }
 }
 

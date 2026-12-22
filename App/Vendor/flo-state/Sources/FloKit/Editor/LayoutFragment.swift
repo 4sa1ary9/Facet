@@ -314,7 +314,8 @@ final class FloLayoutFragment: NSTextLayoutFragment {
     func charOrigin(_ index: Int, origin: CGPoint) -> CharPos? {
         for lf in textLineFragments {
             let r = lf.characterRange
-            if index >= r.location && index <= r.location + r.length {
+            // 软换行处的位置同时是上一行末和下一行首，字符本身在下一行。
+            if index >= r.location && (index < NSMaxRange(r) || index == NSMaxRange(r) && lf === textLineFragments.last) {
                 let p = lf.locationForCharacter(at: index)
                 return CharPos(x: origin.x + lf.typographicBounds.minX + p.x,
                                lineTop: origin.y + lf.typographicBounds.minY,

@@ -16,6 +16,8 @@ extension NSAttributedString.Key {
     static let floGlyphShift = NSAttributedString.Key("flo.glyphShift")
     /// On a foldable heading line: NSNumber(bool) = currently folded.
     static let floFoldToggle = NSAttributedString.Key("flo.foldToggle")
+    /// No soft wrap before this char (hidden source of a rendered inline formula).
+    static let floNoBreak = NSAttributedString.Key("flo.noBreak")
 }
 
 final class WidgetBox: NSObject {
@@ -361,12 +363,18 @@ final class AttributeApplier {
                 storage.addAttribute(.floWidget, value: box, range: NSRange(location: pos, length: 1))
             case .math(_, let display) where w.to > w.from:
                 guard let key = mathKey(w, plan: plan, index: index),
-                      let r = MainActor.assumeIsolated({ MathRenderer.shared.result(key) }) else { continue }
+                      var r = MainActor.assumeIsolated({ MathRenderer.shared.result(key) }) else { continue }
+                if !display {
+                    // 与下面的段落缩进一致。隐藏的源码也占极小宽度，一并扣除，超宽公式才能和它留在同一行。
+                    let indent = CGFloat(ls.paddingLeftCh) * ch + quoteIndent + (ls.callout == nil ? 0 : 34)
+                    r = r.fitting(columnWidth - theme.spaceWidth - indent - hiddenFont.pointSize * CGFloat(w.to - w.from))
+                }
                 let box = WidgetBox(w, width: r.width)
                 box.math = r
                 if display { mathDisplay = box } else {
                     mathInline.append(box)
                     storage.addAttribute(.kern, value: r.width, range: NSRange(location: w.from, length: 1))
+                    storage.addAttribute(.floNoBreak, value: true, range: NSRange(location: w.from + 1, length: min(w.to, end) - w.from - 1))
                 }
                 storage.addAttribute(.floWidget, value: box, range: NSRange(location: w.from, length: 1))
             case .htmlBlock(let src) where w.to > w.from:

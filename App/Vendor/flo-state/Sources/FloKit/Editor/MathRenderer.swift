@@ -38,6 +38,13 @@ final class MathRenderer: NSObject, WKNavigationDelegate {
         init(image: NSImage, width: CGFloat, lineHeight: CGFloat, baseline: CGFloat, pad: CGFloat) {
             self.image = image; self.width = width; self.lineHeight = lineHeight; self.baseline = baseline; self.pad = pad
         }
+
+        /// Shrunk to `available` when the formula is wider than a whole line.
+        func fitting(_ available: CGFloat) -> Result {
+            guard width > available, available > 0 else { return self }
+            let k = available / width
+            return Result(image: image, width: available, lineHeight: lineHeight * k, baseline: baseline * k, pad: pad * k)
+        }
     }
 
     static let pad: CGFloat = 12
@@ -174,6 +181,8 @@ final class MathRenderer: NSObject, WKNavigationDelegate {
                 let rect = key.display
                     ? CGRect(x: 0, y: 0, width: width, height: lh)
                     : CGRect(x: left - pad, y: -pad, width: w + 2 * pad, height: lh + 2 * pad)
+                // 截图只含视图内的部分，超宽公式先把视图撑开，排版宽度由页面里的容器决定，不受影响。
+                if rect.maxX + pad > web.frame.width { web.setFrameSize(NSSize(width: rect.maxX + pad, height: web.frame.height)) }
                 // shift the page so the padded rect is inside the view
                 web.evaluateJavaScript("document.body.style.transform = 'translate(\(pad)px, \(pad)px)'; 0") { _, _ in
                     MainActor.assumeIsolated {

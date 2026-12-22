@@ -242,6 +242,85 @@ struct WorkspaceTests {
         #expect(document.editor.text == text)
     }
 
+    @Test func inlineMathWrapsWholeInsideTheColumn() async throws {
+        let document = WorkspaceDocument()
+        let editor = document.editor
+        let view = editor.textView
+        let sum = (1...40).map { "x_{\($0)}" }.joined(separator: "+")
+        let formulas = [#"$T \in \{1, 2, 5, 10\}$"#, "$O(T)$", "$\\underbrace{\(sum)}$"]
+        let text = "- Hinton 的语音实验取较低的权重，在 \(formulas[0]) 中实测最好，误差降到约 \(formulas[1])，沿用的是同一思路。\n\n> 前文 \(formulas[2]) 后文"
+        let ranges = formulas.map { (text as NSString).range(of: $0) }
+        editor.scrollView.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
+        editor.load(text)
+        let storage = try #require(view.textStorage)
+        let layout = try #require(view.textLayoutManager)
+        let content = try #require(layout.textContentManager)
+        var wrapped = Set<Int>()
+        for size in [16, 21] {
+            var style = ReadingStyle()
+            style.size = size
+            style.apply(to: editor, theme: .oneLight)
+            func rendered() -> Bool { ranges.allSatisfy { storage.attribute(.kern, at: $0.location, effectiveRange: nil) != nil } }
+            for _ in 0..<200 where !rendered() { try await Task.sleep(for: .milliseconds(50)) }
+            try #require(rendered())
+            for live in [true, false] {
+                document.setMode(live ? .live : .preview)
+                for width in [444.0, 492, 564, 756, 900] {
+                    try await Task.sleep(for: .milliseconds(10))  // 其他测试也在主线程上计时，不能一直占着。
+                    editor.scrollView.frame.size.width = width
+                    editor.layoutColumn()
+                    editor.ensureFullLayout()
+                    let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                    view.cacheDisplay(in: view.bounds, to: bitmap)
+                    let pixels = try #require(bitmap.bitmapData)
+                    let alpha = bitmap.bitmapFormat.contains(.alphaFirst) ? 0 : 3
+                    let scale = CGFloat(bitmap.pixelsWide) / view.bounds.width
+                    /// 一行里实际画出的左右边界。
+                    func ink(_ rect: CGRect) -> (CGFloat, CGFloat)? {
+                        let rows = Int(rect.minY * scale)..<min(bitmap.pixelsHigh, Int(rect.maxY * scale))
+                        func drawn(_ x: Int) -> Bool { rows.contains { pixels[$0 * bitmap.bytesPerRow + x * 4 + alpha] > 80 } }
+                        let columns = 0..<bitmap.pixelsWide
+                        guard let first = columns.first(where: drawn), let last = columns.last(where: drawn) else { return nil }
+                        return (CGFloat(first) / scale, CGFloat(last) / scale)
+                    }
+                    let origin = view.textContainerOrigin
+                    let right = origin.x + (view.textContainer?.size.width ?? 0)
+                    layout.enumerateTextLayoutFragments(from: layout.documentRange.location, options: [.ensuresLayout]) { fragment in
+                        let start = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
+                        let quoted = start > 0
+                        for (index, line) in fragment.textLineFragments.enumerated() {
+                            let range = NSRange(location: start + line.characterRange.location, length: line.characterRange.length)
+                            let label = "\(size) · \(document.mode) · \(width) · \(index)"
+                            for (n, formula) in ranges.enumerated() {
+                                let shared = NSIntersectionRange(formula, range).length
+                                #expect(shared == 0 || shared == formula.length, "公式被拆开：\(label)")
+                                if index > 0, formula.location == range.location { wrapped.insert(n) }
+                            }
+                            let box = line.typographicBounds.offsetBy(dx: fragment.layoutFragmentFrame.minX + origin.x,
+                                                                     dy: fragment.layoutFragmentFrame.minY + origin.y)
+                            guard let (left, end) = ink(box) else { continue }
+                            #expect(end <= right, "超出正文列：\(label)")
+                            if ranges[2].location == range.location { #expect(right - end < CGFloat(size) * 2, "超宽公式没画全：\(label)") }
+                            if index > 0, !quoted { #expect(abs(left - box.minX) < CGFloat(size) / 2, "缩进不对：\(label)") }
+                        }
+                        return true
+                    }
+                }
+            }
+        }
+        #expect(wrapped == [0, 1, 2])
+
+        // 光标进入公式时显示源码，离开后恢复，文本和选区不变。
+        document.setMode(.live)
+        let caret = NSRange(location: ranges[0].location + 3, length: 4)
+        view.setSelectedRange(caret)
+        #expect(view.selectedRange() == caret)
+        #expect(storage.attribute(.kern, at: ranges[0].location, effectiveRange: nil) == nil)
+        view.setSelectedRange(NSRange(location: 4, length: 0))
+        #expect(storage.attribute(.kern, at: ranges[0].location, effectiveRange: nil) != nil)
+        #expect(editor.text == text)
+    }
+
     @Test func switchingFontsRestylesMarkdownWithoutEditingIt() throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))

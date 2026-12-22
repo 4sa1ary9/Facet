@@ -62,7 +62,7 @@ struct LearningOverview: View {
                 }
             }
         }
-        .frame(height: 108)
+        .frame(height: compact ? 48 : 108)
         .interfaceFont(.callout)
         .accessibilityElement(children: .contain)
         .sheet(isPresented: $showingHistory) { HistorySheet(study: study, browser: browser) }

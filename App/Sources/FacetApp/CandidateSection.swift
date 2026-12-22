@@ -68,7 +68,7 @@ struct CandidateSection: View {
             Spacer()
             if role != nil {
                 Toggle("按主题选文", isOn: $model.choosingTopic)
-                    .toggleStyle(.button).disabled(model.busy)
+                    .toggleStyle(.button).fixedSize().disabled(model.busy)
                     .help("指定阅读主题和日期，再次点击可收起")
             }
             if role != nil || model.recommending {
@@ -82,7 +82,7 @@ struct CandidateSection: View {
                         } else {
                             Text("让 Agent 推荐")
                         }
-                    }.frame(minWidth: 84)
+                    }.frame(minWidth: 84).fixedSize()
                 }
                 .disabled(!model.recommending && !canRecommend)
                 .help(model.recommending ? "正在推荐，点击取消" : "让 Agent 从知识库中推荐候选")

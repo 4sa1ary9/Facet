@@ -14,6 +14,7 @@ struct FacetApp: App {
         Window("Facet", id: "main") {
             WorkspaceView(model: delegate.browser, today: delegate.model)
                 .modifier(InterfaceTypography())
+                .disclosureGroupStyle(RowDisclosure())
                 .handlesExternalEvents(preferring: [], allowing: [])
         }
         .handlesExternalEvents(matching: [])
@@ -24,9 +25,21 @@ struct FacetApp: App {
         Settings {
             SettingsView(browser: delegate.browser, today: delegate.model)
                 .modifier(InterfaceTypography())
+                .disclosureGroupStyle(RowDisclosure())
         }
         .defaultSize(width: 960, height: 680)
         .windowResizability(.contentMinSize)
+    }
+}
+
+// 系统样式只有小箭头能点。沿用它的外观和动画，点整行标题也能展开。
+private struct RowDisclosure: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        DisclosureGroup(isExpanded: configuration.$isExpanded) { configuration.content } label: {
+            configuration.label.frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle().inset(by: -5)).pointerStyle(.link)
+                .onTapGesture { withAnimation { configuration.isExpanded.toggle() } }
+        }.disclosureGroupStyle(.automatic)
     }
 }
 

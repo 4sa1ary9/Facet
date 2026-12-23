@@ -46,17 +46,24 @@ struct LearningOverview: View {
                 if peak > 0 {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("未来 7 天到期").foregroundStyle(.secondary)
-                        HStack(alignment: .bottom, spacing: 6) {
+                        HStack(alignment: .bottom, spacing: 0) {
                             ForEach(data.due) { item in
                                 let isToday = item.id == study.day
                                 let total = isToday ? "今天 · \(item.count) 项（含逾期 \(data.overdue) 项）" : "\(dateLabel(item.date)) · \(item.count) 项"
                                 let label = total + "\n知识点 \(item.count - item.highlights) 项 · 划线 \(item.highlights) 条"
-                                let height = item.count == 0 ? 0 : max(4, 70 * sqrt(Double(item.count) / Double(peak)))
-                                RoundedRectangle(cornerRadius: 3)
-                                    .fill(themes.active.palette.accent.opacity(isToday ? 1 : 0.55))
-                                    .frame(width: 8, height: height)
-                                    .frame(height: 82, alignment: .bottom).contentShape(Rectangle())
-                                    .help(label).accessibilityElement().accessibilityLabel(label)
+                                let height = item.count == 0 ? 2 : max(4, 48 * sqrt(Double(item.count) / Double(peak)))
+                                VStack(spacing: 2) {
+                                    if item.count > 0 { Text("\(item.count)").monospacedDigit().fixedSize() }
+                                    UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3)
+                                        .fill(item.count == 0 ? Color.gray.opacity(0.35)
+                                              : themes.active.palette.accent.opacity(isToday ? 1 : 0.55))
+                                        .frame(width: 8, height: height)
+                                    Text(isToday ? "今" : weekday(item.date)).fontWeight(isToday ? .semibold : .regular)
+                                        .foregroundStyle(isToday ? .primary : .secondary).padding(.top, 2)
+                                }
+                                .interfaceFont(.caption2)
+                                .frame(width: 20, height: 82, alignment: .bottom).contentShape(Rectangle())
+                                .help(label).accessibilityElement().accessibilityLabel(label)
                             }
                         }
                     }.fixedSize()
@@ -75,6 +82,10 @@ struct LearningOverview: View {
 
     private func dateLabel(_ date: Date) -> String {
         date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).month(.defaultDigits).day())
+    }
+
+    private func weekday(_ date: Date) -> String {
+        ["日", "一", "二", "三", "四", "五", "六"][calendar.component(.weekday, from: date) - 1]
     }
 
     private func heatmap(_ days: [Learning.Day]) -> some View {

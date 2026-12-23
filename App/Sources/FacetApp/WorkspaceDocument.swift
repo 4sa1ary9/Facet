@@ -116,7 +116,19 @@ final class WorkspaceDocument: Identifiable {
     @ObservationIgnored var highlightDelay: Task<Void, Never>?
     let highlightControl = WorkspaceAnchor()
     var resumedReading = false
+    var taskID: String? { didSet { selectedTaskID = nil } }
+    var selectedTaskID: String?
+    var readingLine = 0
+    var findOpen = false
     var missingPart: Paper.Part?
+
+    func scheduledTask(for path: String, in study: Learning) -> StudyTask? {
+        // 切换本页任务后，菜单中仍可选回从另一文件进入的原题。
+        if let selectedTaskID, let selected = study.scheduledTasks(for: path, taskID: taskID).first(where: { $0.id == selectedTaskID }) {
+            return selected
+        }
+        return study.scheduledTask(for: path, taskID: taskID, line: readingLine)
+    }
 
     func invalidateOutline() {
         outlineTask = nil

@@ -12,9 +12,6 @@ package struct MaterialRequest: Identifiable, Sendable {
     let target: String
     let task: StudyTask?
     package let preselected: Set<String>
-    package var needsConfirmation: Bool {
-        !suggested.subtracting(separate).subtracting(preselected).isEmpty
-    }
 }
 
 extension Learning {
@@ -22,7 +19,22 @@ extension Learning {
         case unplanned, assigned(pointID: String?), review(String), read, completed
     }
 
-    package func scheduledTask(for path: String, pointID: String? = nil) -> StudyTask? {
+    package func scheduledTasks(for path: String, taskID: String? = nil) -> [StudyTask] {
+        let target = plan.canonical(path)
+        return today.filter { task in
+            task.id == taskID || task.path == (task.point?.block == nil ? target : path)
+        }
+    }
+
+    package func scheduledTask(for path: String, taskID: String? = nil, line: Int? = nil) -> StudyTask? {
+        let tasks = scheduledTasks(for: path, taskID: taskID)
+        if let taskID, let task = tasks.first(where: { $0.id == taskID }) { return task }
+        if let line, let task = tasks.first(where: { $0.point?.questionLines?.contains(line) == true }) { return task }
+        return tasks.first
+    }
+
+    // 整篇确认只关联整页任务，不能误用阅读位置匹配到的题目。
+    private func assignment(for path: String, pointID: String? = nil) -> StudyTask? {
         if let pointID { return selected.first { $0.id == pointID }.map(StudyTask.init(point:)) }
         let target = plan.canonical(path)
         return today.first { $0.point?.block == nil && $0.path == target }
@@ -32,7 +44,7 @@ extension Learning {
         let target = plan.canonical(path)
         guard let file = plan.files[target] else { return nil }
         // 同页的题块各自完成，不能用整篇读完代替。
-        if let task = scheduledTask(for: target) {
+        if let task = assignment(for: target) {
             return task.point?.due == nil ? .assigned(pointID: task.point?.id) : .review(task.id)
         }
         if history[day]?.contains(where: { points[$0]?.block == nil && points[$0]?.path == target }) == true {
@@ -91,9 +103,9 @@ extension Learning {
     package func material(_ path: String, finish: Bool, pointID: String? = nil) throws -> MaterialRequest {
         guard paths.contains(path) else { throw FacetError("请先打开已索引的工作区笔记。") }
         let target = plan.canonical(path)
-        let task = finish ? scheduledTask(for: target, pointID: pointID) : nil
+        let task = finish ? assignment(for: target, pointID: pointID) : nil
         if task?.article != nil, task?.point?.due != nil {
-            throw FacetError("这篇阅读已和复习合并。请在文末点「完成」并自评，评分会同时记录读完。")
+            throw FacetError("这篇阅读已和复习合并。请点右下角的完成按钮并自评，评分会同时记录读完。")
         }
         let initial: Set<String>
         if finish, let pointID {
@@ -132,7 +144,7 @@ extension Learning {
             guard (1...1440).contains(actualMinutes) else { throw FacetError("本次用时请填 1–1440 的整数分钟，或留空。") }
         }
         if request.finish {
-            let current = scheduledTask(for: request.target, pointID: request.pointID)
+            let current = assignment(for: request.target, pointID: request.pointID)
             // 未安排的题块可以在确认期间加入待办。已撤回或重新安排的任务需要重新确认。
             let unchanged: Bool
             if let previous = request.task { unchanged = current?.matchesAssignment(previous) == true }

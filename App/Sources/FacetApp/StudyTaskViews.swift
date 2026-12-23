@@ -128,7 +128,7 @@ struct RelatedTaskSheet: View {
             let point = task.pointID.flatMap { study.points[$0] }
             Button(task.title) {
                 dismiss()
-                browser.resume(task.path, line: point?.line)
+                browser.resume(task.path, line: point?.line, taskID: task.id)
             }.buttonStyle(.borderless).lineLimit(2).help(task.path)
             StudyTag(path: task.path, point: point, study: study, browser: browser)
             Spacer()

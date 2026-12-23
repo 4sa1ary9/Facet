@@ -107,7 +107,7 @@ struct StudySidebar: View {
                         ForEach(study.selected) { CardButton(point: $0, browser: browser, today: today) }
                         ForEach(study.reading, id: \.path) { item in
                             if let path = study.plan.targets[item.path], let note = browser.notes[path] {
-                                NoteButton(note: note, browser: browser, today: today)
+                                NoteButton(note: note, browser: browser, today: today, taskID: StudyTask.readingID(path))
                             }
                         }
                     }
@@ -171,10 +171,11 @@ private struct NoteButton: View {
     let note: LinkDestination
     let browser: BrowserModel
     let today: TodayModel
+    var taskID: String?
 
     var body: some View {
         let current = browser.path == note.path || browser.paper(for: browser.active)?.path == note.path
-        Button { browser.resume(note.path) } label: {
+        Button { browser.resume(note.path, taskID: taskID) } label: {
             let pinned = browser.focusOnly && browser.favorites.contains(note.path)
             Label(browser.papers.first(where: { $0.path == note.path })?.title ?? note.title,
                   systemImage: pinned ? "star.fill" : "doc.text").interfaceFont(.body).lineLimit(2)
@@ -231,7 +232,7 @@ private struct CardButton: View {
             if point.block == nil && browser.favorites.contains(point.path) {
                 Button("移出置顶笔记") { browser.toggleFavorite(point.path) }
             }
-            Button("打开笔记") { browser.resume(point.path, line: point.line) }
+            Button("打开笔记") { browser.resume(point.path, line: point.line, taskID: point.id) }
         }
         .popover(isPresented: $showing, arrowEdge: .trailing) {
             let selected = today.learning?.selected.first { $0.id == point.id }

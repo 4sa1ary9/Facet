@@ -80,63 +80,74 @@ extension Learning.Grade {
     }
 }
 
+extension BrowserModel {
+    func continuationDetail(_ path: String, plan: ReadingPlan) -> String {
+        let progress = readingPosition(path) ?? plan.lastSession(path).map { "上次读了 \($0) 分钟" }
+        return progress.map { "继续读 · " + $0 } ?? "继续读"
+    }
+
+    func taskTitle(_ task: StudyTask) -> String {
+        task.point?.title ?? papers.first { $0.path == task.path }?.title ?? notes[task.path]?.title ?? task.path
+    }
+}
+
+struct TaskCompletion: View {
+    let task: StudyTask
+    let model: TodayModel
+    let browser: BrowserModel
+
+    var body: some View {
+        let title = task.point?.block == nil ? "完成" : "完成本题"
+        if task.point?.due != nil {
+            Menu(title, systemImage: "checkmark.circle") {
+                Text("本次复习自评")
+                ForEach(Learning.Grade.allCases, id: \.self) { grade in
+                    Button(grade.label) { model.complete(task, browser: browser, grade: grade, fromDocument: true) }
+                }
+            }
+        } else {
+            Button(title, systemImage: "checkmark.circle") {
+                model.complete(task, browser: browser, fromDocument: true)
+            }
+        }
+    }
+}
+
 struct DocumentCompletion: View {
     let path: String
     let study: Learning
     let model: TodayModel
     let browser: BrowserModel
-
-    var document: WorkspaceDocument?
+    let document: WorkspaceDocument
 
     var body: some View {
-        if let status = study.documentStatus(path) {
-            let primary = document?.pdf == nil && study.plan.canonical(path) == path
-            let assigned = study.scheduledTask(for: path) != nil
-            if document == nil || document?.pdf != nil || (primary && assigned) || document?.hasReadingContent == true {
-                content(status, prominent: primary && assigned)
-            }
+        if study.scheduledTasks(for: path, taskID: document.taskID).isEmpty,
+           document.pdf != nil || document.hasReadingContent, let status = study.documentStatus(path) {
+            content(status).padding(.vertical, document.pdf == nil ? 0 : 8)
         }
     }
 
-    @ViewBuilder private func content(_ status: Learning.DocumentStatus, prominent: Bool) -> some View {
-        switch status {
-        case .unplanned, .assigned:
-            let action = Button(status == .unplanned ? "标为已读" : "完成", systemImage: "checkmark.circle") {
-                finish(status)
-            }
-            .pointerStyle(.link).fixedSize()
-            .help(status == .unplanned ? "只记录这篇文档的阅读" : "完成这篇文档的今日待办")
-            if prominent { action.buttonStyle(.borderedProminent) }
-            else { action.buttonStyle(.bordered) }
-        case .review:
-            let grades = Menu("完成", systemImage: "checkmark.circle") {
-                Text("本次复习自评")
-                ForEach(Learning.Grade.allCases, id: \.self) { grade in
-                    Button(grade.label) { finish(status, grade: grade) }
+    @ViewBuilder private func content(_ status: Learning.DocumentStatus) -> some View {
+        if status == .unplanned {
+            Button("标为已读", systemImage: "checkmark.circle") {
+                model.updateStudy(browser, "读完 \(study.link(path).title)") { current in
+                    guard current.day == study.day, current.scheduledTasks(for: path, taskID: document.taskID).isEmpty
+                    else { throw FacetError("学习安排已更新，请重新确认。") }
+                    try current.finishDocument(path, status: status)
                 }
-            }.fixedSize().help("自评后完成今日复习")
-            if prominent { grades.menuStyle(.button).buttonStyle(.borderedProminent) }
-            else { grades }
-        case .read, .completed:
-            // 状态留在原按钮位置，避免连点时误跳到下一篇。
+            }
+            .buttonStyle(.bordered).pointerStyle(.link).fixedSize().help("只记录这篇文档的阅读")
+        } else if status == .read || status == .completed {
             Label(status == .read ? "已读完" : "已完成", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.secondary).frame(width: 280)
                 .overlay(alignment: .trailing) {
                     if let next = study.nextDocument(after: path) {
-                        Button("下一篇", systemImage: "arrow.right") { browser.resume(next.path) }
+                        Button("下一篇", systemImage: "arrow.right") { browser.resume(next.path, taskID: next.id) }
                             .buttonStyle(.bordered).pointerStyle(.link)
                             .help([next.status, next.title, next.path].compactMap { $0 }.joined(separator: "\n"))
                             .accessibilityHint(next.title)
                     }
                 }
-        }
-    }
-
-    private func finish(_ status: Learning.DocumentStatus, grade: Learning.Grade? = nil) {
-        let title = study.link(path).title
-        model.updateStudy(browser, grade == nil ? "完成 \(title)" : "为 \(title) 评分") { current in
-            guard current.day == study.day else { throw FacetError("日期已更新，请重新确认。") }
-            try current.finishDocument(path, status: status, grade: grade)
         }
     }
 }
@@ -152,14 +163,14 @@ struct StudyRow: View {
     }
 
     private func open() {
-        browser.resume(task.path, line: task.point?.line)
+        browser.resume(task.path, line: task.point?.line, taskID: task.id)
     }
 
     private func enterStudy() {
         guard let point = task.point, point.block != nil, let index = browser.index else { return open() }
         do {
             let source = try index.excerpt(point)
-            browser.open(source.path, line: source.line)
+            browser.resume(source.path, line: source.line, taskID: task.id)
         } catch { browser.message = error.localizedDescription }
     }
 
@@ -193,8 +204,8 @@ struct StudyRow: View {
             let topic = point.topic.split(separator: "/").dropFirst().joined(separator: "/")
             if !topic.isEmpty { parts.append(topic) }
         }
-        if model.plan?.inProgress(task.path) == true, let position = browser.readingPosition(task.path) {
-            parts.append(position)
+        if let plan = model.plan, task.stage(in: plan) == .ongoing {
+            parts.append(browser.continuationDetail(task.path, plan: plan))
         }
         if task.minutes > 0 { parts.append("\(task.minutes) 分钟") }
         return parts.joined(separator: " · ")
@@ -212,7 +223,7 @@ struct StudyRow: View {
                         if scheduled { model.complete(task, browser: browser) }
                         else { model.presentMaterial(task.path, browser: browser, finish: true, pointID: point?.id) }
                     }.labelStyle(.iconOnly).interfaceFont(.title3).frame(width: 18).pointerStyle(.link)
-                        .help("完成此项，有其他知识点时先确认")
+                        .help("标记为已完成")
                 } else {
                     Image(systemName: "arrow.clockwise").interfaceFont(.title3).frame(width: 18).foregroundStyle(.secondary)
                 }
@@ -253,12 +264,12 @@ struct StudyRow: View {
                 if let answer {
                     VStack(alignment: .leading, spacing: 12) {
                         Label("学习重点", systemImage: "text.book.closed").interfaceFont(.headline)
-                        StudyAnswer(answer: answer, advice: advice, browser: browser)
+                        StudyAnswer(answer: answer, advice: advice, browser: browser, taskID: task.id)
                         if let point, point.due != nil, scheduled {
                             HStack(spacing: 6) {
                                 ForEach(Learning.Grade.allCases, id: \.self) { grade in
                                     Button(grade.label) {
-                                        model.updateStudy(browser, "为 \(point.title) 评分") { try $0.rate(point.id, grade: grade) }
+                                        model.complete(task, browser: browser, grade: grade)
                                     }.pointerStyle(.link)
                                 }
                             }.buttonStyle(.bordered)
@@ -296,6 +307,7 @@ struct StudyAnswer: View {
     let answer: Excerpt
     let advice: StudyPoint.Advice?
     let browser: BrowserModel
+    let taskID: String
     @State private var clipped = false
 
     var body: some View {
@@ -314,7 +326,7 @@ struct StudyAnswer: View {
                 if answer.truncated || clipped {
                     HStack {
                         Text("…").foregroundStyle(.secondary)
-                        Button("打开全文") { browser.open(answer.path, line: answer.line) }.buttonStyle(.borderless)
+                        Button("打开全文") { browser.resume(answer.path, line: answer.line, taskID: taskID) }.buttonStyle(.borderless)
                     }
                 }
             }

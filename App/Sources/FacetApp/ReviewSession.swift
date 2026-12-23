@@ -81,7 +81,7 @@ extension TodayModel {
         if let learning, pendingReviews(in: learning).isEmpty {
             guard updateStudy(browser, "将推荐复习加入今日待办", { current in
                 if pendingReviews(in: current).isEmpty {
-                    try current.generate(Set(current.recommendedReviews.map(\.id)))
+                    try current.addRecommendedReviews()
                 }
             }) == nil else { return }
         } else {
@@ -146,16 +146,7 @@ extension TodayModel {
         guard review?.current?.id == point.id, let index = browser.index else { return }
         do { try index.checkReviewSource(point) }
         catch { return skipReview(point, error: error, browser: browser) }
-        let error = updateStudy(browser, "为 \(point.title) 评分") { current in
-            guard current.day == session.day, current.containsReview(point) else {
-                throw FacetError("复习任务已变化。")
-            }
-            try current.rate(point.id, grade: grade)
-        }
-        if error == nil, let at = lastStudy?.at, let due = learning?.points[point.id]?.due {
-            review?.scores.append(.init(position: session.position, at: at, grade: grade, due: due))
-            review?.advance()
-        }
+        complete(StudyTask(point: point), browser: browser, grade: grade)
         checkReview(browser)
     }
 
@@ -200,7 +191,7 @@ extension TodayModel {
         guard let index = browser.index else { return }
         do {
             let source = try index.excerpt(point)
-            browser.open(source.path, line: source.line)
+            browser.resume(source.path, line: source.line, taskID: point.id)
         } catch { browser.message = error.localizedDescription }
     }
 
@@ -276,7 +267,7 @@ struct ReviewSessionView: View {
         if let question = point.advice?.question { Text(question) }
         if let answer = session.answer, let study = model.learning {
             Divider()
-            StudyAnswer(answer: answer, advice: point.advice, browser: browser)
+            StudyAnswer(answer: answer, advice: point.advice, browser: browser, taskID: point.id)
             grades { study.nextReview(point.id, grade: $0, at: .now).days }
         } else {
             Button("显示学习重点  空格") { model.revealReview(browser) }

@@ -53,12 +53,7 @@ extension Learning {
         var result = [StudyLink]()
         for path in paths {
             guard let doc = index.documents[path] else { continue }
-            var lines: Range<Int>?
-            if let block = point?.block {
-                guard let card = doc.cards.first(where: { $0.block?.id == block }), let b = card.block else { continue }
-                lines = (card.answer?.line ?? b.line)..<(card.answer?.end ?? b.end)
-            }
-            for edge in doc.note.links where lines?.contains(edge.line) != false {
+            for edge in doc.note.links where point?.questionLines?.contains(edge.line) != false {
                 let resolved = index.graph.resolve(edge, from: path)
                 guard resolved.status == .ok, let dest = resolved.path, let target = index.documents[dest] else { continue }
                 let cards = target.cards

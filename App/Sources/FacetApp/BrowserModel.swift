@@ -179,6 +179,7 @@ final class BrowserModel {
         editor.textView.checksSpelling = false
         editor.textView.isEditable = false
         configureHighlights(tab)
+        editor.features.onFindVisibilityChanged = { [weak tab] in tab?.findOpen = $0 }
         editor.onDocChanged = { [weak self, weak tab] state in
             // 外部移动使文件变为只读后，表格或输入法仍可能提交最后一次编辑。
             guard let tab, tab.editable || tab.conflict else { return }

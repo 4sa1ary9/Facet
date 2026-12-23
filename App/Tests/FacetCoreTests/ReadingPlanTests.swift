@@ -205,8 +205,10 @@ struct ReadingPlanTests {
             let continued = try #require(grouped[.ongoing]?.first)
             #expect(try index.excerpt(continued, readingLine: 4).text == "## 推导\n计算步骤")
             let newPoint = try #require(mixed.today.first { $0.id == concept })
-            #expect(throws: FacetError.self) { try mixed.setMinutes(25, for: newPoint, at: next + 5) }
-            try mixed.setMinutes(5, for: newPoint, at: next + 5)
+            try mixed.setMinutes(25, for: newPoint, at: next + 5)
+            let extended = try study(next + 5)
+            #expect(extended.planned == mixed.planned - newPoint.minutes + 25 && extended.planned > extended.budget)
+            try extended.setMinutes(5, for: #require(extended.today.first { $0.id == concept }), at: next + 5.5)
             let adjusted = try study(next + 6)
             #expect(adjusted.planned == mixed.planned - newPoint.minutes + 5)
             #expect(throws: FacetError.self) { try adjusted.setMinutes(8, for: newPoint, at: next + 7) }
@@ -373,7 +375,19 @@ struct ReadingPlanTests {
             #expect(continued.spent == 0 && continued.plan.inProgress(path))
             #expect(continued.plan.lastSession(path) == 18)
             #expect(continued.candidates.first?.id == first.id && continued.candidates.first?.minutes == 25)
-            try continued.generate([first.id], at: next)
+            var refreshed = continued.plan
+            let resume = ReadingPlan.Pick(path: a, reason: "继续推导", candidateID: first.id)
+            let change = ReadingPlan.Pick(path: b, reason: "换一篇", candidateID: second.id)
+            _ = try refreshed.add([resume], day: continued.day, wish: nil, at: next, preview: continued)
+            let suggested = try study(next + 0.1)
+            #expect(suggested.plan.paper(on: suggested.day) == nil && suggested.spent == 0)
+            #expect(suggested.mainCandidates.map(\.id) == [first.id])
+            _ = try refreshed.add([change], day: continued.day, wish: nil, at: next + 0.2, preview: suggested)
+            let replaced = try study(next + 0.3)
+            #expect(replaced.mainCandidates.map(\.id) == [second.id])
+            #expect(replaced.plan.latest[a]?.action == .progress && replaced.plan.latest[a]?.day == continued.day)
+            #expect(replaced.spent == 0 && replaced.plan.lastSession(path) == 18)
+            try replaced.generate([first.id], at: next + 0.4)
             let active = try study(next + 1)
             try active.saveProgress(#require(active.reading.first), minutes: 0, at: next + 2)
             let skipped = try study(next + 3)
@@ -578,6 +592,12 @@ struct ReadingPlanTests {
             #expect(Set(current.plan.items.map(\.path)) == [manual, carried, frequency, wished])
             #expect(current.plan.latest[manual]?.reason == "手动选读")
             #expect(current.plan.latest[carried]?.reason == "昨日读物")
+            #expect(current.plan.latest[carried]?.action == .today && current.plan.latest[carried]?.day == localDay(start - 86400))
+            #expect(current.plan.latest[manual]?.action == .add && current.plan.latest[manual]?.day == day)
+            #expect(current.mainCandidates.allSatisfy { $0.path != manual && $0.path != carried })
+            let context = try after.recommendationContext(articles: [], for: day)
+            #expect(context.contains("已加入待办但未完成，计划日 \(localDay(start - 86400))，原理由：昨日读物"))
+            #expect(context.contains("已推荐但未读，推荐日 \(day)，原理由：重读"))
             #expect(current.plan.latest[wished]?.wish == "想读")
             try plan.ignore(#require(current.plan.latest[frequency]), at: start + 4)
             #expect(plan.selection([.init(path: frequency, reason: "再推荐")], day: day).accepted.isEmpty)
@@ -622,29 +642,76 @@ struct ReadingPlanTests {
         }
     }
 
-    @Test func checkedArticlesAndPointsSurviveRefreshingUntilGeneration() throws {
+    @Test func recommendationDaySurvivesRemovalAndIncludesOtherDevices() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)
-            let preview = try Learning.recommendationPreview(index, at: start, minutes: 120)
-            var plan = preview.plan
-            let card = try #require(preview.candidates.first { $0.path == model })
-            let paper = "computer-vision/notes/thin/note.md"
-            let first = [ReadingPlan.Pick(path: model, reason: "新知识", candidateID: card.id),
-                         .init(path: paper, reason: "课题论文"), .init(path: "llm/notes/资料.md", reason: "可替换")]
-            _ = try plan.add(first, day: preview.day, wish: nil, at: start, preview: preview)
-            let current = try Learning.recommendationPreview(index, at: start + 1, minutes: 120)
-            let article = try #require(current.candidates.first { $0.article?.path == paper })
-            let checked: Set<String> = [card.id, article.id]
-            plan = current.plan
-            _ = try plan.add([.init(path: frequency, reason: "下一批")], day: current.day, wish: nil,
-                             at: start + 1, preview: current, keeping: checked)
-            let box = try Learning(index, at: start + 2, preview: false)
-            #expect(box.candidates.map(\.suggestion) == ["下一批", "新知识", "课题论文"])
-            #expect(try index.today(at: start + 2).items.isEmpty)
-            try box.generate(checked, at: start + 2)
-            let scheduled = try Learning(index, at: start + 3, preview: false)
-            #expect(scheduled.selected.map(\.id) == [card.id] && scheduled.reading.map(\.path) == [paper])
-            #expect(scheduled.candidates.map(\.suggestion) == ["下一批"])
+            let id = "llm:wiki/模型 A.md"
+            let day = localDay(start)
+            try index.workspace.appendLog([PointEvent(type: .candidate, at: start, id: id, reason: "知识点")])
+            try index.workspace.appendLog([PointEvent(type: .dismiss, at: start + 1, id: id)])
+            let folder = root.appendingPathComponent(".facet/log/" + day.prefix(7))
+            let file = try #require(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first)
+            try FileManager.default.moveItem(at: file, to: folder.appendingPathComponent("other.jsonl"))
+            let synced = try Learning(index, at: start + 2, preview: false)
+            #expect(synced.recommendedToday && synced.candidates.isEmpty)
+            let tomorrow = start + 86400
+            var plan = synced.plan
+            _ = try plan.add([.init(path: model, reason: "明天读")], day: localDay(tomorrow + 86400),
+                             wish: "主题", at: tomorrow)
+            #expect(try Learning(index, at: tomorrow - 1, preview: false).recommendedToday == false)
+            #expect(try Learning(index, at: tomorrow, preview: false).recommendedToday)
+            #expect(try Learning(index, at: tomorrow + 86400, preview: false).recommendedToday == false)
+        }
+    }
+
+    @Test func questionMatchingUsesTaskThenReadingBlockAndCompletesOnlyThatQuestion() throws {
+        try withWorkspace { root, db in
+            let file = "llm/notes/题库.md"
+            try Data("# 题库\n第一问 ^q-a\n\n第二问 [[资料#答案]] ^q-b\n  提示".utf8).write(to: root.appendingPathComponent(file))
+            try Data("# 答案\n正文".utf8).write(to: root.appendingPathComponent("llm/notes/资料.md"))
+            let index = try Index(workspace: root, databaseURL: db)
+            let a = "llm:notes/题库.md#^q-a", b = "llm:notes/题库.md#^q-b"
+            func study(_ offset: TimeInterval) throws -> Learning { try Learning(index, at: start + offset, preview: false) }
+            try study(0).addToToday(a, at: start)
+            try study(1).addToToday(b, at: start + 1)
+            let current = try study(2)
+            #expect(current.scheduledTasks(for: file).map(\.id) == [a, b])
+            #expect(current.scheduledTask(for: file, line: 0)?.id == a)
+            #expect(current.scheduledTask(for: file, line: 4)?.id == b)
+            #expect(current.scheduledTask(for: file, taskID: a, line: 4)?.id == a)
+            let answer = try index.excerpt(#require(current.points[b]))
+            #expect(answer.path == "llm/notes/资料.md")
+            let task = try #require(current.scheduledTask(for: answer.path, taskID: b))
+            #expect(task.id == b)
+            let request = try current.material(task.path, finish: true, pointID: task.id)
+            try current.confirm(request, chosen: request.preselected, at: start + 2)
+            let done = try study(3)
+            #expect(done.history[current.day] == [b] && done.today.map(\.id) == [a])
+            #expect(done.scheduledTask(for: answer.path, taskID: b) == nil)
+            #expect(done.scheduledTask(for: file, taskID: b)?.id == a)
+            #expect(done.plan.completed.isEmpty)
+        }
+    }
+
+    @Test func carriedCandidatesStillLeaveNewMaterialToChooseFrom() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let first = try Learning.recommendationPreview(index, at: start, minutes: 120)
+            let carried = StudyArea.allCases.compactMap { area in
+                first.candidates.first { $0.point?.due == nil && first.plan.area(of: $0.path) == area }
+            }
+            var plan = first.plan
+            _ = try plan.add(carried.map { .init(path: first.plan.files[$0.path] ?? "", reason: "昨天推荐", candidateID: $0.id) },
+                             day: first.day, wish: nil, at: start, preview: first)
+            func fresh(_ study: Learning) -> [String] {
+                study.candidates.filter { $0.point != nil && $0.point?.due == nil && $0.suggestion == nil && $0.point?.task == nil }.map(\.id)
+            }
+            let next = try Learning.recommendationPreview(index, at: start + 86400, minutes: 5)
+            #expect(next.candidates.filter { $0.suggestion == "昨天推荐" }.count == carried.count)
+            #expect(!fresh(next).isEmpty && Set(fresh(next)).isDisjoint(with: carried.map(\.id)))
+            let points = next.points.values.filter { $0.due == nil && $0.suggestion == nil }.map(\.id)
+            let kept = try Learning.recommendationPreview(index, at: start + 86401, minutes: 5, including: Set(points))
+            #expect(Set(points).isSubset(of: kept.candidates.map(\.id)))
         }
     }
 
@@ -661,6 +728,9 @@ struct ReadingPlanTests {
             _ = try plan.add(picks, day: preview.day, wish: nil, at: start, preview: preview)
             let five = try Learning(index, at: start, minutes: 37, preview: false)
             #expect(five.candidates.filter(\.recommended).map(\.minutes) == [8, 8, 8, 8, 5])
+            let tight = try Learning(index, at: start, minutes: 5, preview: false)
+            #expect(tight.mainCandidates.map(\.path) == picks.map(\.path))
+            #expect(tight.mainCandidates.map { tight.manualMinutes(for: $0) } == [8, 8, 8, 8, 8])
             try five.ignore(#require(five.candidates.first).id, at: start + 1)
             let four = try Learning(index, at: start + 1, minutes: 37, preview: false)
             #expect(four.candidates.filter(\.recommended).map(\.minutes) == [8, 8, 8, 8])

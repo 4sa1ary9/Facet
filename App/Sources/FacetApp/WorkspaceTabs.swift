@@ -198,6 +198,46 @@ extension WorkspaceView {
         }
     }
 
+    @ViewBuilder private func floatingCompletion(_ tab: WorkspaceDocument) -> some View {
+        if tab === model.active, !tab.findOpen, tab.pdfSearch == nil,
+           let path = model.readingTarget(for: tab), let study = today.learning,
+           let task = tab.scheduledTask(for: path, in: study) {
+            let tasks = study.scheduledTasks(for: path, taskID: tab.taskID)
+            GeometryReader { proxy in
+                // 只在划线按钮出现在同一角落时让位，避免选中文字就闪动。
+                let covered = tab.highlightButton.map { $0.x > proxy.size.width - 240 && $0.y > proxy.size.height - 80 } == true
+                HStack(spacing: 0) {
+                    TaskCompletion(task: task, model: today, browser: model)
+                        .help(model.taskTitle(task)).padding(.horizontal, 12)
+                    if tasks.count > 1 {
+                        Divider().frame(height: 14)
+                        Menu("切换待办", systemImage: "chevron.down") {
+                            ForEach(tasks) { item in
+                                Button {
+                                    tab.selectedTaskID = item.id
+                                } label: {
+                                    if item.id == task.id { Label(model.taskTitle(item), systemImage: "checkmark") }
+                                    else { Text(verbatim: model.taskTitle(item)) }
+                                }
+                            }
+                        }
+                        .labelStyle(.iconOnly).padding(.horizontal, 9).help("切换待办")
+                    }
+                }
+                .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden)
+                .fixedSize().interfaceFont(.callout).fontWeight(.medium)
+                .foregroundStyle(.tint).tint(themes.active.palette.accent)
+                .padding(.vertical, 6)
+                .background(.regularMaterial, in: Capsule())
+                .overlay { Capsule().strokeBorder(.separator) }
+                .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
+                .padding(18)
+                .opacity(covered ? 0 : 1).allowsHitTesting(!covered)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
+        }
+    }
+
     private func documentHeader(_ tab: WorkspaceDocument) -> some View {
         HStack {
             Text(tab.path ?? "").lineLimit(1).truncationMode(.middle)
@@ -245,16 +285,18 @@ extension WorkspaceView {
                 if let pdf = tab.pdf {
                     PaperPDF(document: pdf, tab: tab)
                         .overlay { HighlightButton(tab: tab, browser: model) }
+                        .overlay { floatingCompletion(tab) }
                         .overlay(alignment: .bottomTrailing) {
                             if let search = tab.pdfSearch {
                                 PDFFindBar(search: search, tab: tab, document: pdf)
                                     .padding(.horizontal, 12).padding(.bottom, 8)
                             }
                         }
-                    if tab.page == pdf.pageCount { completion(tab).padding(.vertical, 8) }
+                    if tab.page == pdf.pageCount { completion(tab) }
                 } else {
                     EditorView(editor: tab.editor) { completion(tab) }
                         .overlay { ReadingOverlay(tab: tab, browser: model) }
+                        .overlay { floatingCompletion(tab) }
                         .onChange(of: model.reading, initial: true) { applyStyle(tab.editor) }
                         .onChange(of: themes.active) { applyStyle(tab.editor) }
                 }

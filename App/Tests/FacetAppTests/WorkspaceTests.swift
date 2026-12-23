@@ -4,9 +4,19 @@ import FacetCore
 import Foundation
 import Testing
 @testable import FacetApp
+@testable import FloKit
 
 @MainActor
 struct WorkspaceTests {
+    @Test func tableSelectionCopiesRenderedText() throws {
+        let editor = WorkspaceDocument().editor
+        let source = "| 甲 | 乙 |\n| --- | --- |\n| `code` $x$ | ![示意图](missing.png) |\n| **重点** | [资料](url) |"
+        let table = try #require(editor.applier.tables.layout(source: source, theme: editor.theme, available: 500,
+                                                             images: editor.applier.images))
+        #expect(table.text(in: .init((2, 1, 1), (1, 0, 2))) == "code $x$\t示意图\n重点\t资料")
+        #expect(table.text(in: .init((1, 0, 4), (1, 0, 2))) == "od")
+    }
+
     @Test func highlightReviewUsesLoggedContextAndRestoresPauseAndScore() async throws {
         let fm = FileManager.default
         let name = UUID().uuidString
@@ -559,7 +569,7 @@ struct WorkspaceTests {
         #expect([0, 1, 4, 30, 62].map(ReviewSessionView.interval) == ["明天", "明天", "4 天", "1 个月", "2 个月"])
     }
 
-    @Test func circleCompletionWritesDefaultConfirmationAndPromptsForOtherPoints() async throws {
+    @Test func circleCompletionOnlyRecordsTheCurrentPageOrQuestion() async throws {
         let fm = FileManager.default
         let name = UUID().uuidString
         let base = fm.temporaryDirectory.appendingPathComponent(name)
@@ -606,8 +616,25 @@ struct WorkspaceTests {
         let other = try #require(model.learning?.today.first)
         let saved = try events()
         model.complete(other, browser: browser)
-        #expect(model.materials?.needsConfirmation == true && model.materials?.preselected == [other.id])
-        #expect(try events() == saved)
+        #expect(model.materials == nil && model.learning?.today.isEmpty == true)
+        #expect(try events().count == saved.count + 1)
+        #expect(try events().last?["id"] as? String == other.id)
+        let question = other.id + "#^q-test"
+        try model.updateStudy(browser.index) { try $0.addToToday(question) }
+        let item = try #require(model.learning?.today.first)
+        browser.resume(path, taskID: question)
+        #expect(browser.active.taskID == question)
+        browser.toggleSplit()
+        model.complete(item, browser: browser, fromDocument: true)
+        #expect(browser.file == nil && browser.companion?.path == path)
+        #expect(model.materials == nil && model.learning?.today.isEmpty == true)
+        #expect(try events().last?["id"] as? String == question)
+        let undo = try #require(browser.notice?.action)
+        undo.perform()
+        #expect(model.learning?.today.map(\.id) == [question])
+        browser.focus(try #require(browser.companion))
+        model.complete(other, browser: browser, fromDocument: true)
+        #expect(browser.path == path && browser.message?.contains("待办已变化") == true)
     }
 
     @Test func studyWritesRequireFreshStateAndReflectSavedEventsAfterSnapshotFailure() async throws {
@@ -812,13 +839,25 @@ struct WorkspaceTests {
         #expect(model.candidateNotice?.contains("索引") == true)
         browser.refresh()
         while browser.refreshing { await Task.yield() }
-        model.send(reading, browser: browser, executable: fake)
+        model.refreshStudy(browser)
+        defaults.set(false, forKey: DefaultsKey.dailyRecommendation)
+        model.recommendIfNeeded(browser, executable: fake)
+        #expect(!model.busy)
+        defaults.removeObject(forKey: DefaultsKey.dailyRecommendation)
+        model.recommendIfNeeded(browser, executable: fake)
+        #expect(model.recommending)
         model.run?.cancel()
         while model.busy { await Task.yield() }
         #expect(model.candidateNotice?.contains("取消") == true)
+        let reopened = TodayModel(root: root, defaults: defaults)
+        reopened.loadPresets()
+        reopened.refreshStudy(browser)
+        reopened.recommendIfNeeded(browser, executable: fake)
+        #expect(!reopened.busy)
         model.send(reading, browser: browser, input: .topic("模型", tomorrow: false), executable: fake)
         while model.busy { await Task.yield() }
-        #expect(model.candidateNotice?.contains("加入候选区") == true)
+        #expect(model.candidateNotice == "已跳过 1 项重复、无效或超量的推荐。")
+        #expect(model.learning?.recommendedToday == true)
         #expect(model.learning?.candidates.contains { $0.path == "llm/wiki/模型 A.md" } == true)
         let shortcut = try #require(model.presets.first { $0.quick && $0.output == .text })
         model.send(shortcut, browser: browser, executable: fake)
@@ -1083,6 +1122,7 @@ extension WorkspaceTests {
         input.setMarkedText("pin", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
         try #require(input.hasMarkedText())
         editor.features.openFind()
+        #expect(left.findOpen && !right.findOpen)
         let selection = text.selectedRange()
         let scroll = editor.scrollView.contentView.bounds.origin
         #expect(try String(contentsOf: first, encoding: .utf8) == original)
@@ -1106,6 +1146,7 @@ extension WorkspaceTests {
         #expect(browser.message == nil && editor.features.isFindOpen)
         #expect(text.selectedRange() == selection && editor.scrollView.contentView.bounds.origin == scroll)
         editor.features.closeFind()
+        #expect(!left.findOpen)
         #expect(editor.handleKey("Mod-z"))
         #expect(editor.text == original)
         browser.activate(right)

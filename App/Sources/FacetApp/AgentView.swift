@@ -103,7 +103,7 @@ struct AgentResult: View {
                 }
             }
 
-            if let run = model.run {
+            if let run = model.run, !compact || !model.recommending {
                 HStack {
                     ProgressView().controlSize(.small)
                     Text(model.active ?? "处理中")

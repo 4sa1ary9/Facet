@@ -159,7 +159,9 @@ package struct ReadingPlan: Sendable {
     private mutating func apply(_ entry: PlannedReading) {
         var event = entry
         let date = localDay(event.at)
-        let recorded = event.action == .done || event.action == .progress
+        // 推荐和撤换只更新续读理由，不在推荐日重记一次阅读。
+        let progress = event.action == .progress && event.suggested != true && latest[event.path]?.suggested != true
+        let recorded = event.action == .done || progress
         if recorded {
             let key = date + "/" + event.path
             // 同日跨设备只记一次。读完优先于部分阅读，保留已记入的时间。
@@ -449,11 +451,6 @@ package struct ReadingPlan: Sendable {
         var chosenPaper = paper(on: day)
         if let preview, preview.day == day {
             for item in preview.assignedTasks { sources[item.id] = item }
-            if chosenPaper == nil {
-                chosenPaper = preview.candidates.first {
-                    $0.article != nil && isResearchPaper($0.path) && (inProgress($0.path) || $0.unfinished)
-                }?.path
-            }
             // 知识点的学习和复习不一定会留下阅读日志。补充路径也不能重新推荐当天学过的整页。
             let learned = preview.history[day] ?? []
             for point in preview.points.values where point.block == nil &&
@@ -507,7 +504,7 @@ package struct ReadingPlan: Sendable {
     }
 
     package mutating func add(_ picks: [Pick], day: String, wish: String?, at: Date = .now,
-                              preview: Learning? = nil, keeping checked: Set<String> = []) throws -> (count: Int, message: String) {
+                              preview: Learning? = nil) throws -> (count: Int, message: String) {
         guard day >= localDay(at), preview == nil || preview?.day == localDay(at) else {
             throw FacetError("日期已变更，请重新选文。")
         }
@@ -532,27 +529,27 @@ package struct ReadingPlan: Sendable {
             } else {
                 let old = latest[pick.path].flatMap { $0.pending && $0.automatic != true ? $0 : nil }
                 events.append(PlannedReading(at: at, path: pick.path, day: old?.day ?? day, reason: pick.reason,
-                                             action: old?.action == .progress ? .add : old?.action ?? .add,
+                                             action: old?.action ?? .add,
                                              siblings: old?.siblings, wish: wish ?? old?.wish,
-                                             minutes: old?.action == .progress ? nil : old?.minutes, suggested: true, rank: rank,
+                                             minutes: old?.minutes, suggested: true, rank: rank,
                                              automatic: refresh && old == nil, originalReason: old?.originalReason ?? old?.reason))
             }
         }
         if refresh, !accepted.isEmpty, let preview {
-            let keepPoints = Set(points.map(\.id)).union(checked)
-            let keepArticles = Set(events.map(\.path)).union(preview.candidates.compactMap {
-                checked.contains($0.id) ? $0.article?.path : nil
-            })
-            for point in preview.points.values where point.suggestion != nil && point.suggestion?.wish == nil
-                && !keepPoints.contains(point.id) {
+            let keepPoints = Set(points.filter { $0.type == .candidate }.map(\.id))
+            let keepArticles = Set(events.map(\.path))
+            // 当天按主题追加的批次独立保留，跨天后交给 Agent 重新判断。
+            for point in preview.points.values where !keepPoints.contains(point.id) {
+                guard let suggestion = point.suggestion, suggestion.wish == nil || localDay(suggestion.at) < day else { continue }
                 points.append(.init(type: .dismiss, at: at, id: point.id))
             }
-            for item in due(on: day) where item.suggested == true && item.wish == nil && !keepArticles.contains(item.path) {
+            for item in due(on: day) where item.suggested == true && (item.wish == nil || item.day < day)
+                && !keepArticles.contains(item.path) {
                 events.append(item.removingSuggestion(at: at, ignored: false))
             }
         }
         try save(events, points: points)
-        var message = "已加入候选区 \(accepted.count) 项。"
+        var message = ""
         if !skipped.isEmpty { message += "已跳过无效、重复或超量的推荐：\(skipped.joined(separator: "、"))" }
         return (accepted.count, message)
     }

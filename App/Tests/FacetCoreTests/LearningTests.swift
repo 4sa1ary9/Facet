@@ -375,6 +375,26 @@ struct LearningTests {
         }
     }
 
+    @Test func manualAddUsesFullEstimatesEvenWithNoTimeLeft() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            func study(_ offset: TimeInterval) throws -> Learning {
+                try Learning(index, at: start + offset, minutes: 5, preview: false)
+            }
+            try study(-86400).learn([model], at: start - 86400)
+            let first = try study(0)
+            let article = "llm/notes/资料.md"
+            try first.offerReading(article, at: start)
+            try study(1).addToToday("agent:wiki/工具.md", at: start + 1)
+            let full = try study(2)
+            #expect(full.remainingMinutes == 0 && full.planned == 8)
+            try full.generate([model, StudyTask.readingID(article)], at: start + 2)
+            let added = try study(3)
+            #expect(added.reviews.first?.minutes == 5 && added.reading.first?.minutes == 8)
+            #expect(added.planned == 21 && added.budget == 5 && added.candidates.isEmpty)
+        }
+    }
+
     @Test func budgetAndCarry() throws {
         try withWorkspace { root, db in
             for i in 0..<8 {
@@ -391,9 +411,9 @@ struct LearningTests {
             let recommended = preview.candidates.filter(\.recommended)
             #expect(preview.limit(for: preview.candidates) != nil)
             #expect(preview.limit(for: recommended) == nil)
-            let four = Set(preview.candidates.prefix(4).map(\.id))
-            #expect(throws: FacetError.self) { try preview.generate(four, at: next) }
-            try preview.generate(Set(recommended.map(\.id)), at: next)
+            #expect(preview.limit(for: Array(preview.candidates.prefix(4))) == nil)
+            #expect(preview.mainCandidates.isEmpty && preview.recommendedReviews.count == 3)
+            try preview.addRecommendedReviews(at: next)
             let small = try study(next, 6)
             #expect(small.planned == 6)
             #expect(small.deferred == 5)

@@ -15,7 +15,7 @@ private enum SettingsPage: String, CaseIterable {
 
     var info: (section: SettingsSection, symbol: String, subtitle: String, keywords: String) {
         switch self {
-        case .startup: (.general, "power", "登录时打开、启动页面、日程和最近打开的笔记", "开机自启 上次打开的标签页 控制台 显示日程和提醒事项 日历")
+        case .startup: (.general, "power", "登录时打开、启动页面、日程和最近打开的笔记", "开机自启 上次打开的标签页 控制台 显示日程和提醒事项 日历 每天 Agent 推荐")
         case .shortcuts: (.general, "keyboard", "按命令或按键查找默认快捷键", "键盘 快速打开 搜索 查找 大纲 反向链接 标签页 保存 前进 后退 放大 缩小 分屏 控制台 侧栏 Agent 处理投递 开始复习 撤销学习操作")
         case .about: (.general, "info.circle", "版本、应用位置和本机数据", "工作区 应用数据")
         case .theme: (.appearance, "circle.lefthalf.filled", "界面模式、浅色主题和深色主题", "跟随系统 配色")
@@ -283,10 +283,15 @@ struct FileLocation: View {
 
 private struct DashboardSettings: View {
     @AppStorage(DefaultsKey.recentCount) private var count = 5
+    @AppStorage(DefaultsKey.dailyRecommendation) private var dailyRecommendation = true
     @AppStorage(DefaultsKey.showAgenda) private var showAgenda = true
 
     var body: some View {
         SettingsGroup("控制台") {
+            Toggle(isOn: $dailyRecommendation) {
+                Text("每天首次打开控制台时让 Agent 推荐")
+                Text("每天调用一次当前选用的 Agent。").foregroundStyle(.secondary).interfaceFont(.callout)
+            }
             Toggle("显示日程和提醒事项", isOn: $showAgenda)
             LabeledContent("最近打开") {
                 Picker("最近打开", selection: $count) {

@@ -288,8 +288,10 @@ struct WorkspaceView: View {
                 }
                 if let path = model.readingTarget {
                     FavoriteButton(browser: model, id: path)
-                    let task = today.learning?.activeTask(for: path)
-                    let assignment = today.learning?.scheduledTask(for: path)
+                    let tab = model.active
+                    let assignment = today.learning.flatMap { tab.scheduledTask(for: path, in: $0) }
+                    let task = assignment.flatMap { today.learning?.link($0.path, point: $0.point) }
+                        ?? today.learning?.activeTask(for: path)
                     if let assignment { TodayTaskOptions(task: assignment, model: today, browser: model) }
                     if let task {
                         RelatedTaskButton(source: task, model: today, menu: true)
@@ -302,11 +304,12 @@ struct WorkspaceView: View {
                             today.offerReading(path, browser: model, next: true)
                         }
                     }
-                    if let study = today.learning, assignment?.point?.due != nil {
-                        DocumentCompletion(path: path, study: study, model: today, browser: model)
+                    if let assignment, assignment.point?.due != nil {
+                        TaskCompletion(task: assignment, model: today, browser: model)
                     } else {
                         Button("读完并确认知识点…", systemImage: "checkmark.circle") {
-                            today.presentMaterial(path, browser: model, finish: true)
+                            let question = assignment?.point?.block == nil ? nil : assignment
+                            today.presentMaterial(question?.path ?? path, browser: model, finish: true, pointID: question?.id)
                         }
                     }
                 }

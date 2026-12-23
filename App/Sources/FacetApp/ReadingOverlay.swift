@@ -42,8 +42,8 @@ struct ReadingOverlay: View {
             .overlay { HighlightButton(tab: tab, browser: browser) }
             .overlay(alignment: .trailing) {
                 if room, headings.count >= 3 {
-                    outline(height: proxy.size.height)
-                        .padding(.trailing, 18)
+                    outline(height: max(0, proxy.size.height - 60))
+                        .padding(.trailing, 18).padding(.bottom, 60)
                 }
             }
             .task(id: room ? tab.textRevision : nil) {
@@ -90,9 +90,9 @@ struct ReadingOverlay: View {
             room = clip.bounds.width - text.textContainerOrigin.x - container.size.width >= 80
         }
         progress = tab.readingProgress
+        tab.readingLine = tab.editor.readingLine
         guard !headings.isEmpty else { return }
-        let line = tab.editor.readingLine
-        current = headings.lastIndex { $0.line <= line } ?? 0
+        current = headings.lastIndex { $0.line <= tab.readingLine } ?? 0
     }
 
     private func outline(height: CGFloat) -> some View {

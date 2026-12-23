@@ -33,7 +33,8 @@ extension BrowserModel {
         defaults.set(readingPercentages, forKey: percentageKey)
     }
 
-    func resume(_ path: String, line: Int? = nil) {
+    func resume(_ path: String, line: Int? = nil, taskID: String? = nil) {
+        defer { if active.path == path { active.taskID = taskID } }
         if let line {
             open(path, line: line)
             return
@@ -523,6 +524,7 @@ extension BrowserModel {
             history.forward.removeAll()
         }
         tab.missingPart = nil
+        if position == nil { tab.taskID = nil }
         if isPDF, let sourcePath { tab.paperPath = sourcePath }
         if notice?.action == nil { message = nil }
         if beside {

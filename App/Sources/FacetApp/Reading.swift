@@ -16,6 +16,7 @@ enum DefaultsKey {
     static let newNotesAtRoot = "newNotesAtRoot"
     static let sidebarVisible = "sidebarVisible"
     static let sidebarWidth = "sidebarWidth"
+    static let dailyRecommendation = "dailyRecommendation"
     static let showAgenda = "showAgenda"
     static let recentCount = "recentCount"
     static let historyDays = "historyDays"

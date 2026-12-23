@@ -6,11 +6,7 @@ package enum StudyArea: String, CaseIterable {
 }
 
 package struct StudyTask: Identifiable, Sendable {
-    package enum Stage: String, CaseIterable, Sendable {
-        case ongoing = "继续"
-        case review = "复习"
-        case fresh = "新内容"
-    }
+    package enum Stage: Sendable { case ongoing, review, fresh }
 
     package let path: String
     package var point: StudyPoint?
@@ -25,10 +21,10 @@ package struct StudyTask: Identifiable, Sendable {
         article?.action == .today || article?.action == .unread || point?.task?.type == .today
     }
     package var removable: Bool { article == nil && point?.task?.type == .backlog && point?.due == nil }
+    fileprivate var suggestedAt: Date? { article?.suggested == true ? article?.at : point?.suggestion?.at }
     private var rank: Int { article?.rank ?? point?.suggestion?.rank ?? .max }
     fileprivate static func priority(_ lhs: Self, _ rhs: Self) -> Bool {
-        let a = lhs.article?.suggested == true ? lhs.article?.at : lhs.point?.suggestion?.at
-        let b = rhs.article?.suggested == true ? rhs.article?.at : rhs.point?.suggestion?.at
+        let a = lhs.suggestedAt, b = rhs.suggestedAt
         if a != b { return (a ?? .distantPast) > (b ?? .distantPast) }
         return lhs.rank < rhs.rank
     }
@@ -54,25 +50,63 @@ extension StudyTask {
 }
 
 extension Learning {
-    // 时间预算可能只够一块。Agent 仍需看到另一块可以选的新知识。
-    package static func recommendationPreview(_ index: Index, at: Date = .now, minutes: Int) throws -> Learning {
+    package var mainCandidates: [StudyTask] {
+        let suggestions = candidates.filter { $0.suggestion != nil }
+        if !suggestions.isEmpty { return suggestions.sorted(by: StudyTask.priority) }
+        let foldReviews = candidates.count(where: { $0.point?.due != nil }) > 5
+        return candidates.filter { $0.recommended && (!foldReviews || $0.point?.due == nil) }
+    }
+
+    // 遗留条目可能占满预算。两块都要给出可选的新知识，Agent 才能决定延续还是换新。
+    // `ids` 是 Agent 已选的条目，等待期间学习记录变化也不能让它们失效。
+    package static func recommendationPreview(_ index: Index, at: Date = .now, minutes: Int,
+                                              including ids: Set<String> = []) throws -> Learning {
         var preview = try Learning(index, at: at, minutes: minutes)
         let plan = preview.plan
-        let covered = Set(preview.candidates.map { plan.area(of: $0.path) })
-        if covered.count < StudyArea.allCases.count {
-            let pending = Set(plan.items.compactMap { plan.targets[$0.path] })
-            let available = preview.points.values.filter {
-                $0.due == nil && $0.task == nil && !$0.ignored && ($0.block != nil || !pending.contains($0.path)) && !covered.contains(plan.area(of: $0.path))
-            }
-            for area in StudyArea.allCases where !covered.contains(area) {
-                let options = available.filter { plan.area(of: $0.path) == area }.sorted { $0.id < $1.id }
-                for point in options.prefix(ReadingPlan.pickLimit) {
-                    let cost = point.block == nil ? preview.readingMinutes(point.path) : 5
-                    preview.candidates.append(.init(path: point.path, point: point, minutes: cost, reason: "新知识"))
-                }
+        let listed = Set(preview.candidates.map(\.id))
+        let fresh = preview.freshPoints.filter { $0.suggestion == nil && $0.task == nil && !listed.contains($0.id) }
+        for area in StudyArea.allCases {
+            let options = fresh.filter { plan.area(of: $0.path) == area }
+            let count = preview.candidates.count { $0.reason == Self.freshReason && $0.suggestion == nil && plan.area(of: $0.path) == area }
+            let shown = Set(options.prefix(max(0, ReadingPlan.pickLimit - count)).map(\.id)).union(ids)
+            for point in options where shown.contains(point.id) {
+                let cost = point.block == nil ? preview.readingMinutes(point.path) : 5
+                preview.candidates.append(.init(path: point.path, point: point, minutes: cost, reason: Self.freshReason))
             }
         }
         return preview
+    }
+
+    private static let freshReason = "新知识"
+
+    // 按最近实际学习的七天在库和主题之间轮换，空过的日子不改变顺序。
+    private var freshPoints: [StudyPoint] {
+        let blocked = Set(plan.items.compactMap { plan.targets[$0.path] })
+        let fresh = points.values.filter { $0.due == nil && !$0.ignored && ($0.block != nil || !blocked.contains($0.path)) }
+        var groups = Dictionary(grouping: fresh.sorted { $0.id > $1.id }, by: \.topic)
+        var counts = [String: Int]()
+        var libraries = [String: Int]()
+        for date in history.keys.sorted(by: >).prefix(7) {
+            for id in history[date] ?? [] {
+                if let point = points[id] {
+                    counts[point.topic, default: 0] += 1
+                    libraries[point.library, default: 0] += 1
+                }
+            }
+        }
+        let total = libraries.values.reduce(0, +)
+        let heavy = Set(libraries.keys.filter { total >= 4 && libraries[$0, default: 0] * 2 > total })
+        func rank(_ p: StudyPoint) -> (Int, Int, Int, String) {
+            (heavy.contains(p.library) ? 1 : 0, libraries[p.library, default: 0], counts[p.topic, default: 0], p.id)
+        }
+        var result = [StudyPoint]()
+        while let point = groups.values.compactMap(\.last).min(by: { rank($0) < rank($1) }) {
+            groups[point.topic]?.removeLast()
+            libraries[point.library, default: 0] += 1
+            counts[point.topic, default: 0] += 1
+            result.append(point)
+        }
+        return result
     }
 
     func recommendationContext(articles: [String], for date: String) throws -> String {
@@ -97,11 +131,23 @@ extension Learning {
         }
         var options = (date == day ? candidates : []).map { item in
             let point = item.point
-            let date = item.article?.at ?? point?.task?.at
             let task = link(item.path, point: point)
-            let progress = plan.lastSession(item.path).map { "继续读，上次读了 \($0) 分钟" }
+            var source = [item.reason]
+            var since = item.article?.day ?? point?.task.map { localDay($0.at) } ?? point?.due
+            if item.unfinished || item.article?.action == .progress {
+                let reason = item.article?.originalReason ?? item.article?.reason ?? point?.task?.reason ?? ""
+                source = ["已加入待办但未完成，计划日 \(since ?? "")，原理由：\(reason)"]
+            }
+            if let reason = item.suggestion, let at = item.suggestedAt {
+                let date = localDay(at)
+                if !item.unfinished { since = date }
+                source.append("已推荐但未读，推荐日 \(date)，原理由：\(reason)")
+            }
+            if item.article != nil, plan.inProgress(item.path) {
+                source.append(plan.lastSession(item.path).map { "上次读了 \($0) 分钟" } ?? "已读一部分")
+            }
             return Option(id: item.id, path: nil, area: plan.area(of: item.path).rawValue, title: task.title,
-                          source: progress ?? item.reason, since: date.map(localDay) ?? point?.due,
+                          source: source.joined(separator: "；"), since: since,
                           minutes: item.minutes, pins: point?.pins.sorted() ?? [], linked: links(task))
         }
         for file in articles {
@@ -139,7 +185,6 @@ extension Learning {
 
         mutating func reserve(_ minutes: Int, for path: String, paper isPaper: Bool) -> String? {
             if isPaper, let paper, paper != path { return ReadingPlan.paperLimit }
-            guard minutes <= remaining else { return "今天还剩 \(allowance) 分钟，请减少勾选或调整每日预算。" }
             if large.contains(path) && !occupied.contains(path) {
                 guard occupied.count < 5 else { return "每天最多安排 5 份大文档。" }
                 occupied.insert(path)
@@ -180,7 +225,7 @@ extension Learning {
             } else {
                 let reason = switch item.action {
                 case _ where plan.inProgress(path): "继续读"
-                case .today, .unread: "上次未读"
+                case .today, .unread: "上次未完成"
                 case .tomorrow: "推迟阅读"
                 case .next: "下次读"
                 case .revisit, .matched: "回访"
@@ -198,7 +243,7 @@ extension Learning {
             if task.type == .today && localDay(task.at) == day {
                 selected.append(point)
             } else {
-                let reason = task.type == .today ? "上次未完成" : task.type == .backlog ? "手动选择" : "新知识"
+                let reason = task.type == .today ? "上次未完成" : task.type == .backlog ? "手动选择" : Self.freshReason
                 backlog.append((task.at, .init(path: point.path, point: point, minutes: point.minutes, reason: reason)))
             }
         }
@@ -207,7 +252,7 @@ extension Learning {
         usedLarge.formUnion(large.intersection(paths))
         var capacity = available
         func reserve(_ path: String, _ minutes: Int, block: Bool = false) -> Bool {
-            capacity.reserve(minutes, for: path, paper: !block && plan.isResearchPaper(path)) == nil
+            minutes <= capacity.remaining && capacity.reserve(minutes, for: path, paper: !block && plan.isResearchPaper(path)) == nil
         }
 
         let due = points.values.filter { !reserved.contains($0.id) && ($0.due.map { $0 <= day } ?? false) }.sorted {
@@ -227,7 +272,7 @@ extension Learning {
             return 4
         }
         waiting.sort { priority($0) < priority($1) }
-        // 优先给预算内的 Agent 建议标星，没有可用建议时标记本地候选。
+        // 预算只影响本地初选和自动安排的复习。
         var hasSuggestion = false
         for var item in waiting {
             if compressed && !plan.isResearchPaper(item.path) {
@@ -266,33 +311,11 @@ extension Learning {
         let latest = history.keys.max() ?? day
         let overdue = due.filter { $0.due! < day && $0.due! <= latest }
         if preview && deferred == 0 && overdue.count < 5 {
-            let blocked = Set(plan.items.compactMap { plan.targets[$0.path] })
-            let fresh = points.values.filter { $0.due == nil && !$0.ignored && !reserved.contains($0.id) && ($0.block != nil || !blocked.contains($0.path)) }
-            var groups = Dictionary(grouping: fresh.sorted { $0.id > $1.id }, by: \.topic)
-            // 按最近实际学习的七天轮换，空过的日子不改变新知识的顺序。
-            var counts = [String: Int]()
-            var libraries = [String: Int]()
-            for date in history.keys.sorted(by: >).prefix(7) {
-                for id in history[date] ?? [] {
-                    if let point = points[id] {
-                        counts[point.topic, default: 0] += 1
-                        libraries[point.library, default: 0] += 1
-                    }
-                }
-            }
-            let total = libraries.values.reduce(0, +)
-            let heavy = Set(libraries.keys.filter { total >= 4 && libraries[$0, default: 0] * 2 > total })
-            while capacity.remaining >= 5 {
-                func rank(_ p: StudyPoint) -> (Int, Int, Int, String) {
-                    (heavy.contains(p.library) ? 1 : 0, libraries[p.library, default: 0], counts[p.topic, default: 0], p.id)
-                }
-                guard let point = groups.values.compactMap(\.last).min(by: { rank($0) < rank($1) }) else { break }
-                groups[point.topic]?.removeLast()
+            for point in freshPoints where !reserved.contains(point.id) {
+                guard capacity.remaining >= 5 else { break }
                 let cost = min(budget, point.block != nil ? 5 : readingMinutes(point.path))
                 guard reserve(point.path, cost, block: point.block != nil) else { continue }
-                libraries[point.library, default: 0] += 1
-                counts[point.topic, default: 0] += 1
-                candidates.append(.init(path: point.path, point: point, minutes: cost, reason: "新知识", recommended: true))
+                candidates.append(.init(path: point.path, point: point, minutes: cost, reason: Self.freshReason, recommended: true))
                 if !next.isEmpty { includeNext(for: point) }
             }
         }
@@ -305,11 +328,26 @@ extension Learning {
     }
 
     package func generate(_ ids: Set<String>, at: Date = .now) throws {
-        let chosen = candidates.filter { ids.contains($0.id) }
+        var chosen = candidates.filter { ids.contains($0.id) }
         guard day == localDay(at), !chosen.isEmpty, ids.count == chosen.count else {
             throw FacetError("候选已变化，请重新选择。")
         }
+        for i in chosen.indices { chosen[i].minutes = manualMinutes(for: chosen[i]) }
         try schedule(chosen, at: at)
+    }
+
+    package func manualMinutes(for item: StudyTask) -> Int {
+        if let article = item.article {
+            if article.action != .progress && article.action != .today, let minutes = article.minutes { return minutes }
+            return estimatedMinutes(item.path)
+        }
+        if item.point?.due != nil || item.point?.block != nil { return 5 }
+        return estimatedMinutes(item.path)
+    }
+
+    package func addRecommendedReviews(at: Date = .now) throws {
+        guard day == localDay(at), !recommendedReviews.isEmpty else { throw FacetError("复习安排已变化，请重新确认。") }
+        try schedule(recommendedReviews, at: at)
     }
 
     package func addToToday(_ id: String, at: Date = .now) throws {
@@ -318,7 +356,7 @@ extension Learning {
               !plan.items.contains(where: { plan.targets[$0.path] == point.path && point.block == nil }) else {
             throw FacetError("该知识点已有安排，请在控制台查看。")
         }
-        let cost = point.block == nil ? readingMinutes(point.path) : 5
+        let cost = point.block == nil ? estimatedMinutes(point.path) : 5
         try schedule([.init(path: point.path, point: point, minutes: cost, reason: "手动选择")], at: at)
     }
 
@@ -343,9 +381,6 @@ extension Learning {
     package func setMinutes(_ minutes: Int, for task: StudyTask, at: Date = .now) throws {
         guard day == localDay(at), (1...240).contains(minutes) else { throw FacetError("请重新确认日期和时长。") }
         if var current = today.first(where: { $0.matchesAssignment(task) }) {
-            guard minutes - current.minutes <= remainingMinutes else {
-                throw FacetError("今天最多还可增加 \(remainingMinutes) 分钟。")
-            }
             current.minutes = minutes
             try saveToday([current], at: at)
         } else if let item = task.article, plan.isResearchPaper(task.path),
@@ -372,7 +407,8 @@ extension Learning {
                 articles.append(.init(at: at, path: article.path, day: day, reason: article.reason,
                                       action: .today, wish: article.wish, minutes: item.minutes))
             } else {
-                events.append(.init(type: .today, at: at, id: item.id, minutes: item.minutes))
+                events.append(.init(type: .today, at: at, id: item.id, minutes: item.minutes,
+                                    reason: item.suggestion ?? item.point?.task?.reason ?? item.reason))
             }
         }
         var plan = plan

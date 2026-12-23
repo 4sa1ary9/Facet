@@ -36,6 +36,7 @@ package struct StudyPoint: Identifiable, Sendable {
     package let block: String?
     let back: String?
     package var answerLine: Int?
+    var questionLines: Range<Int>?
     package var knowledge = false
     package var career = false
     package var related = Set<String>()
@@ -59,6 +60,7 @@ package struct Learning: Sendable {
     let date: Date
     private var ratings = [String: [(Date, Grade)]]()
     package let budget: Int
+    package let recommendedToday: Bool
     package let marks: [UUID: Highlight]
     let markHistory: [String: Int]
     package private(set) var points = [String: StudyPoint]()
@@ -112,6 +114,9 @@ package struct Learning: Sendable {
         var plan = ReadingPlan(index, events: log.reading)
         plan.matchNewNotes(at: at)
         day = localDay(at)
+        let start = Calendar.current.startOfDay(for: at)
+        recommendedToday = log.points.contains { $0.at >= start && $0.type == .candidate }
+            || log.reading.contains { $0.at >= start && $0.suggested == true }
         budget = max(0, minutes)
         self.plan = plan
         (marks, markHistory) = try Self.restoreMarks(log.marks, index: index)
@@ -139,8 +144,10 @@ package struct Learning: Sendable {
                 var point = StudyPoint(id: id, title: card.title, path: path, topic: topic,
                     line: card.block?.line, block: card.block?.id, back: card.back, answerLine: card.answer?.line,
                     knowledge: knowledge, career: career)
-                if career, let block = card.block, let edges = index.connections[path] {
-                    let lines = (card.answer?.line ?? block.line)..<(card.answer?.end ?? block.end)
+                if let block = card.block {
+                    point.questionLines = (card.answer?.line ?? block.line)..<(card.answer?.end ?? block.end)
+                }
+                if career, let block = card.block, let lines = point.questionLines, let edges = index.connections[path] {
                     point.related.formUnion(edges.outgoing.filter { lines.contains($0.sourceLine) }.map(\.path))
                     point.related.formUnion(edges.incoming.filter { $0.anchor == "^" + block.id }.map(\.path))
                 }
@@ -241,6 +248,11 @@ package struct Learning: Sendable {
     private func readingKind(_ path: String) -> ReadingKind {
         if plan.isResearchPaper(path) { return .paper }
         return large.contains(path) ? .longArticle : .article
+    }
+
+    func estimatedMinutes(_ path: String) -> Int {
+        let kind = readingKind(path)
+        return estimates[kind] ?? kind.rawValue
     }
 
     func readingMinutes(_ path: String) -> Int {

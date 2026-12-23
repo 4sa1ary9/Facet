@@ -25,6 +25,7 @@ struct TodayView: View {
     var sidePanel = false
     @State private var recentExpanded = true
     @State private var now = Date()
+    @AppStorage(DefaultsKey.dailyRecommendation) private var dailyRecommendation = true
     @AppStorage(DefaultsKey.showAgenda) private var showAgenda = true
     @AppStorage(DefaultsKey.recentCount) private var recentCount = 5
     private var themes = ThemeChoice()
@@ -38,6 +39,11 @@ struct TodayView: View {
             } else {
                 header.workspaceHeader()
                 dashboard
+                    // 应用在后台时不调用，避免夜里跨天后自行运行。
+                    .task(id: dailyRecommendation && NSApp.isActive && !browser.refreshing && !model.busy && model.readingPreset != nil
+                          ? model.learning?.day : nil) {
+                        model.recommendIfNeeded(browser)
+                    }
             }
         }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now = $0 }
@@ -61,7 +67,7 @@ struct TodayView: View {
             HStack(alignment: .top, spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        if !showingAgent && !model.recommending && (model.busy || model.pending != nil || model.selectionMessage != nil || model.quickReply != nil || !model.conversation.isEmpty) {
+                        if !showingAgent && ((model.busy && !model.recommending) || model.pending != nil || model.selectionMessage != nil || model.quickReply != nil || !model.conversation.isEmpty) {
                             AgentResult(model: model, browser: browser, compact: true).dashboardCard()
                         }
                         if browser.refreshing && browser.revision == 0 {

@@ -43,7 +43,7 @@ flowchart LR
 | 控制台与偏好 | TodayModel 持有收件箱、学习状态、复习队列、Agent 请求与待确认建议。TodayView 切换控制台和 ReviewSessionView，ReadingSection 组合 LearningOverview、StudyRow 与 CandidateSection，MaterialSheet 确认学习内容和参考资料 | PaneFocus 处理活动窗格的复习按键，AgentResult 和 DecisionView 展示建议与决策，Copy 提供文案，NoteTheme 管配色，App 的 Reading.swift 管排版与侧栏偏好 | WorkspaceTests、系统外观与键盘操作 |
 | 系统日程 | Agenda 按时间区间与权限读取 EventKit，AgendaView 请求授权、展示和完成待办 | 主动规划才给 Agent 日程与待办，确认建议才写入新提醒，授权说明在 Info.plist | LearningTests 的建议校验、需授权的本机验收 |
 
-标题栏左侧依次放置导航、常驻控制台和文档标签。右侧依次是文档模式、Agent、右侧控制台和更多操作。控制台固定为首个标签，不参与关闭和重排。点按当前模式展开「实时」「源码」「阅读」菜单，勾选项表示当前标签的模式。分屏可从「更多」打开，也可拖动标签到正文左右两侧。
+标题栏左侧依次放置导航、常驻控制台和文档标签。右侧依次是文档模式、Agent、右侧控制台和更多操作。控制台固定为首个标签，不参与关闭和重排。文档模式以图标表示当前标签的模式，点按展开「阅读」「实时」「源码」菜单。分屏可从「更多」打开，也可拖动标签到正文左右两侧。
 
 Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间不足时，打开右栏会临时收起左栏，关闭右栏后恢复原来的偏好。待办完成按钮悬浮在活动窗格的右下角，查找时隐藏，划线按钮出现在同一角落时让位。未安排笔记的已读操作放在编辑器的滚动留白内。悬停笔记标签可查看完整路径。窄窗口、分屏、论文、PDF 和保存冲突时，文档在 `workspaceHeader()` 内显示路径和相关操作。`WorkspaceLayout` 负责侧栏、拖动手柄和正文布局。侧栏切换、库选择和专注区共用一行。
 

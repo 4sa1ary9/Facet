@@ -34,6 +34,14 @@ extension RenderPlanner.Mode {
         case .preview: "阅读"
         }
     }
+
+    var symbol: String {
+        switch self {
+        case .source: "chevron.left.forwardslash.chevron.right"
+        case .live: "pencil.line"
+        case .preview: "book"
+        }
+    }
 }
 
 enum Appearance: String {

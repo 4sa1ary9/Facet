@@ -32,13 +32,16 @@ extension WorkspaceView {
 
     var modePicker: some View {
         let tab = model.active
-        return Picker("文档模式", selection: Binding(get: { tab.mode }, set: tab.setMode)) {
-            ForEach(RenderPlanner.Mode.displayOrder, id: \.self) { mode in
-                Text(mode.title).tag(mode)
-            }
+        // 三个图标宽窄不一，固定宽度，切换模式时不会挤到相邻按钮。
+        return Menu("文档模式", systemImage: tab.mode.symbol) {
+            Picker("文档模式", selection: Binding(get: { tab.mode }, set: tab.setMode)) {
+                ForEach(RenderPlanner.Mode.displayOrder, id: \.self) { mode in
+                    Label(mode.title, systemImage: mode.symbol).tag(mode)
+                }
+            }.pickerStyle(.inline).labelsHidden()
         }
-        .labelsHidden().pickerStyle(.menu).fixedSize()
-        .help("选择文档模式")
+        .menuIndicator(.hidden).pointerStyle(.link).frame(width: 38)
+        .help("文档模式：\(tab.mode.title)").accessibilityLabel("文档模式").accessibilityValue(tab.mode.title)
     }
 
     var tabBar: some View {
@@ -56,8 +59,8 @@ extension WorkspaceView {
                 if model.file != nil { reader.scrollTo(model.activeTab.id) }
             }
         }
-        // 左右常驻工具占 390 点，另为合并分屏和保存各留一个按钮位，避免编辑时标签跳动。
-        .frame(width: max(100, model.windowWidth - 390 - 2 * 34), height: 32)
+        // 左右常驻工具占 372 点，另为合并分屏和保存各留一个按钮位，避免编辑时标签跳动。
+        .frame(width: max(100, model.windowWidth - 372 - 2 * 34), height: 32)
         .background(tabAnchor)
         .coordinateSpace(name: "tabs")
     }

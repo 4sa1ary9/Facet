@@ -13,6 +13,7 @@ struct ReadingSection: View {
         Group {
             if let study = model.learning {
                 LearningOverview(study: study, browser: browser, compact: compact).dashboardCard()
+                TrackSection(study: study, model: model, browser: browser).dashboardCard()
             }
             todayTasks.dashboardCard()
             if let study = model.learning {

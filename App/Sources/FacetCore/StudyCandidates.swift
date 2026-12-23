@@ -64,7 +64,7 @@ extension Learning {
     // 遗留条目可能占满预算。两块都要给出可选的新知识，Agent 才能决定延续还是换新。
     // `ids` 是 Agent 已选的条目，等待期间学习记录变化也不能让它们失效。
     package static func recommendationPreview(_ index: Index, at: Date = .now, minutes: Int,
-                                              including ids: Set<String> = []) throws -> Learning {
+                                              including ids: Set<String> = [], searchTracks: Bool = true) throws -> Learning {
         var preview = try Learning(index, at: at, minutes: minutes)
         let plan = preview.plan
         let listed = Set(preview.candidates.map(\.id))
@@ -78,6 +78,7 @@ extension Learning {
                 preview.candidates.append(.init(path: point.path, point: point, minutes: cost, reason: Self.freshReason))
             }
         }
+        if searchTracks { try preview.includeTracks() }
         return preview
     }
 

@@ -115,7 +115,7 @@ extension Workspace {
                 let prefix = root + "/.facet/"
                 guard path.hasPrefix(prefix) else { return false }
                 let item = path.dropFirst(prefix.count)
-                return item == "focus.json" || item == "log" || item == "plans"
+                return item == "focus.json" || item == "tracks.json" || item == "log" || item == "plans"
                     || item.wholeMatch(of: #/log/\d{4}-\d{2}(/[^./][^/]*\.jsonl)?/#) != nil
                     || item.wholeMatch(of: #/plans/\d{4}-\d{2}-\d{2}\.md/#) != nil
             }

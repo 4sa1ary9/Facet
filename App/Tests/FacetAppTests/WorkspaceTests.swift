@@ -1051,6 +1051,83 @@ struct WorkspaceTests {
         #expect(browser.path == "llm/wiki/模型 A.md")
     }
 
+    @Test(.timeLimit(.minutes(1))) func trackResearchAndRecommendation() async throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let root = base.appendingPathComponent("Knowledge")
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: base)
+        }
+        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("FacetCoreTests/Fixtures")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: fixtures, to: root)
+        let fake = root.appendingPathComponent("fake-agent")
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        let model = TodayModel(root: root, defaults: defaults)
+        model.loadPresets()
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        model.refreshStudy(browser)
+        let workspace = try Workspace(root)
+        let fm = FileManager.default
+        let hold = root.appendingPathComponent("hold-research")
+        try Data().write(to: hold)
+        model.selectPreset("track")
+        model.draft = "学习模型"
+        let role = try #require(model.preset)
+        model.send(role, browser: browser, input: .draft(context: ""), executable: fake)
+        let id = try #require(try workspace.tracks().first?.id)
+        #expect(model.draft.isEmpty && !model.busy)
+        while model.research != nil && !fm.fileExists(atPath: root.appendingPathComponent("research-input").path) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(model.research?.id == id)
+        #expect(model.editTrack(id, title: "自己的名称", goal: "新的目标", browser: browser))
+        #expect(model.createTrack("另一个目标", browser: browser, executable: fake))
+        let queued = try #require(model.researchQueue.first?.id)
+        model.stopResearch(queued)
+        try fm.removeItem(at: hold)
+        while model.research != nil || !model.researchQueue.isEmpty { await Task.yield() }
+        let tracks = try workspace.tracks()
+        let result = try #require(tracks.first)
+        #expect(result.title == "自己的名称" && result.goal == "新的目标" && result.topics.first?.title == "推理")
+        #expect(tracks.last?.researched == nil && model.recommendAfterResearch)
+        model.removeTopic("推理", from: id, browser: browser)
+        #expect(try workspace.tracks().first?.topics.isEmpty == true)
+        browser.notice?.action?.perform()
+        #expect(try workspace.tracks().first?.topics.first?.title == "推理")
+
+        defaults.set(false, forKey: DefaultsKey.dailyRecommendation)
+        let gate = root.appendingPathComponent("hold-selection")
+        try Data().write(to: gate)
+        model.recommendIfNeeded(browser, executable: fake)
+        #expect(model.recommending && !model.recommendAfterResearch)
+        while model.busy && !fm.fileExists(atPath: root.appendingPathComponent("selection-input").path) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(model.busy)
+        model.endTrack(id, browser: browser)
+        try fm.removeItem(at: gate)
+        while model.busy { await Task.yield() }
+        #expect(model.learning?.candidates.isEmpty == true && model.learning?.recommendedToday == false)
+        model.recommendIfNeeded(browser, executable: fake)
+        #expect(!model.busy)
+        model.restoreTrack(id, browser: browser)
+        #expect(model.editTrack(id, title: "保留", goal: "无效回复", browser: browser))
+        model.startResearch(id, browser: browser, executable: fake)
+        while model.research != nil || !model.researchQueue.isEmpty { await Task.yield() }
+        #expect(model.researchErrors[id] != nil && !model.recommendAfterResearch)
+        #expect(try workspace.tracks().first?.topics.first?.title == "推理")
+        #expect(model.createTrack("无效回复", browser: browser, executable: fake))
+        while model.research != nil || !model.researchQueue.isEmpty { await Task.yield() }
+        let failed = try #require(try workspace.tracks().last)
+        #expect(failed.goal == "无效回复" && failed.researched == nil && model.researchErrors[failed.id] != nil)
+        #expect(!model.recommendAfterResearch)
+    }
+
     @Test func independentActionsDoNotConsumeChatOrPendingSelection() async throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))

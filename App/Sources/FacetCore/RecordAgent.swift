@@ -47,7 +47,7 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
         switch self {
         case .claude:
             // Skill 只加载 ~/.claude/skills 的说明，没有写入工具时也是只读的，预设里的技能才能用上。
-            var allowed = AgentPreset.readTools.filter(preset.tools.contains) + ["Skill"]
+            var allowed = AgentPreset.readTools.filter(preset.tools.contains) + ["Skill"] + preset.webTools
             if writable { allowed += AgentPreset.knowledgeTools }
             args = ["-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config",
                     "--settings", #"{"disableAllHooks":true}"#,
@@ -57,7 +57,7 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
             if let session { args += ["--resume", session] }
         case .codex:
             args = ["--disable", "hooks", "exec", "--json", "--skip-git-repo-check", "--sandbox", writable ? "workspace-write" : "read-only",
-                    "-c", "approval_policy=\"never\"", "-c", writable ? "web_search=\"live\"" : "web_search=\"disabled\"",
+                    "-c", "approval_policy=\"never\"", "-c", writable || preset.webTools.contains("WebSearch") ? "web_search=\"live\"" : "web_search=\"disabled\"",
                     "-c", "sandbox_workspace_write.network_access=\(writable)", "-c", "developer_instructions=" + (try quoted(system))]
             args += selection
             if let session { args += ["resume", session] }

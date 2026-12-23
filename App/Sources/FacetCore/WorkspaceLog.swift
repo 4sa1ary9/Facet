@@ -67,9 +67,17 @@ struct WorkspaceLog {
     private(set) var reading = [PlannedReading]()
     private(set) var marks = [HighlightEvent]()
     private(set) var points = [PointEvent]()
+    // 保留知识点与阅读之间的原始行序。新推荐可以清除旧归属。
+    struct TrackEvent {
+        let point: Bool
+        let key: String
+        let completed: Bool
+        let placement: Track.Placement?
+    }
+    private(set) var trackEvents = [TrackEvent]()
     private(set) var tasks = [String: Bool]()
 
-    init(_ workspace: Workspace, for selection: Selection, through date: Date = .distantFuture) throws {
+    init(_ workspace: Workspace, for selection: Selection, through date: Date = .distantFuture, trackProgress: Bool = false) throws {
         let directory = Workspace.logDirectory
         let log = try workspace.file(directory)
         let fm = FileManager.default
@@ -150,11 +158,11 @@ struct WorkspaceLog {
         }
         // 同一毫秒内按月份、设备文件名和行序重放，移动只影响它之前的记录。
         entries.sort { ($0.at, $0.order) < ($1.at, $1.order) }
-        resolve(entries, through: date)
+        resolve(entries, through: date, trackProgress: trackProgress)
         if hasTasks { collectTasks(since: start) }
     }
 
-    private mutating func resolve(_ entries: [Entry], through date: Date) {
+    private mutating func resolve(_ entries: [Entry], through date: Date, trackProgress: Bool) {
         var redirects = [String: String]()
         var physical = [String: String]()
         func merge(_ moved: [String: String]?, into paths: inout [String: String]) {
@@ -172,6 +180,10 @@ struct WorkspaceLog {
                 if let path = physical[item.path] { item.path = path }
                 item.siblings = item.siblings?.map { physical[$0] ?? $0 }
                 reading.append(item)
+                if trackProgress, item.suggested == true || item.action == .done {
+                    trackEvents.append(.init(point: false, key: item.path, completed: item.action == .done,
+                                             placement: item.track.map { .init(track: $0, topic: item.topic) }))
+                }
             case .point(let event) where event.type == .move:
                 merge(event.redirects, into: &redirects)
                 merge(event.physical, into: &physical)
@@ -179,8 +191,13 @@ struct WorkspaceLog {
                 if let id = redirects[event.id] { event.id = id }
                 if let path = event.material, let new = redirects[path] { event.material = new }
                 points.append(event)
+                if trackProgress, event.type == .candidate || event.type == .learn || event.type == .review {
+                    trackEvents.append(.init(point: true, key: event.id, completed: event.type != .candidate,
+                                             placement: event.track.map { .init(track: $0, topic: event.topic) }))
+                }
             }
         }
+        trackEvents.reverse()
         marks.reverse()
         reading.reverse()
         points.reverse()
@@ -196,6 +213,14 @@ struct WorkspaceLog {
             default: return false
             }
         }
+    }
+
+    // 只隐藏自动候选。保留 trackEvents 中的归属，已经确认的待办和历史进度仍能归组。
+    mutating func hideEndedRecommendations(_ tracks: [Track]) {
+        let ended = Set(tracks.filter { $0.ended != nil }.map(\.id))
+        guard !ended.isEmpty else { return }
+        points.removeAll { $0.type == .candidate && $0.track.map(ended.contains) == true }
+        reading.removeAll { $0.suggested == true && $0.automatic == true && $0.track.map(ended.contains) == true }
     }
 
     private mutating func collectTasks(since start: Date) {

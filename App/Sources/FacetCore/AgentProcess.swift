@@ -32,7 +32,8 @@ package final class ProcessingRun: Sendable {
                 environment: env, cwd: workspace.path, stdio: [input.fileHandleForReading, output.fileHandleForWriting, stderr])
             return state.pid
         }
-        let timer = DispatchSource.makeTimerSource(queue: .global())
+        // 全局并发队列会被同时等待 Agent 的线程占满，超时和写入各用独立的串行队列。
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "facet.agent-timeout"))
         timer.schedule(deadline: .now() + .seconds(Self.timeoutMinutes * 60))
         timer.setEventHandler { [process] in
             process.withLock {
@@ -53,7 +54,7 @@ package final class ProcessingRun: Sendable {
         do {
             try input.fileHandleForReading.close()
             try output.fileHandleForWriting.close()
-            DispatchQueue.global().async(group: group) {
+            DispatchQueue(label: "facet.agent-input").async(group: group) {
                 defer { try? writer.close() }
                 do { try writer.write(contentsOf: Data(command.request.utf8)) }
                 catch { inputFailed.withLock { $0 = true } }

@@ -49,6 +49,14 @@ case "$prompt" in
     *归档原始资料*) mkdir -p computer-vision/raw/web; echo 新 > computer-vision/raw/web/new.md; echo 索引 >> computer-vision/raw/README.md ;;
 esac
 case "$prompt" in
+    *为一条长期学习主线*)
+        printf '%s' "$prompt" > research-input
+        while [ -e hold-research ]; do sleep 0.05; done
+        reply='{\"title\":\" 模型求职 \",\"summary\":\"关注推理\",\"topics\":[{\"title\":\" 推理 \",\"detail\":\"能解释推理成本\",\"keywords\":[\"模型\",\"推理开销\"],\"gap\":\"缺少实测\"}],\"sources\":[{\"title\":\"岗位\",\"url\":\"https://example.org/job\"},{\"title\":\"本地\",\"url\":\"file:///tmp\"},{}]}' ;;
+    *选文*进行中的主线*)
+        printf '%s' "$prompt" > selection-input
+        while [ -e hold-selection ]; do sleep 0.05; done
+        reply='{\"picks\":[{\"id\":\"llm:wiki/模型 A.md\",\"topic\":\"1.1\",\"reason\":\"接着学模型\"},{\"path\":\"llm/notes/补充.md\",\"topic\":\"1.1\",\"reason\":\"阅读补充材料\"},{\"id\":\"cv-crack:skeleton\",\"relatedTo\":\"llm/notes/补充.md\",\"reason\":\"理解骨架\"},{\"id\":\"agent:wiki/工具.md\",\"reason\":\"无归属\"}]}' ;;
     *隔离提醒样本*) reply='{\"reminders\":[\"甲\",\"乙\"]}' ;;
     *只整理以下候选*) reply='{\"items\":[{\"ids\":[\"llm:wiki/模型 A.md\"],\"question\":\"问题\",\"keyPoints\":[\"重点\"],\"materials\":[],\"reason\":\"依据\"}]}' ;;
     *选文*关联测试*)

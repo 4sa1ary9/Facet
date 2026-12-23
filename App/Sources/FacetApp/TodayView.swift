@@ -34,6 +34,13 @@ struct TodayView: View {
     @FocusState private var selection: String?
     @State private var decision: Record?
 
+    private var recommendationID: String? {
+        guard NSApp.isActive, !browser.refreshing, !model.busy, model.readingPreset != nil,
+              let day = model.learning?.day else { return nil }
+        if model.recommendAfterResearch { return "research-" + day }
+        return dailyRecommendation ? day : nil
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if !sidePanel, let session = model.review {
@@ -42,8 +49,8 @@ struct TodayView: View {
                 header.workspaceHeader()
                 dashboard
                     // 应用在后台时不调用，避免夜里跨天后自行运行。
-                    .task(id: dailyRecommendation && NSApp.isActive && !browser.refreshing && !model.busy && model.readingPreset != nil
-                          ? model.learning?.day : nil) {
+                    .task(id: recommendationID) {
+                        guard recommendationID != nil else { return }
                         model.recommendIfNeeded(browser)
                     }
             }

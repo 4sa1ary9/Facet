@@ -73,7 +73,7 @@ struct StageIcon: View {
     }
 }
 
-// 同一领域和已关联的条目放在一起，组内依次为复习、续读和新内容。
+// 优先按主线分组，其余按领域和关联分组，组内依次为复习、续读和新内容。
 struct StudyGroups<Row: View>: View {
     let items: [StudyTask]
     let study: Learning
@@ -85,8 +85,11 @@ struct StudyGroups<Row: View>: View {
         var groups = [(name: String, items: [StudyTask])]()
         for item in items {
             let peers = Set((study.relatedTasks[item.id] ?? []).map(\.id))
-            let name = StudyTag.resolve(item.path, career: item.point?.career == true, study: study, browser: browser).0
-            if let i = groups.firstIndex(where: { $0.items.contains { peers.contains($0.id) } })
+            let track = study.placement(of: item)?.track
+            let name = track?.uuidString ?? StudyTag.resolve(item.path, career: item.point?.career == true, study: study, browser: browser).0
+            if let i = groups.firstIndex(where: { group in
+                track == nil && group.items.contains { peers.contains($0.id) && study.placement(of: $0) == nil }
+            })
                 ?? groups.firstIndex(where: { $0.name == name }) { groups[i].items.append(item) }
             else { groups.append((name, [item])) }
         }
@@ -98,9 +101,14 @@ struct StudyGroups<Row: View>: View {
     var body: some View {
         ForEach(groups, id: \.first?.id) { group in
             StudyGroupCard {
+                if let first = group.first, let id = study.placement(of: first)?.track,
+                   let track = study.tracks.first(where: { $0.id == id }) {
+                    Text(verbatim: track.title).interfaceFont(.callout).foregroundStyle(.secondary)
+                }
                 ForEach(group) { item in
                     if item.id != group.first?.id { Divider().padding(.leading, dividerInset) }
-                    row(item)
+                    if let topic = study.placement(of: item)?.topic { row(item).help(topic) }
+                    else { row(item) }
                 }
             }
         }

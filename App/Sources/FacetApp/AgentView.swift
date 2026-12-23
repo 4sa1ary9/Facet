@@ -244,9 +244,14 @@ struct AgentSidebar: View {
                         } else {
                             AgentComposer(text: $model.draft, browser: browser) { send(role) }
                         }
+                        let disabled = switch role.output {
+                        case .records: model.deliveryRun != nil
+                        case .track: model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        default: model.busy
+                        }
                         Button(role.output == .text ? "发送" : role.name) { send(role) }
                         .keyboardShortcut(.return, modifiers: .command).buttonStyle(.borderedProminent)
-                        .disabled(role.output == .records ? model.deliveryRun != nil : model.busy).help("执行当前操作 (⌘↩)")
+                        .disabled(disabled).help("执行当前操作 (⌘↩)")
                     }
                 }.padding(14)
             }
@@ -284,7 +289,7 @@ struct AgentSidebar: View {
     }
 
     private func send(_ role: AgentPreset) {
-        guard role.output == .records || !model.busy, browser.composer?.hasMarkedText() != true else { return }
+        guard role.output == .records || role.output == .track || !model.busy, browser.composer?.hasMarkedText() != true else { return }
         var context = ""
         if include && role.output == .text, browser.isNote, let path = browser.path {
             let view = browser.editor.textView

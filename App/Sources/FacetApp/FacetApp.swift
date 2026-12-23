@@ -216,6 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         browser.stop()
         model.run?.cancel()
+        model.stopResearch()
         model.stopProcessing()
     }
 }

@@ -20,6 +20,8 @@ struct PointEvent: LogEvent {
     var reason: String?
     var rank: Int?
     var wish: String?
+    var track: UUID?
+    var topic: String?
 }
 
 package struct StudyPoint: Identifiable, Sendable {
@@ -61,6 +63,13 @@ package struct Learning: Sendable {
     private var ratings = [String: [(Date, Grade)]]()
     package let budget: Int
     package let recommendedToday: Bool
+    package let tracks: [Track]
+    package var activeTracks: [Track] { tracks.filter { $0.ended == nil } }
+    var trackOptions = [TrackOptions]()
+    var trackKeys = [String: Track.Placement]()
+    var placements = [String: Track.Placement]()
+    var learned = [Track.Placement: [String: String]]()
+    var recommendedTopics = Set<Track.Placement>()
     package let marks: [UUID: Highlight]
     let markHistory: [String: Int]
     package private(set) var points = [String: StudyPoint]()
@@ -110,7 +119,9 @@ package struct Learning: Sendable {
     package init(_ index: Index, at: Date = .now, minutes: Int = defaultMinutes, preview: Bool = true) throws {
         self.index = index
         date = at
-        let log = try WorkspaceLog(index.workspace, for: .study, through: at)
+        tracks = try index.workspace.tracks()
+        var log = try WorkspaceLog(index.workspace, for: .study, through: at, trackProgress: !tracks.isEmpty)
+        log.hideEndedRecommendations(tracks)
         var plan = ReadingPlan(index, events: log.reading)
         plan.matchNewNotes(at: at)
         day = localDay(at)
@@ -154,6 +165,7 @@ package struct Learning: Sendable {
                 points[id] = point
             }
         }
+        restoreTracks(log.trackEvents)
         usedLarge = restore(log.points, through: at).intersection(large)
         schedule(preview: preview)
         if !preview { connectTasks(log.points) }

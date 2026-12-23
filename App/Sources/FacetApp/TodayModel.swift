@@ -60,6 +60,10 @@ final class TodayModel {
     private(set) var run: ProcessingRun?
     var busy: Bool { run != nil }
     private(set) var deliveryRun: ProcessingRun?
+    private(set) var research: (id: UUID, run: ProcessingRun)?
+    private(set) var researchQueue = [(id: UUID, executable: URL?)]()
+    private(set) var researchErrors = [UUID: String]()
+    private(set) var recommendAfterResearch = false
     private var processAgain = false
     private(set) var deliveryHints = [String]()
     var selectionMessage: String?
@@ -474,7 +478,13 @@ extension TodayModel {
 
     func recommendIfNeeded(_ browser: BrowserModel, executable: URL? = nil) {
         guard !busy, !browser.refreshing, browser.index != nil, let role = readingPreset,
-              let learning, learning.day == localDay(.now), !learning.recommendedToday,
+              let learning, learning.day == localDay(.now) else { return }
+        if recommendAfterResearch {
+            recommendAfterResearch = false
+            send(role, browser: browser, executable: executable)
+            return
+        }
+        guard !learning.recommendedToday,
               defaults.object(forKey: DefaultsKey.dailyRecommendation) as? Bool != false,
               defaults.string(forKey: attemptKey) != learning.day else { return }
         send(role, browser: browser, input: .automatic, executable: executable)
@@ -495,6 +505,14 @@ extension TodayModel {
     func send(_ role: AgentPreset, browser: BrowserModel, input: Input = .quick, executable: URL? = nil,
               agendaContext: @escaping @MainActor () async throws -> String = { try await Agenda().context() }) {
         if input.inChat, role != preset { return }
+        if role.output == .track {
+            if input.inChat, createTrack(draft, browser: browser, executable: executable) {
+                draft = ""
+                selectionMessage = nil
+                browser.message = "已新建主线，可在控制台查看调研进度。"
+            }
+            return
+        }
         if role.output == .records { process(.due, executable: executable); return }
         guard !busy else { return }
         if role.output == .study { refreshStudy(browser) }
@@ -534,12 +552,12 @@ extension TodayModel {
                     let wish = text.isEmpty ? nil : text
                     let automatic = if case .automatic = input { true } else { false }
                     let selection = try await Task.detached(priority: .userInitiated) { () -> (accepted: [ReadingPlan.Pick], skipped: [String])? in
-                        let preview = try Learning.recommendationPreview(index, minutes: budget)
+                        let preview = try Learning.recommendationPreview(index, minutes: budget, searchTracks: wish == nil)
                         if automatic && preview.recommendedToday { return nil }
                         let plan = preview.plan
                         let picks = try plan.suggest(using: current, agent: agent, recent: recent, wish: wish, day: date,
                                                      preview: preview, model: model, preset: role, executable: executable)
-                        return plan.selection(picks, day: date, preview: preview)
+                        return plan.selection(picks, day: date, preview: preview, wish: wish)
                     }.value
                     guard !current.cancelled else { throw CancellationError() }
                     guard let (picks, skipped) = selection else { refreshStudy(browser); return }
@@ -549,7 +567,7 @@ extension TodayModel {
                     }
                     // 等待 Agent 时可以继续学习。写入前再按当前路径和进度校验一次。
                     let preview = try Learning.recommendationPreview(latest, minutes: minutes,
-                                                                     including: Set(picks.compactMap(\.candidateID)))
+                                                                     including: Set(picks.compactMap(\.candidateID)), searchTracks: false)
                     if automatic && preview.recommendedToday { refreshStudy(browser); return }
                     var plan = preview.plan
                     let result = try plan.add(picks, day: date, wish: wish, preview: preview)
@@ -564,6 +582,9 @@ extension TodayModel {
                     var prompt = request
                     if role.output == .reminders {
                         prompt += "\n" + (try await agendaContext())
+                        for track in try Workspace(root).tracks() where track.ended == nil {
+                            prompt += "\n进行中的主线：\(track.title)，目标：\(track.goal)，方向：\(track.topics.map(\.title))"
+                        }
                         prompt += "\n" + ReminderAdvice.instruction
                     }
                     let response = try await Task.detached(priority: .userInitiated) { [prompt, root] in
@@ -592,7 +613,7 @@ extension TodayModel {
                         } else {
                             quickReply = turn
                         }
-                    case .picks, .records: break
+                    case .picks, .records, .track: break
                     }
                 }
                 if role.output != .picks && (role.output != .text || input.inChat) { quickReply = nil }
@@ -634,5 +655,125 @@ extension TodayModel {
             }
             proposal = nil
         } catch { selectionMessage = error.localizedDescription }
+    }
+}
+
+extension TodayModel {
+    @discardableResult
+    private func changeTracks(_ browser: BrowserModel, _ change: (inout [Track]) throws -> Void) -> Bool {
+        guard let index = browser.index else { browser.message = "正在准备索引，请稍后重试。"; return false }
+        defer { refreshLearning(index) }
+        do {
+            var tracks = try index.workspace.tracks()
+            try change(&tracks)
+            try index.workspace.saveTracks(tracks)
+            return true
+        } catch {
+            browser.message = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    func createTrack(_ text: String, browser: BrowserModel, executable: URL? = nil) -> Bool {
+        let goal = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !goal.isEmpty else { return false }
+        let track = Track(goal: goal)
+        guard changeTracks(browser, { $0.append(track) }) else { return false }
+        startResearch(track.id, browser: browser, executable: executable)
+        return true
+    }
+
+    @discardableResult
+    private func updateTrack(_ id: UUID, browser: BrowserModel, undo: String? = nil,
+                             _ change: (inout Track) throws -> Void) -> Bool {
+        var previous: Track?
+        guard changeTracks(browser, { tracks in
+            guard let i = tracks.firstIndex(where: { $0.id == id }) else { throw FacetError("找不到这条主线。") }
+            previous = tracks[i]
+            try change(&tracks[i])
+        }) else { return false }
+        if let undo, let previous {
+            browser.notice = .init(text: undo, action: ("撤销", { [weak self, weak browser] in
+                guard let self, let browser else { return }
+                if updateTrack(id, browser: browser, { $0 = previous }) { browser.message = "已撤销" }
+            }))
+        }
+        return true
+    }
+
+    func editTrack(_ id: UUID, title: String, goal: String, browser: BrowserModel) -> Bool {
+        updateTrack(id, browser: browser) {
+            $0.title = title
+            $0.goal = goal
+        }
+    }
+
+    func endTrack(_ id: UUID, browser: BrowserModel) {
+        if updateTrack(id, browser: browser, undo: "已结束主线", { $0.ended = .now }) {
+            stopResearch(id)
+        }
+    }
+
+    func restoreTrack(_ id: UUID, browser: BrowserModel) {
+        updateTrack(id, browser: browser) { $0.ended = nil }
+    }
+
+    func removeTopic(_ title: String, from id: UUID, browser: BrowserModel) {
+        updateTrack(id, browser: browser, undo: "已移除方向「\(title)」") {
+            $0.topics.removeAll { $0.title == title }
+        }
+    }
+
+    func stopResearch(_ id: UUID? = nil) {
+        researchQueue.removeAll { id == nil || $0.id == id }
+        if id == nil || research?.id == id { research?.run.cancel() }
+    }
+
+    func startResearch(_ id: UUID, browser: BrowserModel, executable: URL? = nil) {
+        researchErrors[id] = nil
+        stopResearch(id)
+        researchQueue.append((id, executable))
+        if research == nil { researchNext(browser, succeeded: false) }
+    }
+
+    private func researchNext(_ browser: BrowserModel, succeeded: Bool) {
+        guard !researchQueue.isEmpty else {
+            if succeeded { recommendAfterResearch = true }
+            return
+        }
+        let (id, executable) = researchQueue.removeFirst()
+        let run = ProcessingRun()
+        research = (id, run)
+        let (agent, model) = agentPreferences.choice(presets.first { $0.id == "track" })
+        Task {
+            var saved = false
+            defer {
+                research = nil
+                researchNext(browser, succeeded: succeeded || saved)
+            }
+            guard let index = browser.index else { researchErrors[id] = "索引尚未就绪。"; return }
+            do {
+                let study = try Learning(index, minutes: minutes, preview: false)
+                guard !run.cancelled, let track = study.activeTracks.first(where: { $0.id == id }) else { return }
+                let result = try await Task.detached(priority: .utility) {
+                    try index.workspace.research(track, study: study, using: run, agent: agent,
+                                                 model: model, executable: executable)
+                }.value
+                guard !run.cancelled else { return }
+                saved = updateTrack(id, browser: browser) { current in
+                    guard current.ended == nil else { throw FacetError("主线已结束。") }
+                    if current.title == track.title && track.hasDefaultTitle { current.title = result.title }
+                    current.summary = result.summary
+                    current.topics = result.topics
+                    current.sources = result.sources
+                    current.researched = result.researched
+                }
+                if !saved { researchErrors[id] = browser.message }
+            } catch {
+                if !run.cancelled { researchErrors[id] = error.localizedDescription }
+                if let index = browser.index { refreshLearning(index) }
+            }
+        }
     }
 }

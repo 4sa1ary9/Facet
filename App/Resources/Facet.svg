@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<!-- 应用图标源文件。摊开的书页代表同一份知识的多个切面，亮起的一页是当前在学的内容。Facet.icns 中 64 px 及以上由此导出。 -->
+<defs>
+<linearGradient id="bgf" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#27594c"/>
+<stop offset="1" stop-color="#143a31"/>
+</linearGradient>
+<linearGradient id="edf" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#fff" stop-opacity=".28"/>
+<stop offset=".35" stop-color="#fff" stop-opacity=".04"/>
+<stop offset="1" stop-color="#fff" stop-opacity=".08"/>
+</linearGradient>
+<filter id="shf" x="-20%" y="-20%" width="140%" height="140%">
+<feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000" flood-opacity=".28"/>
+</filter>
+<filter id="pf" x="-30%" y="-30%" width="160%" height="160%">
+<feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#06140f" flood-opacity=".30"/>
+</filter>
+<clipPath id="cf">
+<path d="M924.0 512.0L924.0 640.6C924.0 722.2 924.0 763.0 910.1 806.9C892.7 854.9 854.9 892.7 806.9 910.1C763.0 924.0 722.2 924.0 640.6 924.0L383.4 924.0C301.8 924.0 261.0 924.0 217.1 910.1C169.1 892.7 131.3 854.9 113.9 806.9C100.0 763.0 100.0 722.2 100.0 640.6L100.0 383.4C100.0 301.8 100.0 261.0 113.9 217.1C131.3 169.1 169.1 131.3 217.1 113.9C261.0 100.0 301.8 100.0 383.4 100.0L640.6 100.0C722.2 100.0 763.0 100.0 806.9 113.9C854.9 131.3 892.7 169.1 910.1 217.1C924.0 261.0 924.0 301.8 924.0 383.4Z"/>
+</clipPath>
+<linearGradient id="f0l" gradientUnits="userSpaceOnUse" x1="512" y1="0" x2="187.8" y2="0">
+<stop offset="0" stop-color="#457c68"/>
+<stop offset=".45" stop-color="#4d8873"/>
+<stop offset="1" stop-color="#5f9481"/>
+</linearGradient>
+<linearGradient id="f0r" gradientUnits="userSpaceOnUse" x1="512" y1="0" x2="836.2" y2="0">
+<stop offset="0" stop-color="#376a59"/>
+<stop offset=".45" stop-color="#3d7361"/>
+<stop offset="1" stop-color="#508171"/>
+</linearGradient>
+<linearGradient id="f1l" gradientUnits="userSpaceOnUse" x1="512" y1="0" x2="229.7" y2="0">
+<stop offset="0" stop-color="#7eaa95"/>
+<stop offset=".45" stop-color="#8fbda6"/>
+<stop offset="1" stop-color="#9ac4af"/>
+</linearGradient>
+<linearGradient id="f1r" gradientUnits="userSpaceOnUse" x1="512" y1="0" x2="794.3" y2="0">
+<stop offset="0" stop-color="#679781"/>
+<stop offset=".45" stop-color="#75a78f"/>
+<stop offset="1" stop-color="#83b09a"/>
+</linearGradient>
+<linearGradient id="f2l" gradientUnits="userSpaceOnUse" x1="512" y1="0" x2="315.8" y2="0">
+<stop offset="0" stop-color="#cddad0"/>
+<stop offset=".45" stop-color="#eaf4ea"/>
+<stop offset="1" stop-color="#ecf5ec"/>
+</linearGradient>
+<linearGradient id="f2r" gradientUnits="userSpaceOnUse" x1="512" y1="0" x2="708.2" y2="0">
+<stop offset="0" stop-color="#e7a63d"/>
+<stop offset=".45" stop-color="#f6bd4c"/>
+<stop offset="1" stop-color="#f7c45e"/>
+</linearGradient>
+</defs>
+<path d="M924.0 512.0L924.0 640.6C924.0 722.2 924.0 763.0 910.1 806.9C892.7 854.9 854.9 892.7 806.9 910.1C763.0 924.0 722.2 924.0 640.6 924.0L383.4 924.0C301.8 924.0 261.0 924.0 217.1 910.1C169.1 892.7 131.3 854.9 113.9 806.9C100.0 763.0 100.0 722.2 100.0 640.6L100.0 383.4C100.0 301.8 100.0 261.0 113.9 217.1C131.3 169.1 169.1 131.3 217.1 113.9C261.0 100.0 301.8 100.0 383.4 100.0L640.6 100.0C722.2 100.0 763.0 100.0 806.9 113.9C854.9 131.3 892.7 169.1 910.1 217.1C924.0 261.0 924.0 301.8 924.0 383.4Z" fill="url(#bgf)" filter="url(#shf)"/>
+<g filter="url(#pf)">
+<path d="M512.0 416.7L199.8 396.4Q187.8 395.6 187.8 407.6L187.8 751.6Q187.8 763.6 199.8 764.4L512.0 784.7Z" fill="url(#f0l)"/>
+<path d="M512.0 416.7L824.2 396.4Q836.2 395.6 836.2 407.6L836.2 751.6Q836.2 763.6 824.2 764.4L512.0 784.7Z" fill="url(#f0r)"/>
+</g>
+<g filter="url(#pf)">
+<path d="M512.0 416.7L241.0 319.7Q229.7 315.7 229.7 327.7L229.7 671.7Q229.7 683.7 241.0 687.7L512.0 784.7Z" fill="url(#f1l)"/>
+<path d="M512.0 416.7L783.0 319.7Q794.3 315.7 794.3 327.7L794.3 671.7Q794.3 683.7 783.0 687.7L512.0 784.7Z" fill="url(#f1r)"/>
+</g>
+<g filter="url(#pf)">
+<path d="M512.0 416.7L325.1 262.9Q315.8 255.3 315.8 267.3L315.8 611.3Q315.8 623.3 325.1 630.9L512.0 784.7Z" fill="url(#f2l)"/>
+<path d="M512.0 416.7L698.9 262.9Q708.2 255.3 708.2 267.3L708.2 611.3Q708.2 623.3 698.9 630.9L512.0 784.7Z" fill="url(#f2r)"/>
+</g>
+<path d="M924.0 512.0L924.0 640.6C924.0 722.2 924.0 763.0 910.1 806.9C892.7 854.9 854.9 892.7 806.9 910.1C763.0 924.0 722.2 924.0 640.6 924.0L383.4 924.0C301.8 924.0 261.0 924.0 217.1 910.1C169.1 892.7 131.3 854.9 113.9 806.9C100.0 763.0 100.0 722.2 100.0 640.6L100.0 383.4C100.0 301.8 100.0 261.0 113.9 217.1C131.3 169.1 169.1 131.3 217.1 113.9C261.0 100.0 301.8 100.0 383.4 100.0L640.6 100.0C722.2 100.0 763.0 100.0 806.9 113.9C854.9 131.3 892.7 169.1 910.1 217.1C924.0 261.0 924.0 301.8 924.0 383.4Z" fill="none" stroke="url(#edf)" stroke-width="5" clip-path="url(#cf)"/>
+</svg>

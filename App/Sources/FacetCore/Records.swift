@@ -65,6 +65,25 @@ package struct Record: Sendable {
             ?? (path as NSString).lastPathComponent
     }
     package var scheduled: Date? { self["process_at"].flatMap(instant) }
+    var failed: Bool { self["processed_at"] != nil && self["error"] != nil }
+
+    var header: Data { Data(source.utf8.dropLast(body.utf8.count)) }
+
+    // 只替换协议中的单行字段，保留注释、决策属性、换行和正文。
+    func pending(knowledgeSlot: String? = nil) throws -> (Delivery, String) {
+        let remove = knowledgeSlot == nil ? ["processed_at", "error"] : ["slot", "process_at", "processed_at", "result"]
+        var text = source[..<closing].split(separator: Character(newline), omittingEmptySubsequences: false)
+            .filter { line in !remove.contains { line.hasPrefix($0 + ":") } }
+            .joined(separator: newline)
+        if let knowledgeSlot {
+            text += "slot: " + (try quoted(knowledgeSlot)) + newline + "process_at: " + timestamp(.now) + newline
+        }
+        let updated = try Record(path: path, source: text + source[closing...])
+        guard let key = updated.delivery, updated.scheduled != nil, updated["error"] == nil, updated["result"] == nil
+        else { throw FacetError("记录的投递属性无效，请核对原记录。") }
+        return (key, updated.source)
+    }
+
     var delivery: Delivery? {
         guard self["processed_at"] == nil, let slot = self["slot"], let time = self["process_at"] else { return nil }
         return Delivery(path: path, slot: slot, processAt: time)
@@ -84,8 +103,17 @@ package struct Record: Sendable {
 
 extension Workspace {
     func record(_ path: String) throws -> Record {
-        guard records != nil, path.hasPrefix("records/"), path.lowercased().hasSuffix(".md") else { throw FacetError.denied }
+        guard records != nil, path.hasPrefix("records/"), path.lowercased().hasSuffix(".md"),
+              !Record.isAttachment(String(path.dropFirst("records/".count))) else { throw FacetError.denied }
         return try Record(path: path, source: String(contentsOf: file(path), encoding: .utf8))
+    }
+
+    func replace(_ record: Record, with text: String) throws {
+        let url = try file(record.path)
+        guard try Data(contentsOf: url).elementsEqual(record.source.utf8) else {
+            throw FacetError("原记录已更改，未覆盖文件，请刷新后重试。")
+        }
+        try text.write(to: url, atomically: true, encoding: .utf8)
     }
 
     func scan(hints: inout [String]) throws -> [Record] {

@@ -61,10 +61,16 @@ struct ProcessingTests {
     @Test func skippedRoundsLeavePending() throws {
         try fixture { workspace, fake in
             try deliver(workspace.root, slot: "later")
+            try deliver(workspace.root, path: bridge, slot: "book")
             let run = ProcessingRun()
-            let missing = try run.process(workspace, agent: .claude, executable: workspace.file("absent")) { _ in
-                Issue.record("Agent 缺失时不应处理记录")
-            }
+            let mapping = try workspace.file(".facet/workspace.json")
+            try Data(#"{"slots":{"book":"later","later":"memory"}}"#.utf8).write(to: mapping)
+            let mapped = try Workspace(workspace.root)
+            var results = [ProcessingResult]()
+            let missing = try run.process(mapped, agent: .claude, executable: workspace.file("absent")) { results.append($0) }
+            #expect(results.map(\.path) == [bridge])
+            #expect(results.first?.result == "[[.facet/reading]]")
+            #expect(try mapped.record(sample).delivery != nil)
             #expect(missing.contains { $0.contains("未找到") })
             let config = try workspace.file(".facet/workspace.json")
             try #"{"libraries":[{"path":"computer-vision"}]}"#.write(to: config, atomically: true, encoding: .utf8)
@@ -81,6 +87,111 @@ struct ProcessingTests {
             }
             #expect(busy.contains { $0.contains("其他任务") })
             #expect(try workspace.record(sample).delivery != nil)
+        }
+    }
+
+    @Test func retryOnlyTheFailedDelivery() throws {
+        try fixture { workspace, fake in
+            try deliver(workspace.root, body: "非零退出")
+            #expect(try process(workspace, fake).first?.status == .failed)
+            let failed = try workspace.record(sample)
+            let path = try workspace.file(sample)
+            let corrected = failed.source.replacing("非零退出", with: "修正内容\nerror: 正文")
+            try Data(corrected.utf8).write(to: path)
+            try deliver(workspace.root, path: bridge, slot: "later")
+            func retry(_ tool: URL) throws -> [String] {
+                try ProcessingRun().process(workspace, agent: .claude, executable: tool, request: .retry(sample)) {
+                    Issue.record("不应执行 \($0.path)")
+                }
+            }
+            #expect(try retry(workspace.file("absent")).first?.contains("未找到") == true)
+            #expect(try workspace.record(sample).source == corrected)
+            let lock = try #require(try workspace.processingLock())
+            #expect(try retry(fake).first?.contains("其他任务") == true)
+            try lock.close()
+            #expect(try workspace.record(sample).source == corrected)
+            var results = [ProcessingResult]()
+            _ = try ProcessingRun().process(workspace, agent: .claude, executable: fake, request: .retry(sample)) { results.append($0) }
+            #expect(results.map(\.path) == [sample])
+            #expect(results.first?.status == .processed)
+            let updated = try workspace.record(sample)
+            #expect(updated["process_at"] == failed["process_at"] && updated["slot"] == failed["slot"])
+            #expect(updated["error"] == nil && updated.body == "修正内容\nerror: 正文")
+            #expect(try workspace.record(bridge).delivery != nil)
+            try deliver(workspace.root, day: "2003-01-01")
+            let redelivered = try Data(contentsOf: path)
+            #expect(try retry(fake).first?.contains("已不在") == true)
+            #expect(try Data(contentsOf: path) == redelivered)
+        }
+    }
+
+    @Test func organizeReadingAndRecover() throws {
+        try fixture { workspace, fake in
+            try Data(#"{"slots":{"knowledge":"memory","notes":"knowledge"}}"#.utf8)
+                .write(to: workspace.file(".facet/workspace.json"))
+            let mapped = try Workspace(workspace.root)
+            try deliver(mapped.root, path: bridge, slot: "later", body: "非零退出")
+            try deliver(mapped.root, slot: "memory")
+            let run = ProcessingRun()
+            var results = [ProcessingResult]()
+            _ = try run.process(mapped, agent: .claude, executable: fake, request: .later) { results.append($0) }
+            #expect(results.map(\.path) == [bridge])
+            let item = try #require(mapped.inbox(agent: .claude, executable: fake).reading.first)
+            let listed = try mapped.record(bridge).source
+            let missing = try run.process(mapped, agent: .claude, executable: mapped.file("absent"), request: .organize(item)) { _ in
+                Issue.record("缺少 Agent 时不应改投")
+            }
+            #expect(missing.first?.contains("未找到") == true)
+            #expect(try mapped.record(bridge).source == listed)
+            #expect(try mapped.inbox(agent: .claude, executable: fake).reading.count == 1)
+            results = []
+            _ = try run.process(mapped, agent: .claude, executable: fake, request: .organize(item)) { results.append($0) }
+            #expect(results.map(\.path) == [bridge])
+            let failed = try mapped.record(bridge)
+            #expect(failed.failed && failed["slot"] == "notes" && failed["result"] == nil)
+            #expect(failed.scheduled != nil && failed["process_at"] != "2001-01-01T09:00:00+08:00")
+            #expect(try mapped.inbox(agent: .claude, executable: fake).reading.isEmpty)
+            #expect(try String(contentsOf: mapped.file(".facet/reading.md"), encoding: .utf8).hasPrefix("- [x] "))
+            try Data(failed.source.replacing("非零退出", with: "已修正").utf8).write(to: mapped.file(bridge))
+            _ = try run.process(mapped, agent: .claude, executable: fake, request: .retry(bridge)) { results.append($0) }
+            #expect(results.last?.result == "[[computer-vision/wiki/桥梁]]")
+            #expect(try mapped.record(sample).delivery != nil)
+            try FileManager.default.removeItem(at: mapped.file(bridge))
+            let hints = try run.process(mapped, agent: .claude, executable: fake, request: .organize(item)) { _ in
+                Issue.record("不能处理已删除的记录")
+            }
+            #expect(hints.first?.contains("已删除") == true)
+        }
+    }
+
+    @Test func interruptedRetryCannotRestoreTheOldError() throws {
+        try fixture { workspace, fake in
+            try deliver(workspace.root, body: "非零退出")
+            let old = try #require(process(workspace, fake).first?.error)
+            let run = ProcessingRun()
+            _ = try run.process(workspace, agent: .claude, executable: fake, request: .retry(sample)) { _ in
+                run.cancel()
+            } report: { _ in Issue.record("已停止的投递不应报告完成") }
+            let pending = try workspace.record(sample)
+            #expect(pending.delivery != nil && pending["error"] == nil && pending["result"] == nil)
+            let recovered = try #require(process(workspace, fake).first?.error)
+            #expect(recovered != old && recovered.contains("中断"))
+        }
+    }
+
+    @Test func recentNotesFollowResultLinks() throws {
+        try withWorkspace { root, db in
+            let workspace = try Workspace(root)
+            let results = ["[[.facet/reading]]", "[[.facet/memory/一]]", "[[llm/wiki/模型 A#段落]]",
+                           "[[computer-vision/wiki/segmentation/骨架化]]", "[[llm/wiki/模型 A]]", "[[agent/wiki/工具]]"]
+            for (i, result) in results.enumerated() {
+                let date = timestamp(Date().addingTimeInterval(i == 5 ? -8 * 86400 : -Double(i)))
+                let source = "---\nprocessed_at: \(date)\nresult: '\(result)'\n---\n"
+                try Data(source.utf8).write(to: workspace.file("records/\(i).md"))
+            }
+            let inbox = try workspace.inbox(agent: .claude, executable: nil)
+            let index = try Index(workspace: root, databaseURL: db)
+            #expect(index.recentNotes(in: inbox) == ["llm/wiki/模型 A.md", "cv-crack/wiki/segmentation/骨架化.md"])
         }
     }
 

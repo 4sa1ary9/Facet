@@ -6,7 +6,14 @@ import MCP
 struct MCPCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(commandName: "mcp", abstract: "通过 stdio 启动只读知识库 MCP 服务。")
     @OptionGroup var location: Location
-    @Option(help: "本服务锁定的检索范围（必填，如 computer-vision）") var scope: String
+    @Option(help: "本服务锁定的检索范围，如 computer-vision") var scope: String?
+    @Flag(help: "检索全部知识库，包括工作区接入的外部只读资料") var all = false
+
+    func validate() throws {
+        guard all == (scope == nil), scope?.isEmpty != true else {
+            throw ValidationError("请指定 --all 或 --scope <名称>，两者只能选一项。")
+        }
+    }
 
     func run() async throws {
         let server = try await makeServer()
@@ -20,7 +27,7 @@ struct MCPCommand: AsyncParsableCommand {
         let session = Session(index)
         let recall = index.canRecall ? "\n5. 涉及方案对比、技术选型或过往取舍时，先用 recall 召回历史决策及其最新复查结论。" : ""
         let server = Server(name: "facet", version: "0.1.0", instructions: """
-            本服务提供本机个人知识库的只读检索，当前固定范围为“\(scope)”。范围内的库如下：
+            本服务提供本机个人知识库的只读检索，当前固定范围为“\(scope ?? "全部知识库")”。范围内的库如下：
             \(libraries)
 
             wiki 为概念总结，notes 为单篇论文笔记，career 为面试题库与面经，raw 为只读原始材料，records 为速记与决策记录。

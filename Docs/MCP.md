@@ -1,6 +1,6 @@
 # Facet 命令行与 MCP
 
-从仓库根执行 `Scripts/bundle.sh`，可执行文件在 `build/Facet.app/Contents/Helpers/facet`。MCP 客户端直接启动这个文件，无需先打开「今天」窗口。调试时也可用 `App/.build/debug/facet`。
+从仓库根执行 `Scripts/bundle.sh`，可执行文件在 `build/Facet.app/Contents/Helpers/facet`。加 `--install` 时安装到 `/Applications/Facet.app` 并注册 `facet://`，配置中的命令路径相应改为 `/Applications/Facet.app/Contents/Helpers/facet`。MCP 客户端直接启动这个文件，无需先打开「今天」窗口。调试时也可用 `App/.build/debug/facet`。
 
 ```zsh
 facet="$PWD/build/Facet.app/Contents/Helpers/facet"
@@ -15,6 +15,7 @@ facet="$PWD/build/Facet.app/Contents/Helpers/facet"
 "$facet" list --scope artificial-intelligence:career --filter cards
 "$facet" today --scope computer-vision
 "$facet" mcp --scope computer-vision
+"$facet" mcp --all
 ```
 
 ## 链接与检查
@@ -57,9 +58,9 @@ facet="$PWD/build/Facet.app/Contents/Helpers/facet"
 "$facet" recall '原生双链 CodeMirror' --scope records --limit 5
 ```
 
-`process --list` 只列出所有待处理投递（含未来投递），不启动 Agent 或写文件。去掉 `--list` 即执行一轮，默认 Claude Code。按预定时间从早到晚处理到期投递，每条向标准输出写一行 JSON，`status` 为 `pending`、`processed`、`failed` 或 `check`，附路径、适用的结果链接或错误。提示写到标准错误。应用和命令行共用 `.facet` 目录上的非阻塞处理锁。人工核对和在已有 `.facet` 目录的工作区执行 `mv --apply` 也会取锁，遇到冲突会在写入前退出。只读列表和预演不取锁。若另一进程持锁、找不到指定 Agent 或清单遗漏记录库，则跳过本轮。
+`process --list` 只列出所有待处理投递（含未来投递），不启动 Agent 或写文件。去掉 `--list` 即执行一轮，默认 Claude Code。按预定时间从早到晚处理到期投递，每条向标准输出写一行 JSON，`status` 为 `pending`、`processed`、`failed` 或 `check`，附路径、适用的结果链接或错误。提示写到标准错误。应用和命令行共用 `.facet` 目录上的非阻塞处理锁。人工核对和在已有 `.facet` 目录的工作区执行 `mv --apply` 也会取锁，遇到冲突会在写入前退出。只读列表和预演不取锁。若另一进程持锁或清单遗漏记录库，则跳过本轮。缺少 Agent 时仍处理映射为稍后读的记录并补写已有结果，其余需要 Agent 的投递保留待处理。
 
-内置队列 `knowledge` 让 Agent 写知识笔记，`memory` 由 Facet 保存只读 Agent 提炼的记忆草稿，`later` 只追加稍后读清单。未映射队列保留待处理。失败项需在 Clewline 中重新投递。中断后只补回写或提示核对已有产出，详见 [PLAN §3.5](PLAN.md)。应用的自动处理默认关闭，可用 `FACET_WORKSPACE=/path/to/Knowledge build/Facet.app/Contents/MacOS/FacetApp` 指定工作区。
+内置队列 `knowledge` 让 Agent 写知识笔记，`memory` 由 Facet 保存只读 Agent 提炼的记忆草稿，`later` 只追加稍后读清单。未映射队列保留待处理。失败项可在 Facet 单条重新处理，或在 Clewline 重新投递。稍后读的结果 `[[.facet/reading]]` 指向清单，可在 Facet 整理为笔记。中断后只补回写或提示核对已有产出，详见 [PLAN §3.5](PLAN.md)。应用始终自动处理到期的稍后读，其他投递默认手动，可用 `FACET_WORKSPACE=/path/to/Knowledge build/Facet.app/Contents/MacOS/FacetApp` 指定工作区。
 
 ## 接入客户端
 
@@ -117,7 +118,7 @@ scopes:
   segmentation: {include: ["notes/**", "wiki/segmentation/**"]}
 ```
 
-- `库ID` 选整个库，`库ID:模式` 或 `库ID:专题` 选库内子集，例如 `cv-crack:segmentation`。工作区命名范围取所列选择的并集。MCP 必须指定范围，普通命令省略时可查询全部库。
+- `库ID` 选整个库，`库ID:模式` 或 `库ID:专题` 选库内子集，例如 `cv-crack:segmentation`。工作区命名范围取所列选择的并集。MCP 启动必须指定 `--scope <名称>` 或 `--all`，缺少或同时指定均报错。设置页默认选择「全部知识库」（`--all`），包括工作区接入的外部只读资料。普通查询命令省略范围时可查询全部库。
 - 路径匹配相对于库根，`*` 匹配单个路径分量内的字符，独立的 `**` 匹配零层或多层目录，例如 `notes/**/note.md` 同时匹配 `notes/note.md` 和 `notes/a/b/note.md`。默认 `knowledge` 取 wiki 和两份正式题库，`paper` 取 notes，`career` 取 career 目录。独立 career 库直接从库根取题库，career 模式覆盖全库。清单可覆盖同名模式。声明 `cards` 后只按所列规则生成卡片。
 - 全文索引只收录可见 Markdown 文件，跳过符号链接和包目录，链接表另收录可见附件路径。请求路径用返回的 `库ID/相对路径.md`，单库范围也接受库内相对路径。绝对路径、点目录、越界路径和未索引文档会被拒绝。正文里的链接保留原文，不能借此读取范围外的文件。范围只约束 Facet 工具，客户端自身的其他文件工具独立工作。
 

@@ -6,12 +6,15 @@ import Foundation
 final class WorkspaceWatcher {
     private let root: URL
     private let changed: (_ reloadImages: Bool) -> Void
+    private let recordsChanged: () -> Void
     private let studyChanged: () -> Void
     private var scope: Workspace.WatchScope?
     private var stream: FSEventStreamRef?
 
-    init(root: URL, studyChanged: @escaping () -> Void = {}, changed: @escaping (_ reloadImages: Bool) -> Void) {
+    init(root: URL, recordsChanged: @escaping () -> Void = {}, studyChanged: @escaping () -> Void = {},
+         changed: @escaping (_ reloadImages: Bool) -> Void) {
         self.root = root
+        self.recordsChanged = recordsChanged
         self.studyChanged = studyChanged
         self.changed = changed
     }
@@ -32,6 +35,7 @@ final class WorkspaceWatcher {
             let rescan = (0..<count).contains { flags[$0] & UInt32(kFSEventStreamEventFlagMustScanSubDirs) != 0 }
             MainActor.assumeIsolated {
                 guard let scope = watcher.scope else { return }
+                if rescan || files.contains(where: scope.includesRecords) { watcher.recordsChanged() }
                 if rescan { watcher.changed(true); return }
                 var notes = false
                 for path in files where scope.includes(path) {

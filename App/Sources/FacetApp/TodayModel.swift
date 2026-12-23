@@ -42,9 +42,12 @@ struct AgentPreferences: Equatable {
 final class TodayModel {
     let root: URL
     private let defaults: UserDefaults
+    private let slotsURL: URL
 
     init(root: URL = URL(expandingTildeIn: ProcessInfo.processInfo.environment["FACET_WORKSPACE"] ?? Workspace.defaultPath),
-         defaults: UserDefaults = .standard) {
+         defaults: UserDefaults = .standard,
+         slotsURL: URL = URL.applicationSupportDirectory.appendingPathComponent("Clewline/slots.json")) {
+        self.slotsURL = slotsURL
         self.root = root
         self.defaults = defaults
         minutes = defaults.object(forKey: "studyMinutes") as? Int ?? Learning.defaultMinutes
@@ -56,6 +59,9 @@ final class TodayModel {
     private(set) var names = [String: String]()
     private(set) var run: ProcessingRun?
     var busy: Bool { run != nil }
+    private(set) var deliveryRun: ProcessingRun?
+    private var processAgain = false
+    private(set) var deliveryHints = [String]()
     var selectionMessage: String?
     var candidateNotice: String?
     private(set) var recommending = false
@@ -94,8 +100,8 @@ final class TodayModel {
     private(set) var active: String?
     private(set) var message: String?
     private var timer: Timer?
-    private var refreshing = false
-    private var queuedRefresh: [String]?
+    private(set) var refreshing = false
+    private var queuedRefresh: Bool?
     private var automatic: Bool { defaults.bool(forKey: DefaultsKey.automatic) }
 
     // 启动时就开始按时处理投递，不依赖控制台是否打开。
@@ -110,7 +116,7 @@ final class TodayModel {
 
     // 只在有到期投递时自动处理，避免每分钟覆盖控制台上的提示。
     func tick() {
-        if automatic, inbox.pending.contains(where: { $0.scheduled.map { $0 <= .now } ?? false }) { process() } else { refresh() }
+        refresh(checkDue: deliveryRun == nil)
     }
 
     // 队列名称只用于展示，投递方式始终由工作区的 slots 映射决定。
@@ -131,9 +137,9 @@ final class TodayModel {
         return [:]
     }
 
-    func refresh(hints: [String] = []) {
+    func refresh(checkDue: Bool = false) {
         guard !refreshing else {
-            queuedRefresh = (queuedRefresh ?? []) + hints
+            queuedRefresh = queuedRefresh == true || checkDue
             return
         }
         refreshing = true
@@ -142,79 +148,101 @@ final class TodayModel {
                 refreshing = false
                 if let pending = queuedRefresh {
                     queuedRefresh = nil
-                    refresh(hints: pending)
+                    refresh(checkDue: pending)
                 }
             }
             do {
                 let (agent, _) = agentPreferences.choice(recordsPreset)
-                let (snapshot, slots) = try await Task.detached(priority: .utility) { [root] in
+                let (snapshot, slots) = try await Task.detached(priority: .utility) { [root, slotsURL] in
                     var inbox = try Workspace(root).inbox(agent: agent)
-                    let url = URL.applicationSupportDirectory.appendingPathComponent("Clewline/slots.json")
-                    let names = Self.slotNames(from: url, hints: &inbox.hints)
+                    let names = Self.slotNames(from: slotsURL, hints: &inbox.hints)
                     return (inbox, names)
                 }.value
                 inbox = snapshot
                 names = slots
-                for hint in hints where !inbox.hints.contains(hint) { inbox.hints.append(hint) }
+                if checkDue, deliveryRun == nil, inbox.dueLater || (automatic && inbox.dueAgent) {
+                    process(automatic ? .due : .later, quiet: true)
+                }
             } catch { message = error.localizedDescription }
         }
     }
 
-    func process() {
-        guard !busy else { return }
+    func process() { process(.due) }
+
+    func process(_ request: ProcessingRequest, browser: BrowserModel? = nil, executable: URL? = nil, quiet: Bool = false) {
+        guard deliveryRun == nil else { return }
+        switch request {
+        case .retry(let path): guard browser?.saveRecord(path) == true else { return }
+        case .organize(let item): guard browser?.saveRecord(item.path) == true else { return }
+        default: break
+        }
         let (agent, model) = agentPreferences.choice(recordsPreset)
-        selectionMessage = nil
         let current = ProcessingRun()
-        run = current
+        deliveryRun = current
+        deliveryHints = []
         message = nil
-        refresh()
         Task {
-            var hints = [String]()
-            var summary = ""
+            var notice = ""
             do {
-                (hints, summary) = try await Task.detached(priority: .utility) { [root] in
-                    var results = [String]()
+                (deliveryHints, notice) = try await Task.detached(priority: .utility) { [root] in
                     var issues = [String]()
-                    let hints = try current.process(Workspace(root), agent: agent, model: model) { path in
+                    var processed = 0, failed = 0
+                    let hints = try current.process(Workspace(root), agent: agent, model: model,
+                                                    executable: executable, request: request) { path in
                         Task { @MainActor in
-                            guard self.run === current else { return }
+                            guard self.deliveryRun === current else { return }
                             self.active = path
                             if !self.inbox.pending.contains(where: { $0.path == path }) { self.refresh() }
                         }
                     } report: { result in
-                        results.append(result.path + " · " + (result.error ?? result.result ?? "待处理"))
-                        if result.status == .check, let error = result.error { issues.append(error) }
-                        Task { @MainActor in
-                            guard self.run === current else { return }
-                            self.inbox.pending.removeAll { $0.path == result.path && result.status != .pending }
+                        switch result.status {
+                        case .processed: processed += 1
+                        case .failed: failed += 1
+                        case .check: if let error = result.error { issues.append(error) }
+                        case .pending: break
                         }
                     }
-                    return (hints + issues, (results + hints).joined(separator: "\n"))
+                    let counts = (processed > 0 ? ["已处理 \(processed) 条投递"] : []) + (failed > 0 ? ["\(failed) 条处理失败"] : [])
+                    let messages = hints + issues
+                    return (messages, counts.isEmpty ? messages.first ?? "没有到期投递。" : counts.joined(separator: "，") + "。")
                 }.value
-            } catch { summary = error.localizedDescription }
-            selectionMessage = current.cancelled ? "已取消处理，请核对已生成的内容。" : summary.isEmpty ? "没有到期投递。" : summary
+            } catch {
+                notice = error.localizedDescription
+                deliveryHints = [notice]
+            }
             active = nil
-            run = nil
-            refresh(hints: hints)
+            deliveryRun = nil
+            if current.cancelled { deliveryHints = ["已停止处理，请核对已生成的内容。"] }
+            else if !quiet { notify?(notice) }
+            refresh()
+            let repeatRequested = processAgain
+            processAgain = false
+            if repeatRequested && !current.cancelled { process(.due, executable: executable, quiet: true) }
         }
     }
 
-    func openResult(_ result: String) {
-        Task {
-            do {
-                let path = try await Task.detached(priority: .userInitiated) { [root] in
-                    try Index(workspace: root).resultPath(result)
-                }.value
-                open(path)
-            } catch { message = Copy.openFailed }
-        }
+    func clearHints() {
+        deliveryHints = []
+        message = nil
+    }
+
+    func stopProcessing() {
+        processAgain = false
+        deliveryRun?.cancel()
+    }
+
+    func openResult(_ result: String, browser: BrowserModel) {
+        guard let path = try? browser.index?.resultPath(result) else { message = Copy.openFailed; return }
+        open(path)
     }
 
     var openNote: ((URL) -> Void)?
+    var notify: ((String) -> Void)?
 
     func handleLink(_ url: URL, showWindow: () -> Void) -> Bool {
         if url.absoluteString == "facet://process" {
-            process()
+            if let deliveryRun { processAgain = !deliveryRun.cancelled }
+            else { process() }
             return true
         }
         guard url.absoluteString.hasPrefix("facet://open?path="),
@@ -463,9 +491,9 @@ extension TodayModel {
 
     func send(_ role: AgentPreset, browser: BrowserModel, input: Input = .quick, executable: URL? = nil,
               agendaContext: @escaping @MainActor () async throws -> String = { try await Agenda().context() }) {
-        guard !busy else { return }
         if input.inChat, role != preset { return }
-        if role.output == .records { process(); return }
+        if role.output == .records { process(.due, executable: executable); return }
+        guard !busy else { return }
         if role.output == .study { refreshStudy(browser) }
         let index = browser.index
         let learning = self.learning

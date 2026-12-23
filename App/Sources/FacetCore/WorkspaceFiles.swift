@@ -61,6 +61,15 @@ extension Library {
         return folder
     }
 
+    package func allowsTextEditing(_ url: URL, workspace: URL) -> Bool {
+        if allowsEditing(url, workspace: workspace) { return true }
+        guard root.path == workspace.appendingPathComponent("records").path,
+              let path = url.path(relativeTo: root),
+              path.wholeMatch(of: #/[0-9]{4}/[0-9]{2}/[^/.][^/]*\.[mM][dD]/#) != nil,
+              (try? root.checkedFile(path))?.path == url.path else { return false }
+        return url.matchesResolvedPath
+    }
+
     package func allowsEditing(_ url: URL, workspace: URL) -> Bool {
         guard let folder = writableFolder(in: workspace), let relative = url.path(relativeTo: root),
               (try? workspace.checkedFile(folder + "/" + relative))?.path == url.path,
@@ -97,6 +106,10 @@ extension Workspace {
             }
         }
 
+        package func includesRecords(_ path: String) -> Bool {
+            workspace.contains { path == $0 + "/records" || path.hasPrefix($0 + "/records/") }
+        }
+
         package func includesStudy(_ path: String) -> Bool {
             workspace.contains { root in
                 let prefix = root + "/.facet/"
@@ -115,13 +128,20 @@ extension Workspace {
 
     package func saveNote(_ data: Data, at url: URL, in opened: Library, replacing original: Data) throws {
         guard let library = libraries.first(where: { $0.root == opened.root && $0.id == opened.id }),
-              url.pathExtension.lowercased() == "md", library.allowsEditing(url, workspace: root) else {
+              url.pathExtension.lowercased() == "md", library.allowsTextEditing(url, workspace: root) else {
             throw FacetError("路径或编辑权限已变化，未覆盖原文件。请另存副本。")
         }
         let current = try Data(contentsOf: url)
         if current == data { return }
         guard current == original else {
             throw FacetError("文件已在磁盘更改，未覆盖原文件。请另存副本。")
+        }
+        if library.root == records?.root {
+            guard let disk = String(data: current, encoding: .utf8), let draft = String(data: data, encoding: .utf8),
+                  let header = try? Record(path: url.path, source: disk).header,
+                  header == (try? Record(path: url.path, source: draft).header) else {
+                throw FacetError.recordHeader
+            }
         }
         try data.write(to: url, options: .atomic)
     }

@@ -3,10 +3,12 @@ import SwiftUI
 
 private struct Action {
     let title, symbol: String
+    let disabled: Bool
     let perform: () -> Void
-    init(_ title: String, _ symbol: String, _ perform: @escaping () -> Void) {
+    init(_ title: String, _ symbol: String, disabled: Bool = false, _ perform: @escaping () -> Void) {
         self.title = title
         self.symbol = symbol
+        self.disabled = disabled
         self.perform = perform
     }
 }
@@ -59,7 +61,7 @@ struct TodayView: View {
     private var dashboard: some View {
         let sections = groups()
         return GeometryReader { proxy in
-            let showSidebar = showAgenda || !sections.isEmpty || (recentCount > 0 && !browser.recent.isEmpty)
+            let showSidebar = showAgenda || !sections.urgent.isEmpty || !sections.other.isEmpty || (recentCount > 0 && !browser.recent.isEmpty)
             let width = proxy.size.width
             let wide = !sidePanel && browser.companion == nil && width >= 850 && showSidebar
             // 主栏在正中，侧栏占右侧余下的位置。窗口较窄时并排，优先保证主栏宽度。
@@ -67,6 +69,7 @@ struct TodayView: View {
             let secondary = centered ? min(400, max(280, (width - 860) / 2)) : wide ? min(400, width * 0.35) : 0
             let primary = min(860, width - secondary * (centered ? 2 : 1))
             let main = VStack(alignment: .leading, spacing: 14) {
+                if !wide { cards(sections.urgent) }
                 if !showingAgent && ((model.busy && !model.recommending) || model.pending != nil || model.selectionMessage != nil || model.quickReply != nil || !model.conversation.isEmpty) {
                     AgentResult(model: model, browser: browser, compact: true).dashboardCard()
                 }
@@ -76,7 +79,7 @@ struct TodayView: View {
                 } else {
                     ReadingSection(model: model, browser: browser, now: now, compact: sidePanel || primary - (wide ? 24 : 32) < 520)
                 }
-                if !wide { sidebar(sections) }
+                if !wide { sidebar(sections.other) }
             }
             Group {
                 if centered {
@@ -87,7 +90,7 @@ struct TodayView: View {
                     }
                     .overlay(alignment: .topLeading) {
                         ScrollView {
-                            VStack(alignment: .leading, spacing: 14) { sidebar(sections) }.padding(.vertical, 16)
+                            VStack(alignment: .leading, spacing: 14) { cards(sections.urgent); sidebar(sections.other) }.padding(.vertical, 16)
                         }
                         .frame(width: secondary - 16).padding(.leading, (width + primary) / 2)
                     }
@@ -96,7 +99,7 @@ struct TodayView: View {
                         ScrollView { main.padding(16).padding(.trailing, wide ? -8 : 0) }.frame(width: primary)
                         if wide {
                             ScrollView {
-                                VStack(alignment: .leading, spacing: 14) { sidebar(sections) }
+                                VStack(alignment: .leading, spacing: 14) { cards(sections.urgent); sidebar(sections.other) }
                                     .padding(16).padding(.leading, -8)
                             }.frame(width: secondary)
                         }
@@ -134,11 +137,18 @@ struct TodayView: View {
         .padding(.horizontal, 18)
     }
 
-    @ViewBuilder private func sidebar(_ sections: [(String, [Row])]) -> some View {
-        if showAgenda { AgendaView(now: now).dashboardCard() }
+    private func cards(_ sections: [(String, [Row])]) -> some View {
         ForEach(sections, id: \.0) { title, items in
             VStack(alignment: .leading, spacing: 8) {
-                Text(title).interfaceFont(.headline)
+                HStack {
+                    Text(title).interfaceFont(.headline)
+                    if title == Copy.pending, let run = model.deliveryRun {
+                        Spacer()
+                        Text(Copy.working).foregroundStyle(.secondary)
+                        Text(run.startedAt, style: .timer).monospacedDigit().foregroundStyle(.secondary)
+                        Button("停止", action: model.stopProcessing).buttonStyle(.borderless)
+                    }
+                }
                 ForEach(items) { row in
                     TodayRow(row: row)
                         .contentShape(Rectangle())
@@ -154,12 +164,17 @@ struct TodayView: View {
                         }
                         .contextMenu {
                             ForEach(row.actions, id: \.title) { action in
-                                Button(action.title, systemImage: action.symbol, action: action.perform)
+                                Button(action.title, systemImage: action.symbol, action: action.perform).disabled(action.disabled)
                             }
                         }
                 }
             }.dashboardCard()
         }
+    }
+
+    @ViewBuilder private func sidebar(_ sections: [(String, [Row])]) -> some View {
+        if showAgenda { AgendaView(now: now).dashboardCard() }
+        cards(sections)
         let recent = browser.recent.compactMap { browser.notes[$0] }.prefix(max(0, recentCount))
         if !recent.isEmpty {
             DisclosureGroup("最近打开", isExpanded: $recentExpanded) {
@@ -183,7 +198,7 @@ struct TodayView: View {
         }
     }
 
-    private func groups() -> [(String, [Row])] {
+    private func groups() -> (urgent: [(String, [Row])], other: [(String, [Row])]) {
         let inbox = model.inbox
         func open(_ path: String) -> Action { Action(Copy.record, "doc") { model.open(path) } }
         func symbol(_ item: Record) -> String {
@@ -204,42 +219,57 @@ struct TodayView: View {
         }
         let pending = inbox.pending.map { item in
             let slot = item["slot"] ?? ""
-            let time = item.scheduled.map(relative) ?? ""
+            let time = model.active == item.path ? Copy.working : item.scheduled.map(relative) ?? ""
             return Row(id: item.path, title: item.title, subtitle: "\(model.names[slot] ?? Copy.slotName(slot)) · \(time)",
                        symbol: symbol(item), busy: model.active == item.path, actions: [open(item.path)])
         }
         let failed = inbox.failed.map { item in
-            Row(id: item.path, title: item.title, subtitle: item["error"] ?? "", symbol: symbol(item),
-                failed: true, actions: [open(item.path)])
+            Row(id: item.path, title: item.title, subtitle: item["error"] ?? "", symbol: symbol(item), failed: true, actions: [
+                open(item.path),
+                Action("重新处理", "arrow.clockwise", disabled: model.deliveryRun != nil) {
+                    model.process(.retry(item.path), browser: browser)
+                },
+            ])
         }
         let check = inbox.check.enumerated().map { index, item in
             return Row(id: "check/\(index)", title: item.path, subtitle: "\(Copy.generated)：\(item.result)（\(Copy.changed)）", symbol: "doc.badge.clock",
-                       actions: [Action(Copy.output, "arrow.up.right.square") { model.openResult(item.result) }, open(item.path),
+                       actions: [Action(Copy.output, "arrow.up.right.square") { model.openResult(item.result, browser: browser) }, open(item.path),
                                  Action(Copy.resolved, "checkmark.circle") { model.resolve(item.path, result: item.result) }])
+        }
+        let recent = (browser.index?.recentNotes(in: inbox) ?? []).compactMap { path -> Row? in
+            guard let note = browser.notes[path] else { return nil }
+            var actions = [Action("打开笔记", "doc") { browser.resume(path) }]
+            if let learning = model.learning, learning.activeTask(for: path) == nil {
+                actions.append(Action("加入阅读候选", "book") { model.offerReading(path, browser: browser) })
+            }
+            return Row(id: "recent/" + path, title: note.title, subtitle: path, symbol: "doc.text", actions: actions)
         }
         let reading = inbox.reading.enumerated().map { index, item in
             Row(id: "read/\(index)", title: item.title, subtitle: item.url?.absoluteString ?? item.path,
                 symbol: item.url == nil ? "note.text" : "link", actions: [
-                    Action(Copy.open, "arrow.up.right.square") {
+                    Action(item.url == nil ? Copy.record : "打开链接", "arrow.up.right.square") {
                         if let url = item.url { NSWorkspace.shared.open(url) } else { model.open(item.path) }
                     },
-                    Action(Copy.done, "checkmark.circle") { model.finish(item) }
+                    Action("整理为笔记", "square.and.pencil", disabled: model.deliveryRun != nil) {
+                        model.process(.organize(item), browser: browser)
+                    },
+                    Action(Copy.done, "checkmark.circle") { model.finish(item) },
                 ])
         }
-        let hints = (inbox.hints + [model.message].compactMap { $0 }).enumerated().map { i, text in
-            Row(id: "hint/\(i)", title: text, subtitle: "", symbol: "info.circle", actions: [])
+        let notices = model.deliveryHints.filter { !inbox.hints.contains($0) } + [model.message].compactMap { $0 }
+        let hints = (inbox.hints + notices).enumerated().map { i, text in
+            Row(id: "hint/\(i)", title: text, subtitle: "", symbol: "info.circle",
+                actions: i < inbox.hints.count ? [] : [Action("关闭提示", "xmark", model.clearHints)])
         }
-        return [(Copy.due, due), (Copy.pending, pending), (Copy.failed, failed), (Copy.check, check),
-                (Copy.reading, reading), (Copy.hints, hints)].filter { !$0.1.isEmpty }
+        let urgent = [(Copy.due, due), (Copy.failed, failed), (Copy.check, check)].filter { !$0.1.isEmpty }
+        let other = [(Copy.pending, pending), (Copy.integrated, recent), (Copy.reading, reading), (Copy.hints, hints)]
+            .filter { !$0.1.isEmpty || ($0.0 == Copy.pending && model.deliveryRun != nil) }
+        return (urgent, other)
     }
 
     private func relative(_ date: Date) -> String {
         let calendar = Calendar.current
-        if date < Date() {
-            let formatter = RelativeDateTimeFormatter()
-            formatter.locale = Locale(identifier: "zh_CN")
-            return formatter.localizedString(for: date, relativeTo: .now)
-        }
+        if date <= .now { return "已到期" }
         let time = String(date.ISO8601Format(.init(timeZone: .current)).dropFirst(11).prefix(5))
         if calendar.isDateInTomorrow(date) { return Copy.tomorrow + " " + time }
         if calendar.isDateInToday(date) {
@@ -263,12 +293,12 @@ private struct TodayRow: View {
                     Text(row.subtitle).interfaceFont(.callout).foregroundStyle(.secondary)
                         .lineLimit(row.failed ? 2 : 1).help(row.subtitle)
                 }
-                if row.failed { Text(Copy.retry).interfaceFont(.caption).foregroundStyle(.secondary) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if row.busy { ProgressView().controlSize(.small).accessibilityLabel(Copy.working) }
             ForEach(row.actions, id: \.title) { action in
-                Button(action.title, systemImage: action.symbol, action: action.perform).pointerStyle(.link).help(action.title)
+                Button(action.title, systemImage: action.symbol, action: action.perform)
+                    .disabled(action.disabled).pointerStyle(action.disabled ? .default : .link).help(action.title)
             }.labelStyle(.iconOnly).buttonStyle(.borderless)
         }
         .padding(.vertical, 4)

@@ -221,6 +221,16 @@ extension LinkGraph {
 }
 
 extension Index {
+    package func recentNotes(in inbox: Inbox) -> [String] {
+        var seen = Set<String>()
+        return inbox.recentResults.compactMap { result in
+            guard let link = Markdown.links(in: result, line: 0).first,
+                  let path = graph.recordTarget(link), let doc = documents[path],
+                  doc.library.writableFolder(in: workspace.root) != nil, seen.insert(path).inserted else { return nil }
+            return path
+        }
+    }
+
     package func resultPath(_ result: String) throws -> String {
         guard let link = Markdown.links(in: result, line: 0).first else { throw FacetError.denied }
         if link.target == ".facet/reading" || link.target.hasPrefix(".facet/memory/") {

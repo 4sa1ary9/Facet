@@ -106,7 +106,7 @@ struct AgentResult: View {
             if let run = model.run, !compact || !model.recommending {
                 HStack {
                     ProgressView().controlSize(.small)
-                    Text(model.active ?? "处理中")
+                    Text("处理中")
                     Text(run.startedAt, style: .timer).monospacedDigit().foregroundStyle(.secondary)
                     Button("停止") { run.cancel() }
                 }
@@ -233,13 +233,20 @@ struct AgentSidebar: View {
                     }
                     HStack(alignment: .bottom) {
                         if role.output == .records {
+                            if let run = model.deliveryRun {
+                                ProgressView().controlSize(.small)
+                                Text(run.startedAt, style: .timer).monospacedDigit().foregroundStyle(.secondary)
+                                Button("停止", action: model.stopProcessing)
+                            } else {
+                                Text(model.deliveryHints.joined(separator: "\n")).foregroundStyle(.secondary).textSelection(.enabled)
+                            }
                             Spacer()
                         } else {
                             AgentComposer(text: $model.draft, browser: browser) { send(role) }
                         }
                         Button(role.output == .text ? "发送" : role.name) { send(role) }
                         .keyboardShortcut(.return, modifiers: .command).buttonStyle(.borderedProminent)
-                        .disabled(model.busy).help("执行当前操作 (⌘↩)")
+                        .disabled(role.output == .records ? model.deliveryRun != nil : model.busy).help("执行当前操作 (⌘↩)")
                     }
                 }.padding(14)
             }
@@ -277,7 +284,7 @@ struct AgentSidebar: View {
     }
 
     private func send(_ role: AgentPreset) {
-        guard !model.busy, browser.composer?.hasMarkedText() != true else { return }
+        guard role.output == .records || !model.busy, browser.composer?.hasMarkedText() != true else { return }
         var context = ""
         if include && role.output == .text, browser.isNote, let path = browser.path {
             let view = browser.editor.textView

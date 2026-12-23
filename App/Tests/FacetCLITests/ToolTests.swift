@@ -5,6 +5,29 @@ import Testing
 @testable import FacetCLI
 
 struct ToolTests {
+    @Test func allLibrariesIncludeExternalNotes() async throws {
+        let fm = FileManager.default
+        let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = temp.appendingPathComponent("workspace")
+        defer { try? fm.removeItem(at: temp) }
+        for folder in ["workspace/.facet", "workspace/notes", "external"] {
+            try fm.createDirectory(at: temp.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        try Data(#"{"libraries":[{"path":"notes"},{"path":"../external"}]}"#.utf8)
+            .write(to: root.appendingPathComponent(".facet/workspace.json"))
+        try Data("外部资料".utf8).write(to: temp.appendingPathComponent("external/资料.md"))
+        let args = ["--all", "--workspace", root.path, "--database", temp.appendingPathComponent("index.sqlite").path]
+        let server = try await MCPCommand.parse(args).makeServer()
+        let transport = InMemoryTransport.makePair()
+        try await server.start(transport: transport.server)
+        let client = Client(name: "FacetCLITests", version: "1.0")
+        _ = try await client.connect(transport: transport.client)
+        let reply = try await client.callTool(name: "read", arguments: ["path": "external/资料.md"])
+        #expect(!reply.isError && reply.content.first?.textValue?.contains("外部资料") == true)
+        await client.disconnect()
+        await server.stop()
+    }
+
     @Test(arguments: ["cv-crack:segmentation", "records"])
     func scopedTools(scope: String) async throws {
         let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -14,6 +37,8 @@ struct ToolTests {
         let options = ["--workspace", fixtures.path, "--database", temp.appendingPathComponent("index.sqlite").path]
         #expect(throws: (any Error).self) { try MCPCommand.parse(options) }
         let args = options + ["--scope", scope]
+        #expect(throws: (any Error).self) { try MCPCommand.parse(args + ["--all"]) }
+        #expect(throws: (any Error).self) { try MCPCommand.parse(options + ["--scope", ""]) }
         #expect(try Search.parse(args + ["词"]).limit == 10)
         #expect(try Recall.parse(args + ["词"]).limit == 10)
         #expect(try List.parse(args).filter == "libraries")

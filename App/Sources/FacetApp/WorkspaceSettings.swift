@@ -143,7 +143,7 @@ struct DeliverySettings: View {
             let (agent, name) = model.agentPreferences.choice(model.recordsPreset)
             LabeledContent("处理投递") { Text(agent.name + " · " + (name.isEmpty ? "默认模型" : name)) }
             HStack {
-                Text("待处理 \(model.inbox.pending.count) · 失败 \(model.inbox.failed.count) · 需要核对 \(model.inbox.check.count)")
+                Text("待处理 \(model.inbox.pending.count) · 处理失败 \(model.inbox.failed.count) · 需要核对 \(model.inbox.check.count)")
                 Spacer()
                 Button("刷新状态") { model.refresh() }
             }
@@ -197,16 +197,17 @@ struct MCPSettings: View {
     var body: some View {
         SettingsGroup("只读 MCP 服务") {
             let scopes = browser.libraries.map(\.id) + (browser.index?.workspace.scopes.keys.sorted() ?? [])
-            if let first = scopes.first {
-                let selected = scopes.contains(scope) ? scope : first
+            if !scopes.isEmpty {
+                let selected = scopes.contains(scope) ? scope : ""
                 LabeledContent("检索范围") {
                     Picker("检索范围", selection: Binding(get: { selected }, set: { scope = $0 })) {
+                        Text("全部知识库").tag("")
                         ForEach(scopes, id: \.self) { Text(verbatim: $0).tag($0) }
                     }.labelsHidden().frame(width: 210)
                 }
                 let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/facet")
                 if FileManager.default.isExecutableFile(atPath: helper.path) {
-                    let args = ["mcp", "--workspace", browser.root.path, "--scope", selected]
+                    let args = ["mcp", "--workspace", browser.root.path] + (selected.isEmpty ? ["--all"] : ["--scope", selected])
                     let config = ["command": helper.path, "args": args] as [String: Any]
                     if let data = try? JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .withoutEscapingSlashes]),
                        let json = String(data: data, encoding: .utf8) {
@@ -217,7 +218,7 @@ struct MCPSettings: View {
                         }
                     }
                 } else { Text("打包后的 Facet.app 中包含命令行工具。") }
-                Text("在 MCP 客户端中配置此服务。切换范围只更新上方示例。")
+                Text("全部知识库包括工作区接入的外部只读资料。切换范围只更新上方配置示例。")
                     .interfaceFont(.callout).foregroundStyle(.secondary)
             } else { Text("加载知识库后可以选择检索范围。") }
         }

@@ -236,9 +236,9 @@ final class BrowserModel {
         } catch { message = error.localizedDescription }
     }
 
-    func start() {
+    func start(recordsChanged: @escaping () -> Void) {
         guard watcher == nil else { return }
-        watcher = WorkspaceWatcher(root: root, studyChanged: { [weak self] in
+        watcher = WorkspaceWatcher(root: root, recordsChanged: recordsChanged, studyChanged: { [weak self] in
             self?.refreshStudyFiles()
         }) { [weak self] images in self?.refresh(images: images) }
         updateWatcher()
@@ -348,7 +348,7 @@ final class BrowserModel {
             if !tab.modified { tab.conflict = false }
             if images && !editing { editor.reloadImages() }
         }
-        tab.editable = current.allowsEditing(file, workspace: root) && tab.roundTrips
+        tab.editable = current.allowsTextEditing(file, workspace: root) && tab.roundTrips
         if !tab.editable && (tab.modified || editing) { tab.conflict = true }
         let editable = tab.editable && tab.mode != .preview
         if editor.textView.isEditable != editable { editor.textView.isEditable = editable }
@@ -411,7 +411,7 @@ final class BrowserModel {
         tab.syncHighlights(studyModel?.learning, reloaded: true)
         // FloKit 会归一化换行，只允许原文可逐字节往返的文件进入编辑。
         tab.roundTrips = data == tab.encodedText
-        tab.editable = library.allowsEditing(url, workspace: root) && tab.roundTrips
+        tab.editable = library.allowsTextEditing(url, workspace: root) && tab.roundTrips
         editor.textView.isEditable = tab.editable && tab.mode != .preview
         if let position { restore(position, in: tab) }
         else { editor.scrollView.contentView.scroll(to: .zero) }
@@ -444,6 +444,15 @@ final class BrowserModel {
 
     func save() { save(active) }
 
+    func saveRecord(_ path: String) -> Bool {
+        let file = root.appendingPathComponent(path)
+        for tab in documents where tab.file?.path == file.path && (tab.modified || tab.composing || tab.editor.editingTableCell) {
+            save(tab)
+            if tab.modified || tab.composing { return false }
+        }
+        return true
+    }
+
     private func save(_ tab: WorkspaceDocument, automatic: Bool = false) {
         let editor = tab.editor
         if !automatic {
@@ -461,7 +470,8 @@ final class BrowserModel {
             saveHighlights(tab)
             if !automatic { editor.refreshViewport() }
         } catch {
-            tab.conflict = true
+            // 误改记录属性不是磁盘冲突，改回后应继续自动保存。
+            tab.conflict = error.localizedDescription != FacetError.recordHeader.localizedDescription
             message = error.localizedDescription
         }
     }

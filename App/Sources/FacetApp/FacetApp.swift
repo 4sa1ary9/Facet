@@ -116,7 +116,7 @@ private struct WorkspaceCommands: Commands {
                 .keyboardShortcut("z", modifiers: [.option, .command])
                 .disabled(model == nil || today.lastStudy == nil)
             Divider()
-            Button("处理投递", action: today.process).keyboardShortcut("r").disabled(model == nil || today.busy)
+            Button("处理投递", action: today.process).keyboardShortcut("r").disabled(model == nil || today.deliveryRun != nil)
         }
         CommandMenu("前往") {
             Button("后退") { model?.navigate(backwards: true) }.keyboardShortcut("[").disabled(model?.canGoBack != true)
@@ -172,6 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         model.openNote = { [weak self] file in self?.browser.openNote(file) }
+        model.notify = { [weak self] text in self?.browser.message = text }
         model.start()
         let urls = launchURLs ?? []
         launchURLs = nil
@@ -202,6 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         browser.stop()
         model.run?.cancel()
+        model.stopProcessing()
     }
 }
 

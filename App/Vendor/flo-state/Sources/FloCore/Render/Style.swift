@@ -79,6 +79,8 @@ public struct LineStyle: Hashable {
     public var callout: String?
     public var calloutTitle = false
     public var calloutEnd = false
+    /// A code fence line with nothing left to show: only the block's padding.
+    public var codeEdge = false
     public var isListLine: Bool {
         if case .listItem = kind { return true }
         if case .orderedItem = kind { return true }

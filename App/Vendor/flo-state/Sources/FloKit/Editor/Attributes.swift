@@ -457,6 +457,7 @@ final class AttributeApplier {
         var lineH = max(strut, maxInlineSize * theme.lineHeight)
         if isBlank || ls.kind == .blank { lineH = base }
         if case .setextUnderline = ls.kind, plan.style(at: line.from).hidden == .removed { lineH = 0.01 }
+        if ls.codeEdge { lineH = base / 2 }
         var before: CGFloat = 0, after: CGFloat = 0
         // A block widget replacing the whole line takes the widget's own height.
         let blockWidget = lineWidgets.first { w in

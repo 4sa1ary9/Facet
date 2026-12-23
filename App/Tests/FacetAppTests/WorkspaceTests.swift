@@ -559,6 +559,37 @@ struct WorkspaceTests {
         #expect(editor.text == text)
     }
 
+    @Test func codeFencesShowOnlyTheLanguage() throws {
+        let editor = WorkspaceDocument().editor
+        let text = "正文\n\n``` python title=\"a.py\"\nx = 1\n```\n\n```\ny = 2\n```\n\n```sql\nselect 1"
+        editor.load(text)
+        let storage = try #require(editor.textView.textStorage)
+        func visible(line: Int) -> String {
+            let line = editor.state.doc.line(line)
+            return (line.from..<line.to).filter {
+                (storage.attribute(.font, at: $0, effectiveRange: nil) as? NSFont)?.pointSize ?? 0 > 0.5
+            }.map { (text as NSString).substring(with: NSRange(location: $0, length: 1)) }.joined()
+        }
+        func height(line: Int) -> CGFloat {
+            let style = storage.attribute(.paragraphStyle, at: editor.state.doc.line(line).from, effectiveRange: nil)
+            return (style as? NSParagraphStyle)?.maximumLineHeight ?? 0
+        }
+        for live in [true, false] {
+            editor.setMode(live ? .live : .preview)
+            #expect(visible(line: 3) == "python" && height(line: 3) == height(line: 4))
+            for line in [5, 7, 9] { #expect(visible(line: line).isEmpty && height(line: line) == 8) }
+            // 没写完的代码块，末行仍是代码。
+            #expect(visible(line: 11) == "sql" && height(line: 12) == height(line: 4))
+        }
+        // 编辑代码块时显示完整标记。
+        editor.setMode(.live)
+        editor.textView.setSelectedRange(NSRange(location: editor.state.doc.line(8).from, length: 0))
+        #expect(visible(line: 7) == "```" && visible(line: 9) == "```" && height(line: 9) == height(line: 8))
+        #expect(visible(line: 3) == "python")
+        editor.setMode(.source)
+        #expect(visible(line: 5) == "```" && editor.text == text)
+    }
+
     @Test func switchingFontsRestylesMarkdownWithoutEditingIt() throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))

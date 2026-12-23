@@ -456,9 +456,7 @@ struct Planner {
                 if selectionSharesLine(n.from, n.to) { break }
                 for m in children(n, named: ["EscapeMark"]) { apply(m.from, m.to) { $0.hidden = .zeroSize } }
             case "FencedCode":
-                if !selectionSharesLine(n.from, n.to) {
-                    for m in children(n, named: ["CodeMark", "CodeInfo"]) { apply(m.from, m.to) { $0.hidden = .transparent } }
-                }
+                if !selectionSharesLine(n.from, n.to) { codeFence(n) }
             case "Blockquote":
                 if lines[doc.lineAt(n.from).number - 1].callout != nil {
                     for m in children(n, named: ["QuoteMark"]) {
@@ -623,6 +621,23 @@ struct Planner {
                 replace(start, end, .wikiLink(display: WikiLinks.displayText(inner), resolvedImage: false))
             }
         }
+    }
+
+    /// The opening line keeps only the language name. The closing line, and an
+    /// opening line without a language, shrink to the block's padding.
+    mutating func codeFence(_ n: SyntaxNode) {
+        let marks = n.children.filter { $0.name == "CodeMark" }
+        for m in marks { apply(m.from, m.to) { $0.hidden = .removed } }
+        let info = n.children.first { $0.name == "CodeInfo" }
+        if let info {
+            let language = info.from + doc.slice(info.from, info.to).prefix { !$0.isWhitespace }.utf16.count
+            apply(marks.first?.to ?? info.from, info.to) { $0.hidden = .removed }
+            apply(info.from, language) { $0.hidden = nil; $0.color = .muted; $0.sizeEm = 0.85 }
+        }
+        let first = doc.lineAt(n.from).number, last = doc.lineAt(n.to).number
+        guard marks.count > 1, last > first else { return }
+        lines[last - 1].codeEdge = true
+        if info == nil { lines[first - 1].codeEdge = true }
     }
 
     mutating func tabs() {

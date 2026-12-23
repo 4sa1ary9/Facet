@@ -212,14 +212,29 @@ final class TodayModel {
 
     var openNote: ((URL) -> Void)?
 
+    func handleLink(_ url: URL, showWindow: () -> Void) -> Bool {
+        if url.absoluteString == "facet://process" {
+            process()
+            return true
+        }
+        guard url.absoluteString.hasPrefix("facet://open?path="),
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.fragment == nil, let items = parts.queryItems, items.count == 1,
+              let path = items[0].value else { return false }
+        return open(path, showWindow: showWindow)
+    }
+
     func open(_ path: String) {
-        do {
-            guard path.lowercased().hasSuffix(".md") else { throw FacetError(Copy.openFailed) }
-            let file = try Workspace(root).file(path)
-            if path.hasPrefix(".facet/") {
-                if !NSWorkspace.shared.open(file) { message = Copy.openFailed }
-            } else { openNote?(file) }
-        } catch { message = Copy.openFailed }
+        if !open(path, showWindow: {}) { message = Copy.openFailed }
+    }
+
+    private func open(_ path: String, showWindow: () -> Void) -> Bool {
+        guard path.lowercased().hasSuffix(".md"), let file = try? Workspace(root).file(path) else { return false }
+        showWindow()
+        if path.hasPrefix(".facet/") {
+            if !NSWorkspace.shared.open(file) { message = Copy.openFailed }
+        } else { openNote?(file) }
+        return true
     }
 
     func resolve(_ path: String, result: String) {

@@ -9,11 +9,15 @@ struct FacetApp: App {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
+        // 后台启动时主窗口从未出现，也要能响应之后的打开请求。
+        let _ = delegate.reopen = { [openWindow] in openWindow(id: "main") }
         Window("Facet", id: "main") {
             WorkspaceView(model: delegate.browser, today: delegate.model)
                 .modifier(InterfaceTypography())
-                .onAppear { delegate.reopen = { openWindow(id: "main") } }
+                .handlesExternalEvents(preferring: [], allowing: [])
         }
+        .handlesExternalEvents(matching: [])
+        .defaultLaunchBehavior(.suppressed)
         .defaultSize(width: 1160, height: 760)
         .windowToolbarStyle(.unified)
         .commands { WorkspaceCommands(today: delegate.model) }
@@ -164,15 +168,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         browser.canLeave() ? .terminateNow : .terminateCancel
     }
     var reopen: (() -> Void)?
+    private var launchURLs: [URL]? = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        model.openNote = { [weak self] file in
-            guard let self else { return }
-            reopen?()
-            browser.openNote(file)
-        }
+        model.openNote = { [weak self] file in self?.browser.openNote(file) }
         model.start()
+        let urls = launchURLs ?? []
+        launchURLs = nil
+        if urls.isEmpty { reopen?() }
+        else { handle(urls) }
     }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if launchURLs != nil { launchURLs?.append(contentsOf: urls) }
+        else { handle(urls) }
+    }
+
+    private func handle(_ urls: [URL]) {
+        for url in urls {
+            let recognized = model.handleLink(url) {
+                NSApp.activate()
+                reopen?()
+            }
+            if !recognized { browser.message = "无法识别的链接" }
+        }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         reopen?()

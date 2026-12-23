@@ -3,6 +3,13 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key><string>local.facet.app</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>local.facet.app</string>
+            <key>CFBundleURLSchemes</key><array><string>facet</string></array>
+        </dict>
+    </array>
     <key>CFBundleExecutable</key><string>FacetApp</string>
     <key>CFBundleName</key><string>Facet</string>
     <key>CFBundleIconFile</key><string>Facet.icns</string>

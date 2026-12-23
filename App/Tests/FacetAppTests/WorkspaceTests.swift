@@ -8,6 +8,45 @@ import Testing
 
 @MainActor
 struct WorkspaceTests {
+    @Test func clewlineLinks() async throws {
+        let fm = FileManager.default
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
+        let root = base.appendingPathComponent("Knowledge")
+        try fm.createDirectory(at: root.appendingPathComponent("cv"), withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        let note = root.appendingPathComponent("cv/中文 笔记.md")
+        try Data("正文".utf8).write(to: note)
+        let model = TodayModel(root: root, defaults: defaults)
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        var shown = 0
+        model.openNote = browser.openNote
+        func send(_ link: String) throws -> Bool {
+            model.handleLink(try #require(URL(string: link))) { shown += 1 }
+        }
+
+        #expect(try send("facet://open?path=cv%2F%E4%B8%AD%E6%96%87%20%E7%AC%94%E8%AE%B0.md"))
+        #expect(browser.index == nil && browser.file == note && shown == 1)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        #expect(browser.index != nil && browser.file == note)
+        for link in ["facet://open?path=cv%2F%2E%2E%2Fother.md", "facet://open?path=%2Ftmp%2Fnote.md",
+                     "facet://unknown", "facet://open?path=a.md&path=b.md", "facet://process?now=1",
+                     "facet://open?path=a.md#fragment", "facet://open", "facet://process/other"] {
+            #expect(try !send(link))
+        }
+        #expect(!model.busy)
+        #expect(try send("facet://process"))
+        let run = try #require(model.run)
+        #expect(try send("facet://process"))
+        #expect(model.run === run && browser.file == note && shown == 1)
+        while model.busy { await Task.yield() }
+    }
+
     @Test func tableSelectionCopiesRenderedText() throws {
         let editor = WorkspaceDocument().editor
         let source = "| 甲 | 乙 |\n| --- | --- |\n| `code` $x$ | ![示意图](missing.png) |\n| **重点** | [资料](url) |"

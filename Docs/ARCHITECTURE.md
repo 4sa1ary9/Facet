@@ -31,6 +31,7 @@ flowchart LR
 | 数据与检索 | `IndexCache` 封装 GRDB、分词与排序，`Index.refresh` 发布快照，Queries 和 Catalog 负责查询、列表与今日计划 | CLI/MCP 与 App 共用，结果字段见 [MCP](MCP.md) | IndexTests |
 | 跳转与改名 | `LinkGraph.resolve` 解释同库、跨库、记录链接和附件，`Index.move` 用同样规则验证投影 | 编辑器、反链、诊断、Agent 引用与 mv | LinkTests |
 | 投递 | `Record` 保留原文，`DeliveryQueue` 发现与排序，`Workspace.inbox` 生成展示数据，`ProcessingRun.process` 执行并回写 | Clewline 管理投递，App 和 process 共用处理锁 | ProcessingTests |
+| Clewline 跳转与催处理 | Info.plist 注册 `facet`，AppDelegate 暂存启动链接，`TodayModel.handleLink` 解析 | `open` 显示主窗口并沿用 `Workspace.file` 校验，`process` 在后台处理投递 | WorkspaceTests.clewlineLinks |
 | 决策 | `Workspace.review` 追加事件，`reviews` 重放，`Index.recall` 只搜范围内原记录 | DecisionView、inbox、recall | ProcessingTests |
 | 稍后读与阅读计划 | `Reading.swift` 原位勾选速记链接，`ReadingPlan` 按主笔记重放安排、读完和回访 | 控制台、today、选文 | ProcessingTests、ReadingPlanTests |
 | 知识点与预算 | Catalog 识别卡片，Learning 重放学习历史和排期间隔，StudySidebar 按间隔显示掌握度，LearningOverview 按自然日汇总完成项与到期分布，StudyCandidates 安排预算，Scheduling 为间隔预览和实际评分共用 FSRS 排期，StudyLinks 管关联任务，StudyMaterials 确认读完与参考资料，WorkspaceFiles 管专注区 | 控制台、学习建议和评分，规则见 [学习设计](AGENT_LEARNING.md) | LearningTests、SchedulingTests |

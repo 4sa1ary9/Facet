@@ -27,7 +27,7 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 | 应用 | 职责 | 接口 |
 |---|---|---|
 | Clewline（`~/Projects/Clewline`） | 菜单栏小工具：速记、中转槽、Skills 管理、调用链路 | 每条速记或拖进来的内容写成知识库 `records/` 里的一个 Markdown 文件；投递就是给它加 `slot` 和 `process_at`（见 §3.4 和 Clewline PLAN §5） |
-| Facet | 知识库、学习、AI、对外检索与记忆 | 索引记录库、消化到期投递、`facet` CLI、`facet mcp` |
+| Facet | 知识库、学习、AI、对外检索与记忆 | 索引记录库、消化到期投递、`facet` CLI、`facet mcp`。Clewline 用 `facet://open?path=…` 打开笔记，用 `facet://process` 催处理。 |
 
 ### 1.2 现有资产
 
@@ -200,6 +200,8 @@ Clewline 将速记和投递写入 `records/YYYY/MM/*.md`，原记录留在原处
 - `slot` 和 `process_at` 表示投递。只有未处理记录可以改期或撤回，撤回由 Clewline 同时删除这两个字段。
 - 成功写 `processed_at` 和 `result`。`result` 是产出笔记的 wikilink，使用相对工作区根的真实目录名（不用 `@库ID`），可带 `#标题`，如 `"[[llm/wiki/training/某概念]]"`。成功后不能再改投递。
 - 失败写 `processed_at` 和 `error`，Facet 从不自动重试。只有用户在 Clewline 手动选择「重新投递」时，Clewline 才重新读取并确认仍为失败状态，删除 `processed_at`、`error`、`result`，再写入新的 `slot`、`process_at`。
+
+Clewline 用 `facet://open?path=…` 传入百分号编码的工作区相对路径，激活 Facet 并打开笔记，也可在后台发送 `facet://process` 处理到期投递（同 ⌘R），不抢焦点，处理中不重复启动。
 
 ### 3.5 M1.5 消化流程
 

@@ -156,18 +156,37 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
     var hoverLine: Int? { didSet { if hoverLine != oldValue { redrawLines([oldValue, hoverLine]) } } }
     var hoverChevron = false { didSet { if hoverChevron != oldValue { redrawLines([hoverLine]) } } }
 
-    func setFolds(_ new: [Fold]) {
+    func setFolds(_ new: [Fold], preserving anchor: (offset: Int, dy: CGFloat)? = nil) {
         let doc = state.doc
         let before = foldedLineSet(folds, doc)
-        let old = folds
+        let old = Set(folds.map(\.from))
         folds = new.sorted { $0.from < $1.from }
-        let after = foldedLineSet(folds, doc)
-        forceLines.formUnion(before.symmetricDifference(after))
-        // heading lines whose chevron state flipped
-        for f in old + folds { forceLines.insert(doc.lineAt(f.from).number - 1) }
-        render()
-        clampSelectionOutOfFolds(forward: true)
-        onFoldsChanged?(folds)
+        forceLines.formUnion(before.symmetricDifference(foldedLineSet(folds, doc)))
+        for pos in old.symmetricDifference(folds.map(\.from)) { forceLines.insert(doc.lineAt(pos).number - 1) }
+        defer { onFoldsChanged?(folds) }
+
+        // 查找、跳转会自行定位，返回前就需要准确的目标坐标。
+        textView.defersHeightLayout = anchor != nil
+        // 光标不能落在标题行，否则实时模式显出 # 标记，箭头左移，在原处再点就点不中。
+        if !clampSelectionOutOfFolds(forward: true, scroll: false) { render() }
+        guard var anchor else { refreshViewport(); return }
+        if let parent = folds.first(where: { anchor.offset > $0.from && anchor.offset <= $0.to }) {
+            anchor = (doc.lineAt(parent.from).from, 0)
+        }
+        restoreScrollAnchor(anchor)
+        refreshViewport()
+        textView.displayIfNeeded()
+        textView.defersHeightLayout = false
+
+        // 先显示可见段落。全文排完后坐标会变，只有用户还停在原处才恢复锚点。
+        let y = scrollView.contentView.bounds.minY
+        let revision = renderCount
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.renderCount == revision else { return }
+            let moved = abs(self.scrollView.contentView.bounds.minY - y) > 0.5
+            if let current = moved ? self.scrollAnchor() : anchor { self.restoreScrollAnchor(current) }
+            self.refreshViewport()
+        }
     }
 
     public var onFoldsChanged: (([Fold]) -> Void)?
@@ -389,9 +408,17 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
     package func restoreScrollAnchor(_ a: (offset: Int, dy: CGFloat)) {
         guard let tlm = textView.textLayoutManager, let tcm = tlm.textContentManager,
               let loc = tcm.location(tcm.documentRange.location, offsetBy: a.offset) else { return }
+        let clip = scrollView.contentView
+        if textView.defersHeightLayout {
+            // 仅排锚点时相邻段落仍是估高，排完目标视口再读取锚点坐标。
+            tlm.ensureLayout(for: NSTextRange(location: loc))
+            if let fragment = tlm.textLayoutFragment(for: loc) {
+                let y = fragment.layoutFragmentFrame.minY - a.dy
+                tlm.ensureLayout(for: CGRect(x: 0, y: y, width: clip.bounds.width, height: clip.bounds.height))
+            }
+        }
         textView.refreshDocumentHeight()
         guard let frag = tlm.textLayoutFragment(for: loc) else { return }
-        let clip = scrollView.contentView
         let maxY = max(0, textView.frame.height - clip.bounds.height)
         let y = min(maxY, max(0, frag.layoutFragmentFrame.minY + textView.textContainerOrigin.y - a.dy))
         if abs(y - clip.bounds.minY) > 0.5 {
@@ -577,7 +604,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         applier.state_units = doc.units
         suppressSync = true
         storage.beginEditing()
-        var toApply: [Int] = []
+        var toApply = IndexSet()
         var newSigs: [Int]
         if !force, let dirty = upd.dirtyLines, lineSigs.count > 0 {
             // Map the old per-line signatures onto the new line numbering;
@@ -598,22 +625,22 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
             for r in dirty {
                 for i in r where i < doc.lines {
                     let sig = applier.lineSignature(plan: newPlan, line: doc.line(i + 1), index: i)
-                    if sig != newSigs[i] || edited?.contains(i) == true { toApply.append(i) }
+                    if sig != newSigs[i] || edited?.contains(i) == true { toApply.insert(i) }
                     newSigs[i] = sig
                 }
             }
             if let e = edited {
-                for i in e where i < doc.lines && !toApply.contains(i) { toApply.append(i) }
+                for i in e where i < doc.lines { toApply.insert(i) }
             }
             for i in forceLines where i < doc.lines {
                 newSigs[i] = applier.lineSignature(plan: newPlan, line: doc.line(i + 1), index: i)
-                if !toApply.contains(i) { toApply.append(i) }
+                toApply.insert(i)
             }
             if newSigs.contains(unknown) {
                 // safety net: anything not re-signed gets signed and applied
                 for i in 0..<doc.lines where newSigs[i] == unknown {
                     newSigs[i] = applier.lineSignature(plan: newPlan, line: doc.line(i + 1), index: i)
-                    toApply.append(i)
+                    toApply.insert(i)
                 }
             }
         } else {
@@ -628,7 +655,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
                 prefix = min(prefix, e.lowerBound)
                 suffix = min(suffix, max(0, newSigs.count - 1 - e.upperBound))
             }
-            toApply = Array(prefix..<max(prefix, newSigs.count - suffix))
+            toApply = IndexSet(integersIn: prefix..<max(prefix, newSigs.count - suffix))
         }
         editedLines = nil
         forceLines = IndexSet()
@@ -638,7 +665,14 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         }
         storage.endEditing()
         suppressSync = false
-        DispatchQueue.main.async { [weak self] in self?.textView.refreshDocumentHeight() }
+        let restyled = !toApply.isEmpty
+        if !textView.defersHeightLayout {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                // 全文重排会挪动段落，总高度不变时也一样。不重排视口，页面会一直空白到下次滚动。
+                if restyled { self.refreshViewport() } else { self.textView.refreshDocumentHeight() }
+            }
+        }
         // 实时模式显隐标记会重新折行，背景色块要跟着新的文字位置重画。
         if !toApply.isEmpty && !textHighlights.isEmpty { textView.needsDisplay = true }
         lineSigs = newSigs
@@ -1393,6 +1427,7 @@ public final class FloTextView: NSTextView {
 
     /// Re-derive the frame height from the current layout (after edits).
     public static var layoutTime: [Double] = []
+    fileprivate var defersHeightLayout = false
     private var inHeightLayout = false
     /// Set whenever the text storage is edited (text or attributes) or the container width changes.
     /// Nothing else drops layout now that TextKit keeps every fragment (see the fragment cap in
@@ -1404,6 +1439,8 @@ public final class FloTextView: NSTextView {
 
     /// Whether the full-document layout must be redone; consumes the dirty flag.
     private func heightLayoutNeeded() -> Bool {
+        // layoutViewport 也会触发 setFrameSize，首帧不能提前消耗全文排版标记。
+        guard !defersHeightLayout else { return false }
         if storageObserver == nil, let ts = textStorage {
             storageObserver = NotificationCenter.default.addObserver(forName: NSTextStorage.didProcessEditingNotification, object: ts, queue: nil) { [weak self] _ in
                 self?.heightLayoutDirty = true

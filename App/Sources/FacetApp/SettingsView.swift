@@ -1,4 +1,5 @@
 import FacetCore
+import enum FloCore.RenderPlanner
 import SwiftUI
 
 private enum SettingsSection: String, CaseIterable {
@@ -326,7 +327,7 @@ private struct ToolbarSettings: View {
 
 private struct EditorSettings: View {
     @Bindable var browser: BrowserModel
-    @AppStorage(DefaultsKey.noteMode) private var mode = "live"
+    @AppStorage(DefaultsKey.noteMode) private var mode = RenderPlanner.Mode.live
     @AppStorage(DefaultsKey.expandProperties) private var expand = false
     @AppStorage(DefaultsKey.wikiSuggestions) private var suggestions = true
     @AppStorage(DefaultsKey.checkSpelling) private var spelling = false
@@ -336,12 +337,10 @@ private struct EditorSettings: View {
         SettingsGroup("打开笔记") {
             LabeledContent("默认文档模式") {
                 Picker("默认文档模式", selection: $mode) {
-                    Text("阅读").tag("preview")
-                    Text("实时").tag("live")
-                    Text("源码").tag("source")
+                    ForEach(RenderPlanner.Mode.displayOrder, id: \.self) { Text($0.title).tag($0) }
                 }.labelsHidden().frame(width: 170)
             }
-            Text("仅影响之后打开的笔记。空白笔记始终以实时预览打开。").interfaceFont(.callout).foregroundStyle(.secondary)
+            Text("在文档中切换模式后，这里会随之更新。仅影响之后打开的笔记，空白笔记始终以实时预览打开。").interfaceFont(.callout).foregroundStyle(.secondary)
             Toggle("打开笔记时展开属性", isOn: $expand)
         }
         SettingsGroup("输入") {

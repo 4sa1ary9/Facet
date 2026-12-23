@@ -744,6 +744,50 @@ struct WorkspaceTests {
         #expect([0, 1, 4, 30, 62].map(ReviewSessionView.interval) == ["明天", "明天", "4 天", "1 个月", "2 个月"])
     }
 
+    @Test func reviewStartsAtTheTopWhileReadingResumes() async throws {
+        let fm = FileManager.default
+        let name = UUID().uuidString
+        let base = fm.temporaryDirectory.appendingPathComponent(name)
+        let root = base.appendingPathComponent("Knowledge")
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        try fm.createDirectory(at: root.appendingPathComponent("a/wiki"), withIntermediateDirectories: true)
+        let learned = "a/wiki/学过.md", fresh = "a/wiki/没学过.md"
+        for path in [learned, fresh] {
+            try Data(("# 标题\n" + String(repeating: "正文\n", count: 90)).utf8).write(to: root.appendingPathComponent(path))
+        }
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        let index = try #require(browser.index)
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: .now))!
+        try Learning(index, at: yesterday).addToToday("a:wiki/学过.md", at: yesterday)
+        try Learning(index, at: yesterday).finishDocument(learned, status: .assigned(pointID: "a:wiki/学过.md"), at: yesterday)
+        let model = TodayModel(root: root, defaults: defaults)
+        model.refreshStudy(browser)
+        for (path, returns) in [(learned, true), (fresh, false)] {
+            let id = "a:" + path.dropFirst(2)
+            #expect(model.learning?.isReview(id) == returns)
+            browser.resume(path, taskID: id)
+            let tab = browser.active
+            tab.editor.scrollView.frame = CGRect(x: 0, y: 0, width: 540, height: 300)
+            tab.editor.layoutColumn()
+            tab.editor.revealLine(42)
+            let line = tab.editor.readingLine
+            #expect(line > 0)
+            browser.showDashboard(browser.library)
+            browser.resume(path, taskID: id)
+            #expect(browser.active === tab && tab.editor.readingLine == (returns ? 0 : line))
+            // 直接指定位置时，不提示已恢复上次阅读位置。
+            tab.resumedReading = true
+            browser.resume(path, line: 20, taskID: id)
+            #expect(tab.editor.readingLine > 0 && !tab.resumedReading)
+        }
+    }
+
     @Test func circleCompletionOnlyRecordsTheCurrentPageOrQuestion() async throws {
         let fm = FileManager.default
         let name = UUID().uuidString
@@ -1149,6 +1193,14 @@ extension WorkspaceTests {
         let reopened = BrowserModel(root: root, defaults: defaults)
         reopened.openNote(note)
         #expect(reopened.editor.textView.isEditable && reopened.active.mode == .source)
+        // 在文档中选过的模式成为之后打开的默认模式，已打开的文档不变。
+        let first = reopened.active
+        reopened.openNote(blank)
+        reopened.chooseMode(.preview)
+        #expect(first.mode == .source && defaults.string(forKey: DefaultsKey.noteMode) == "preview")
+        let next = BrowserModel(root: root, defaults: defaults)
+        next.openNote(note)
+        #expect(next.active.mode == .preview)
         #expect(reopened.newNotesAtRoot)
     }
 

@@ -405,7 +405,10 @@ extension TodayModel {
             review?.scores.append(.init(position: session.position, at: at, grade: grade, due: due))
             review?.advance()
         }
-        if fromDocument { browser.showDashboard(browser.library) }
+        if fromDocument {
+            browser.active.completionPanel = nil
+            browser.showDashboard(browser.library)
+        }
     }
 
     func presentMaterial(_ path: String, browser: BrowserModel, finish: Bool = false, pointID: String? = nil) {

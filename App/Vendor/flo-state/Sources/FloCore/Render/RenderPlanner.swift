@@ -5,7 +5,7 @@ import Foundation
 /// heading-decorations.ts, list/index.ts decorations, hide/*.ts rules,
 /// blockQuote.ts, codeFenceExtension.ts and the fold widgets.
 public enum RenderPlanner {
-    public enum Mode: Sendable { case live, source, preview }
+    public enum Mode: String, Sendable { case live, source, preview }
 
     public struct Settings {
         public var headingSpaceBefore: Double = 0

@@ -50,6 +50,10 @@ extension StudyTask {
 }
 
 extension Learning {
+    package func isReview(_ taskID: String) -> Bool {
+        (today + candidates).first { $0.id == taskID }?.stage(in: plan) == .review
+    }
+
     package var mainCandidates: [StudyTask] {
         let suggestions = candidates.filter { $0.suggestion != nil }
         if !suggestions.isEmpty { return suggestions.sorted(by: StudyTask.priority) }

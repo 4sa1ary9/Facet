@@ -305,7 +305,10 @@ struct WorkspaceView: View {
                         }
                     }
                     if let assignment, assignment.point?.due != nil {
-                        TaskCompletion(task: assignment, model: today, browser: model)
+                        Menu(assignment.point?.block == nil ? "完成" : "完成本题", systemImage: "checkmark.circle") {
+                            Text("本次复习自评")
+                            GradeButtons(task: assignment, model: today, browser: model, fromDocument: true)
+                        }
                     } else {
                         Button("读完并确认知识点…", systemImage: "checkmark.circle") {
                             let question = assignment?.point?.block == nil ? nil : assignment

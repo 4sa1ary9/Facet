@@ -91,25 +91,104 @@ extension BrowserModel {
     }
 }
 
-struct TaskCompletion: View {
+struct GradeButtons: View {
     let task: StudyTask
+    let model: TodayModel
+    let browser: BrowserModel
+    var fromDocument = false
+
+    var body: some View {
+        ForEach(Learning.Grade.allCases, id: \.self) { grade in
+            Button(grade.label) { model.complete(task, browser: browser, grade: grade, fromDocument: fromDocument) }
+                .pointerStyle(.link)
+        }
+    }
+}
+
+struct TaskCompletion: View {
+    enum Panel { case grades, tasks }
+
+    let task: StudyTask
+    let tasks: [StudyTask]
+    let tab: WorkspaceDocument
     let model: TodayModel
     let browser: BrowserModel
 
     var body: some View {
-        let title = task.point?.block == nil ? "完成" : "完成本题"
-        if task.point?.due != nil {
-            Menu(title, systemImage: "checkmark.circle") {
-                Text("本次复习自评")
-                ForEach(Learning.Grade.allCases, id: \.self) { grade in
-                    Button(grade.label) { model.complete(task, browser: browser, grade: grade, fromDocument: true) }
+        // 按钮贴着窗口底部，系统菜单会上移盖住它，所以选项在按钮上方展开。点别处由 PaneFocus 收起。
+        VStack(alignment: .trailing, spacing: 8) {
+            if let panel = tab.completionPanel {
+                Group {
+                    switch panel {
+                    case .grades: grades
+                    case .tasks: choices
+                    }
+                }
+                .interfaceFont(.callout)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11))
+                .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(.separator) }
+                .shadow(color: .black.opacity(0.13), radius: 9, y: 4)
+            }
+            HStack(spacing: 0) {
+                Button(title, systemImage: "checkmark.circle") {
+                    if task.point?.due != nil { toggle(.grades) }
+                    else { model.complete(task, browser: browser, fromDocument: true) }
+                }
+                .help(browser.taskTitle(task)).padding(.horizontal, 12)
+                if tasks.count > 1 {
+                    Divider().frame(height: 14)
+                    Button("切换待办", systemImage: "chevron.up") { toggle(.tasks) }
+                        .labelStyle(.iconOnly).padding(.horizontal, 9).help("切换待办")
                 }
             }
-        } else {
-            Button(title, systemImage: "checkmark.circle") {
-                model.complete(task, browser: browser, fromDocument: true)
+            .buttonStyle(.plain).pointerStyle(.link).fixedSize().interfaceFont(.callout).fontWeight(.medium)
+            .foregroundStyle(.tint).padding(.vertical, 6)
+            .background(.regularMaterial, in: Capsule())
+            .overlay { Capsule().strokeBorder(.separator) }
+            .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
+        }
+        .background(tab.completionControl)
+    }
+
+    private var title: String {
+        if task.point?.block != nil { return "完成本题" }
+        // 可切换时两种标题等宽，切换后按钮不变宽。
+        return tasks.count > 1 ? "完成本篇" : "完成"
+    }
+
+    private func toggle(_ panel: Panel) {
+        tab.completionPanel = tab.completionPanel == panel ? nil : panel
+    }
+
+    private var grades: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("本次复习自评").foregroundStyle(.secondary)
+            HStack(spacing: 6) { GradeButtons(task: task, model: model, browser: browser, fromDocument: true) }
+                .buttonStyle(.bordered)
+        }
+        .padding(12)
+    }
+
+    private var choices: some View {
+        VStack(spacing: 2) {
+            ForEach(tasks) { item in
+                let selected = item.id == task.id
+                Button {
+                    tab.selectedTaskID = item.id
+                    tab.completionPanel = nil
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: "checkmark").foregroundStyle(.tint).opacity(selected ? 1 : 0)
+                        Text(verbatim: browser.taskTitle(item)).lineLimit(2).multilineTextAlignment(.leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8).padding(.vertical, 6).contentShape(Rectangle())
+                }
+                .modifier(StudyRowBackground(selected: selected))
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
+        .buttonStyle(.plain).pointerStyle(.link).padding(5).frame(maxWidth: 380)
     }
 }
 
@@ -257,11 +336,7 @@ struct StudyRow: View {
                         StudyAnswer(answer: answer, advice: advice, browser: browser, taskID: task.id)
                         if let point, point.due != nil, scheduled {
                             HStack(spacing: 6) {
-                                ForEach(Learning.Grade.allCases, id: \.self) { grade in
-                                    Button(grade.label) {
-                                        model.complete(task, browser: browser, grade: grade)
-                                    }.pointerStyle(.link)
-                                }
+                                GradeButtons(task: task, model: model, browser: browser)
                             }.buttonStyle(.bordered)
                         }
                     }

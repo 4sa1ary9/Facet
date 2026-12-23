@@ -34,7 +34,7 @@ extension WorkspaceView {
         let tab = model.active
         // 三个图标宽窄不一，固定宽度，切换模式时不会挤到相邻按钮。
         return Menu("文档模式", systemImage: tab.mode.symbol) {
-            Picker("文档模式", selection: Binding(get: { tab.mode }, set: tab.setMode)) {
+            Picker("文档模式", selection: Binding(get: { tab.mode }, set: model.chooseMode)) {
                 ForEach(RenderPlanner.Mode.displayOrder, id: \.self) { mode in
                     Label(mode.title, systemImage: mode.symbol).tag(mode)
                 }
@@ -211,34 +211,11 @@ extension WorkspaceView {
                 // 只在划线按钮出现在同一角落时让位，避免选中文字就闪动。
                 let corner = CGRect(x: proxy.size.width - 190, y: proxy.size.height - 62, width: 190, height: 62)
                 let covered = tab.highlightButton?.frame(in: proxy.size).intersects(corner) == true
-                HStack(spacing: 0) {
-                    TaskCompletion(task: task, model: today, browser: model)
-                        .help(model.taskTitle(task)).padding(.horizontal, 12)
-                    if tasks.count > 1 {
-                        Divider().frame(height: 14)
-                        Menu("切换待办", systemImage: "chevron.down") {
-                            ForEach(tasks) { item in
-                                Button {
-                                    tab.selectedTaskID = item.id
-                                } label: {
-                                    if item.id == task.id { Label(model.taskTitle(item), systemImage: "checkmark") }
-                                    else { Text(verbatim: model.taskTitle(item)) }
-                                }
-                            }
-                        }
-                        .labelStyle(.iconOnly).padding(.horizontal, 9).help("切换待办")
-                    }
-                }
-                .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden)
-                .fixedSize().interfaceFont(.callout).fontWeight(.medium)
-                .foregroundStyle(.tint).tint(themes.active.palette.accent)
-                .padding(.vertical, 6)
-                .background(.regularMaterial, in: Capsule())
-                .overlay { Capsule().strokeBorder(.separator) }
-                .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
-                .padding(18)
-                .opacity(covered ? 0 : 1).allowsHitTesting(!covered)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                TaskCompletion(task: task, tasks: tasks, tab: tab, model: today, browser: model)
+                    .tint(themes.active.palette.accent)
+                    .padding(18)
+                    .opacity(covered ? 0 : 1).allowsHitTesting(!covered)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
         }
     }
@@ -348,6 +325,10 @@ private struct PaneFocus: NSViewRepresentable {
                 tab.dismissHighlight()
             }
             if event.type == .scrollWheel { return event }
+            if tab.completionPanel != nil, event.type != .leftMouseDown || !tab.completionControl.contains(event) {
+                tab.completionPanel = nil
+                if event.type == .keyDown, event.keyCode == 53 { return nil }
+            }
             if event.type == .keyDown {
                 // 在 Window 的默认关闭命令和编辑器之前处理，仅活动窗格接管本窗口的按键。
                 guard tab === model.active, window.isKeyWindow, window.attachedSheet == nil,

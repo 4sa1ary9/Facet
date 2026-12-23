@@ -108,8 +108,10 @@ final class WorkspaceDocument: Identifiable {
     var highlightButton: HighlightPlacement?
     @ObservationIgnored var highlightDelay: Task<Void, Never>?
     let highlightControl = WorkspaceAnchor()
+    var completionPanel: TaskCompletion.Panel?
+    let completionControl = WorkspaceAnchor()
     var resumedReading = false
-    var taskID: String? { didSet { selectedTaskID = nil } }
+    var taskID: String? { didSet { selectedTaskID = nil; completionPanel = nil } }
     var selectedTaskID: String?
     var readingLine = 0
     var findOpen = false

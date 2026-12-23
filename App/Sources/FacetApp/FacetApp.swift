@@ -100,7 +100,7 @@ private struct WorkspaceCommands: Commands {
             Divider()
             ForEach(RenderPlanner.Mode.displayOrder.indices, id: \.self) { i in
                 let mode = RenderPlanner.Mode.displayOrder[i]
-                Button(mode.title) { model?.active.setMode(mode) }
+                Button(mode.title) { model?.chooseMode(mode) }
                     .keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: [.control, .command])
                     .disabled(model?.isNote != true)
             }

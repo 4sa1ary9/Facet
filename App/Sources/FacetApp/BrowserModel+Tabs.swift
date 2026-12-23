@@ -1,5 +1,6 @@
 import AppKit
 import FacetCore
+import enum FloCore.RenderPlanner
 import enum FloCore.WikiLinks
 
 extension BrowserModel {
@@ -39,6 +40,13 @@ extension BrowserModel {
             open(path, line: line)
             return
         }
+        // 整篇复习从头看起，不回到上次读到的位置。题目自带行号。
+        if let taskID, studyModel?.learning?.isReview(taskID) == true {
+            guard open(path) else { return }
+            active.editor.scrollView.contentView.scroll(to: .zero)
+            active.resumedReading = false
+            return
+        }
         if let tab = documents.first(where: { $0.path == path && $0.pdf == nil }) {
             if tab !== active { tab.resumedReading = true }
             showDocument(tab)
@@ -51,6 +59,12 @@ extension BrowserModel {
             active.editor.revealLine(line)
             active.resumedReading = true
         }
+    }
+
+    func chooseMode(_ mode: RenderPlanner.Mode) {
+        active.setMode(mode)
+        // 输入法未上屏时不会切换，此时不改默认模式。
+        if active.mode == mode { defaults.set(mode.rawValue, forKey: DefaultsKey.noteMode) }
     }
 
     func title(of tab: WorkspaceDocument) -> String {
@@ -481,12 +495,8 @@ extension BrowserModel {
             tab.syncHighlights(studyModel?.learning)
         } else {
             let data = try Data(contentsOf: url)
-            if !data.isEmpty {
-                switch defaults.string(forKey: DefaultsKey.noteMode) {
-                case "source": tab.setMode(.source)
-                case "preview": tab.setMode(.preview)
-                default: break
-                }
+            if !data.isEmpty, let mode = defaults.string(forKey: DefaultsKey.noteMode).flatMap(RenderPlanner.Mode.init) {
+                tab.setMode(mode)
             }
             try load(data, into: tab, restoring: position)
         }
@@ -542,7 +552,10 @@ extension BrowserModel {
             }
         } else {
             if let position { restore(position, in: tab) }
-            if let line { tab.editor.revealLine(line) }
+            if let line {
+                tab.editor.revealLine(line)
+                tab.resumedReading = false
+            }
         }
         return true
     }

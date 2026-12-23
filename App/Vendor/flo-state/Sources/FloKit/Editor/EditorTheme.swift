@@ -203,11 +203,6 @@ public final class EditorTheme {
 }
 
 extension NSColor {
-    /// 划线底色，正文、PDF 和复习卡片共用。
-    package static func highlight(dark: Bool) -> NSColor {
-        dark ? NSColor(hex: "#E5B95C").withAlphaComponent(0.20) : NSColor(hex: "#EAB308").withAlphaComponent(0.22)
-    }
-
     public convenience init(hex: String) {
         var s = hex.trimmingCharacters(in: .whitespaces)
         if s.hasPrefix("#") { s.removeFirst() }

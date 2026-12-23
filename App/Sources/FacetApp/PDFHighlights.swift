@@ -36,26 +36,34 @@ extension WorkspaceDocument {
         return highlight(at: span.range, page: span.page)
     }
 
-    func drawPDFHighlights(in view: PDFView) {
+    func drawPDFHighlights(in view: ReadingPDFView, replaced: Bool = false) {
         guard let pdf else { return }
-        var pages = [Int: IndexSet]()
-        for (id, span) in highlightRanges {
-            guard let page = highlights[id]?.page else { continue }
-            pages[page, default: IndexSet()].insert(integersIn: span.location..<NSMaxRange(span))
+        var drawings = [UUID: ReadingPDFView.Mark]()
+        for (id, range) in highlightRanges {
+            guard let mark = highlights[id], let page = mark.page else { continue }
+            drawings[id] = .init(page: page, range: range, style: mark.style, color: mark.color)
         }
-        // PDF 页面在深色模式下仍是白底。
-        let color = NSColor.highlight(dark: false)
+        guard replaced || drawings != view.marks else { return }
+        view.marks = drawings
+        view.underlines.removeAll()
         var selections = [PDFSelection]()
-        for (number, ranges) in pages {
-            guard let page = pdf.page(at: number - 1) else { continue }
-            for range in ranges.rangeView {
-                guard let selection = page.selection(for: NSRange(range)) else { continue }
+        for (id, mark) in drawings {
+            guard let page = pdf.page(at: mark.page - 1), let selection = page.selection(for: mark.range) else { continue }
+            // PDF 页面在深色模式下仍是白底。
+            let color = mark.color.ink(dark: false, line: mark.style == .underline)
+            if mark.style == .underline {
+                for line in selection.selectionsByLine() {
+                    view.underlines[page, default: []].append((id, line.bounds(for: page), color))
+                }
+            } else {
                 selection.color = color
                 selections.append(selection)
             }
         }
         // 查找使用 currentSelection，保留它的选中状态和导航位置。
         view.highlightedSelections = selections
+        // annotationsChanged(on:) 不会重绘没有注释的页面。
+        view.needsDisplay = true
     }
 
     func showPDFHighlightButton() {
@@ -72,8 +80,7 @@ extension WorkspaceDocument {
             guard let bounds = selection.selectionsByLine().map({ $0.bounds(for: page) }).first(where: { !$0.isEmpty }) else { return }
             let rect = view.convert(bounds, from: page)
             guard rect.intersects(view.bounds) else { return }
-            let top = view.isFlipped ? rect.minY : view.bounds.maxY - rect.maxY
-            highlightButton = CGPoint(x: rect.midX, y: top - 21)
+            highlightButton = HighlightPlacement(id: selectedHighlight, line: view.paneRect(rect))
         }
     }
 
@@ -108,7 +115,8 @@ extension BrowserModel {
             studyModel.changeHighlight(self, "创建划线") { current in
                 tab.syncHighlights(current)
                 try current.highlight(path, page: number, paper: paper(for: tab)?.path,
-                                      selection: span, ranges: tab.highlightRanges) { range in
+                                      selection: span, ranges: tab.highlightRanges,
+                                      style: highlightStyle, color: highlightColor) { range in
                     guard let indices = Range(range, in: source) else { throw FacetError("请选择要划线的文字。") }
                     return try Highlight.Anchor(source: source, range: range, text: Highlight.pdfText(String(source[indices])), heading: [])
                 }
@@ -121,38 +129,39 @@ extension BrowserModel {
         } catch { message = error.localizedDescription }
     }
 
-    // PDFKit 将鼠标事件交给内部文档视图。沿用它的原生菜单和复制操作。
+    // PDFKit 的内部文档视图接收鼠标事件，保留原生选区、链接和翻页操作。
     func pdfMouseDown(_ event: NSEvent, tab: WorkspaceDocument) -> Bool {
         guard let view = tab.pdfView, !tab.highlightControl.contains(event) else { return false }
         let point = view.convert(event.locationInWindow, from: nil)
         guard view.bounds.contains(point), let content = view.window?.contentView,
               let hit = content.hitTest(content.convert(event.locationInWindow, from: nil)), hit.isDescendant(of: view) else { return false }
         tab.pdfCaret = nil
-        guard event.type == .rightMouseDown || event.modifierFlags.contains(.control) else { return false }
-        if tab.pdfSelection == nil, let page = view.page(for: point, nearest: false), let pdf = tab.pdf {
-            let offset = page.characterIndex(at: view.convert(point, to: page))
-            if offset >= 0, offset != NSNotFound {
-                tab.pdfCaret = tab.highlight(at: NSRange(location: offset, length: 0), page: pdf.index(for: page) + 1)
-            }
+        let right = event.type == .rightMouseDown || event.modifierFlags.contains(.control)
+        view.multipleClick = !right && event.clickCount > 1
+        if right, let text = tab.pdfSelection?.string, !text.isEmpty {
+            let menu = readingMenu(tab, text: text)
+            NSMenu.popUpContextMenu(menu, with: event, for: view)
+            return true
         }
-        guard tab.pdfSelection != nil || tab.pdfCaret != nil else { return false }
-        let menu = (hit.menu(for: event) ?? view.menu(for: event))?.copy() as? NSMenu ?? NSMenu()
-        let item = PDFHighlightItem(title: tab.selectedHighlight == nil ? "划线" : "移除划线",
-                                    action: #selector(PDFHighlightItem.performAction), keyEquivalent: "")
-        item.target = item
-        item.browser = self
-        item.tab = tab
-        if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
-        menu.insertItem(item, at: 0)
-        NSMenu.popUpContextMenu(menu, with: event, for: view)
-        return true
-    }
-}
-
-private final class PDFHighlightItem: NSMenuItem {
-    weak var browser: BrowserModel?
-    weak var tab: WorkspaceDocument?
-    @MainActor @objc func performAction() {
-        if let tab { browser?.togglePDFHighlight(tab) }
+        guard !view.multipleClick, !event.modifierFlags.contains(.shift),
+              !view.areaOfInterest(for: point).contains(.linkArea),
+              let page = view.page(for: point, nearest: false), let pdf = tab.pdf else { return false }
+        let location = view.convert(point, to: page)
+        let id: UUID
+        let rect: CGRect
+        if let line = view.underlines[page]?.first(where: { $0.rect.insetBy(dx: 0, dy: -1).contains(location) }) {
+            id = line.id
+            rect = view.convert(line.rect, from: page)
+        } else {
+            let offset = page.characterIndex(at: location)
+            guard offset >= 0, offset < page.numberOfCharacters, page.characterBounds(at: offset).contains(location),
+                  let mark = tab.highlight(at: NSRange(location: offset, length: 0), page: pdf.index(for: page) + 1) else { return false }
+            id = mark
+            rect = view.convert(page.characterBounds(at: offset), from: page)
+        }
+        let line = CGRect(x: point.x, y: rect.minY, width: 0, height: rect.height)
+        if right { tab.pdfCaret = id }
+        tab.showHighlight(id, line: view.paneRect(line), rightClick: right)
+        return right
     }
 }

@@ -82,9 +82,11 @@ struct HighlightTests {
                 try .init(source: source, range: span, text: (source as NSString).substring(with: span), heading: [])
             }
             let a = NSRange(location: 2, length: 2), b = NSRange(location: 4, length: 2)
-            try Learning(index, at: start).highlight(path, selection: a, ranges: [:], at: start, capture: capture)
+            try Learning(index, at: start).highlight(path, selection: a, ranges: [:],
+                                                    style: .underline, color: .blue, at: start, capture: capture)
             let initial = try Learning(index, at: start)
             let first = try #require(initial.marks.values.first)
+            #expect(first.style == .underline && first.color == .blue)
             #expect(first.due == localDay(date))
             try initial.highlight(path, selection: b, ranges: [first.id: a], at: start + 1, capture: capture)
             let second = try #require(Learning(index, at: start + 2).marks.keys.first { $0 != first.id })
@@ -101,6 +103,7 @@ struct HighlightTests {
             let mark = try #require(merged.marks[first.id])
             #expect(merged.marks.count == 1 && mark.tag == "backend")
             #expect(mark.anchor.quote == "模型 A")
+            #expect(mark.style == .underline && mark.color == .blue)
             #expect(mark.ratings.count == 1 && mark.ratings.first?.1 == .easy)
             #expect(mark.due == Learning.schedule(after: date + 2, grades: [(date + 2, .easy)]).due)
             #expect(merged.history.isEmpty && merged.topics.isEmpty && merged.spent == 0 && merged.planned == 5)
@@ -109,11 +112,36 @@ struct HighlightTests {
             try index.workspace.undoStudy(date + 4, at: date + 6)
             let undone = try Learning(index, at: date + 7)
             #expect(undone.marks[first.id]?.anchor == first.anchor)
+            #expect(undone.marks[second]?.style == .highlight && undone.marks[second]?.color == .yellow)
             #expect(undone.marks[second]?.anchor.quote == " A")
             #expect(try Learning(index, at: date + 5).marks.count == 1)
             try undone.editHighlight(first.id, tag: "", paused: true, at: date + 8)
             let paused = try #require(Learning(index, at: date + 9).marks[first.id])
             #expect(paused.tag == nil && paused.paused && paused.due == mark.due)
+            try undone.editHighlight(first.id, style: .highlight, color: .pink, at: date + 10)
+            let updated = try #require(Learning(index, at: date + 11).marks[first.id])
+            #expect(updated.style == .highlight && updated.color == .pink)
+            try index.workspace.undoStudy(date + 10, at: date + 12)
+            let restored = try #require(Learning(index, at: date + 13).marks[first.id])
+            #expect(restored.style == .underline && restored.color == .blue && restored.paused)
+        }
+    }
+
+    @Test func legacyAndUnknownHighlightAppearance() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let legacy = UUID(), future = UUID()
+            let log = try index.workspace.logFile(at: Date(timeIntervalSince1970: 1))
+            try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let json = """
+            {"type":"mark.add","at":1000,"id":"\(legacy)","path":"llm/wiki/模型 A.md","offset":2,"quote":"模型","prefix":"# ","suffix":""}
+            {"type":"mark.add","at":2000,"id":"\(future)","path":"llm/wiki/模型 A.md","offset":5,"quote":"A","prefix":"","suffix":"","style":"underline","color":"purple"}
+            {"type":"mark.edit","at":3000,"id":"\(future)","style":"wave","color":"teal","paused":true}
+            """
+            try Data(json.utf8).write(to: log)
+            let marks = try Learning(index).marks
+            #expect(marks[legacy]?.style == .highlight && marks[legacy]?.color == .yellow)
+            #expect(marks[future]?.style == .highlight && marks[future]?.color == .yellow && marks[future]?.paused == true)
         }
     }
 

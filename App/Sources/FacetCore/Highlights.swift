@@ -14,9 +14,27 @@ struct HighlightEvent: LogEvent {
     var tag: String?
     var paused: Bool?
     var rating: Learning.Grade?
+    var style: Highlight.Style?
+    var color: Highlight.Color?
 }
 
 package struct Highlight: Identifiable, Sendable {
+    package enum Style: String, Codable, Sendable {
+        case highlight, underline
+
+        package init(from decoder: Decoder) throws {
+            self = (try? Self(rawValue: decoder.singleValueContainer().decode(String.self))) ?? .highlight
+        }
+    }
+
+    package enum Color: String, Codable, Sendable, CaseIterable {
+        case yellow, green, blue, pink, purple
+
+        package init(from decoder: Decoder) throws {
+            self = (try? Self(rawValue: decoder.singleValueContainer().decode(String.self))) ?? .yellow
+        }
+    }
+
     package struct Anchor: Equatable, Sendable {
         package var offset: Int
         package var quote, text, prefix, suffix: String
@@ -95,6 +113,8 @@ package struct Highlight: Identifiable, Sendable {
     package let page: Int?
     package let paper: String?
     package var anchor: Anchor
+    package var style: Style = .highlight
+    package var color: Color = .yellow
     package var tag: String?
     package var paused = false
     package var due = ""
@@ -120,7 +140,8 @@ extension Learning {
                 guard let file = event.path else { throw FacetError("划线缺少来源路径。") }
                 guard full || paths[file] != nil else { continue }
                 result[id] = try Highlight(id: id, created: event.at, file: file, path: paths[file],
-                                           page: event.page, paper: event.paper, anchor: .init(event))
+                                           page: event.page, paper: event.paper, anchor: .init(event),
+                                           style: event.style ?? .highlight, color: event.color ?? .yellow)
             case .edit:
                 guard var mark = result[id] else { continue }
                 if let offset = event.offset { mark.anchor.offset = offset }
@@ -129,6 +150,8 @@ extension Learning {
                 if let prefix = event.prefix { mark.anchor.prefix = prefix }
                 if let suffix = event.suffix { mark.anchor.suffix = suffix }
                 if let heading = event.heading { mark.anchor.heading = heading }
+                if let style = event.style { mark.style = style }
+                if let color = event.color { mark.color = color }
                 if let paused = event.paused { mark.paused = paused }
                 if let tag = event.tag { mark.tag = tag.isEmpty ? nil : tag }
                 result[id] = mark
@@ -151,7 +174,8 @@ extension Learning {
     }
 
     package func highlight(_ path: String, page: Int? = nil, paper: String? = nil,
-                           selection: NSRange, ranges: [UUID: NSRange], at: Date = .now,
+                           selection: NSRange, ranges: [UUID: NSRange],
+                           style: Highlight.Style = .highlight, color: Highlight.Color = .yellow, at: Date = .now,
                            capture: (NSRange) throws -> Highlight.Anchor) throws {
         let file: String
         if let page {
@@ -173,6 +197,8 @@ extension Learning {
         overlapping.sort { ($0.created, $0.id.uuidString) < ($1.created, $1.id.uuidString) }
         var change = anchor.change(overlapping.first?.id ?? UUID(), from: overlapping.first?.anchor, at: at)
         if overlapping.isEmpty {
+            if style != .highlight { change.style = style }
+            if color != .yellow { change.color = color }
             change.path = file
             change.page = page
             change.paper = paper.flatMap { plan.files[$0] }
@@ -191,9 +217,10 @@ extension Learning {
         try plan.appendLog(events)
     }
 
-    package func editHighlight(_ id: UUID, tag: String? = nil, paused: Bool? = nil, at: Date = .now) throws {
+    package func editHighlight(_ id: UUID, tag: String? = nil, paused: Bool? = nil,
+                               style: Highlight.Style? = nil, color: Highlight.Color? = nil, at: Date = .now) throws {
         guard marks[id] != nil else { throw FacetError("划线已移除。") }
-        try plan.appendLog([HighlightEvent(type: .edit, at: at, id: id, tag: tag, paused: paused)])
+        try plan.appendLog([HighlightEvent(type: .edit, at: at, id: id, tag: tag, paused: paused, style: style, color: color)])
     }
 
     package func removeHighlight(_ id: UUID, at: Date = .now) throws {

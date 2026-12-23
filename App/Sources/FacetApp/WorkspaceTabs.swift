@@ -209,7 +209,8 @@ extension WorkspaceView {
             let tasks = study.scheduledTasks(for: path, taskID: tab.taskID)
             GeometryReader { proxy in
                 // 只在划线按钮出现在同一角落时让位，避免选中文字就闪动。
-                let covered = tab.highlightButton.map { $0.x > proxy.size.width - 240 && $0.y > proxy.size.height - 80 } == true
+                let corner = CGRect(x: proxy.size.width - 190, y: proxy.size.height - 62, width: 190, height: 62)
+                let covered = tab.highlightButton?.frame(in: proxy.size).intersects(corner) == true
                 HStack(spacing: 0) {
                     TaskCompletion(task: task, model: today, browser: model)
                         .help(model.taskTitle(task)).padding(.horizontal, 12)
@@ -342,7 +343,8 @@ private struct PaneFocus: NSViewRepresentable {
         let view = NSView()
         context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel]) { [weak view] event in
             guard let view, let window = view.window, event.window === window else { return event }
-            if tab.highlightDelay != nil && (event.type != .leftMouseDown || !tab.highlightControl.contains(event)) {
+            if (tab.highlightDelay != nil || tab.highlightButton != nil) &&
+                (event.type != .leftMouseDown || !tab.highlightControl.contains(event)) {
                 tab.dismissHighlight()
             }
             if event.type == .scrollWheel { return event }

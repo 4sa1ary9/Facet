@@ -48,10 +48,12 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
     public var onDocChanged: ((EditorState) -> Void)?
     package var onTableCellModified: ((Bool) -> Void)?
     package var onTextChanges: (([ChangeSet]) -> Void)?
-    package var onMouseSelection: (() -> Void)?
+    package var onMouseSelection: ((_ multipleClick: Bool) -> Void)?
+    package var onHighlightClick: ((UUID, NSRect, Bool) -> Void)?
+    package var readingMenu: ((NSRange, LinkClick?, NSPoint) -> NSMenu)?
     package var highlightAction: ((NSRange) -> (String, () -> Void)?)?
-    package var highlightedCharacters = IndexSet() {
-        didSet { if oldValue != highlightedCharacters { textView.needsDisplay = true } }
+    package var textHighlights = [UUID: TextHighlight]() {
+        didSet { if oldValue != textHighlights { textView.needsDisplay = true } }
     }
     public var onSelectionChanged: ((EditorState) -> Void)?
     /// A click on a rendered link / URL (`href`) or wiki link (`wiki` = inner text).
@@ -638,7 +640,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         suppressSync = false
         DispatchQueue.main.async { [weak self] in self?.textView.refreshDocumentHeight() }
         // 实时模式显隐标记会重新折行，背景色块要跟着新的文字位置重画。
-        if !toApply.isEmpty && !highlightedCharacters.isEmpty { textView.needsDisplay = true }
+        if !toApply.isEmpty && !textHighlights.isEmpty { textView.needsDisplay = true }
         lineSigs = newSigs
         plan = newPlan
         renderCount += 1
@@ -1159,14 +1161,17 @@ public final class FloTextView: NSTextView {
             c.onLinkClick?(.href(href))
             return
         }
+        let point = convert(event.locationInWindow, from: nil)
+        let hit = event.clickCount == 1 && !event.modifierFlags.contains(.shift) && controller?.planCache.mode != .source
+            ? controller?.highlightHit(at: point) : nil
         if let c = controller, !event.modifierFlags.contains(.shift),
-           let r = c.blockWidgetRange(at: characterIndexForInsertion(at: convert(event.locationInWindow, from: nil)))
-               ?? c.inlineWidgetRange(at: convert(event.locationInWindow, from: nil)) {
+           let r = c.blockWidgetRange(at: characterIndexForInsertion(at: point)) ?? c.inlineWidgetRange(at: point) {
             // selectAllDecorationsOnSelectExtension: clicking a rendered block selects its source
             window?.makeFirstResponder(self)
             // (to, from) = a backwards selection (HTML blocks select head-first)
             setSelectedRanges([NSValue(range: NSRange(location: min(r.0, r.1), length: abs(r.1 - r.0)))],
                               affinity: r.0 > r.1 ? .upstream : .downstream, stillSelecting: false)
+            if let (id, line) = hit { c.onHighlightClick?(id, line, false) }
             return
         }
         // NSTextView's drag-select loop only dequeues mouse events, so scroll-wheel events pile up and all
@@ -1179,7 +1184,12 @@ public final class FloTextView: NSTextView {
         defer { pump.invalidate() }
         super.mouseDown(with: event)
         refreshCursor()
-        if selectedRange().length > 0 { controller?.onMouseSelection?() }
+        if selectedRange().length > 0 {
+            controller?.onMouseSelection?(event.clickCount > 1)
+        } else if let (id, line) = hit, let end = window?.mouseLocationOutsideOfEventStream,
+                  hypot(end.x - event.locationInWindow.x, end.y - event.locationInWindow.y) < 4 {
+            controller?.onHighlightClick?(id, line, false)
+        }
     }
 
     private func pumpScrollDuringDrag() {
@@ -1232,30 +1242,29 @@ public final class FloTextView: NSTextView {
     }
 
     public override func menu(for event: NSEvent) -> NSMenu? {
-        var base = isEditable ? controller?.features.contextMenu(for: event) : nil
-        if base == nil { base = super.menu(for: event) }
+        let point = convert(event.locationInWindow, from: nil)
         var range = selectedRange()
-        if range.length == 0 {
-            range.location = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+        let link = linkUnder(event) ?? controller?.htmlBlockLink(at: point).map(EditorController.LinkClick.href)
+        if range.length == 0, link == nil, let c = controller, c.planCache.mode != .source,
+           let click = c.onHighlightClick, let (id, line) = c.highlightHit(at: point) {
+            click(id, line, true)
+            return nil
         }
-        if let (title, action) = controller?.highlightAction?(range) {
-            let menu = base ?? NSMenu()
-            if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
-            menu.insertItem(ClosureItem(title, action), at: 0)
-            base = menu
-        }
-        guard isEditable else { return base }
-        if let spelling = spellingItems(at: convert(event.locationInWindow, from: nil)) {
-            let menu = base ?? NSMenu()
+        if !isEditable { return controller?.readingMenu?(range, link, point) }
+        guard let c = controller, let menu = c.features.contextMenu(for: event) else { return nil }
+        if let spelling = spellingItems(at: point) {
             if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
             for it in spelling.reversed() { menu.insertItem(it, at: 0) }
-            base = menu
         }
-        guard let c = controller, let hit = c.image(at: convert(event.locationInWindow, from: nil)) else { return base }
-        let menu = base ?? NSMenu()
-        let items = c.imageSizeMenuItems(for: hit)
-        if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
-        for it in items.reversed() { menu.insertItem(it, at: 0) }
+        if let hit = c.image(at: point) {
+            if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
+            for it in c.imageSizeMenuItems(for: hit).reversed() { menu.insertItem(it, at: 0) }
+        }
+        if range.length == 0 && c.planCache.mode == .source { range.location = characterIndexForInsertion(at: point) }
+        if range.length > 0 || c.planCache.mode == .source, let (title, action) = c.highlightAction?(range) {
+            menu.insertItem(.separator(), at: 0)
+            menu.insertItem(ClosureItem(title, action), at: 0)
+        }
         return menu
     }
 

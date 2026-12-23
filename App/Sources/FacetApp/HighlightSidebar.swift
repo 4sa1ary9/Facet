@@ -4,6 +4,7 @@ import SwiftUI
 struct HighlightSidebar: View {
     let browser: BrowserModel
     let today: TodayModel
+    @Environment(\.colorScheme) private var scheme
     @State private var query = ""
     @State private var tag = ""
 
@@ -26,7 +27,7 @@ struct HighlightSidebar: View {
         func domain(_ path: String) -> String {
             StudyTag.resolve(path, study: study, browser: browser).0
         }
-        let tags = Set(browser.libraries.map { domain($0.id) }).union(study.marks.values.compactMap(\.tag)).sorted()
+        let tags = browser.highlightTags(study)
         let matches = study.marks.values.filter { mark in
             let path = mark.path ?? mark.file
             return query.isEmpty || [mark.anchor.text, path, mark.file, title(path), title(group(mark))].contains {
@@ -103,6 +104,10 @@ struct HighlightSidebar: View {
                         if let tag = mark.tag { StudyTag(path: tag, study: study, browser: browser) }
                     }
                 }
+                .padding(.leading, 9)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(Color(nsColor: mark.color.ink(dark: scheme == .dark, line: true))).frame(width: 3)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(5).contentShape(Rectangle())
         }
@@ -110,34 +115,53 @@ struct HighlightSidebar: View {
         .modifier(StudyRowBackground(selected: current))
         .contextMenu {
             Button("打开原文") { browser.openHighlight(mark) }.disabled(mark.path == nil)
-            Menu("更改标签") {
-                ForEach(tags, id: \.self) { name in
-                    Button {
-                        today.changeHighlight(browser, "更改标签") { try $0.editHighlight(mark.id, tag: name) }
-                    } label: {
-                        if mark.tag == name { Label(name, systemImage: "checkmark") } else { Text(name) }
-                    }
-                }
-                Divider()
-                Button("恢复默认标签") {
-                    today.changeHighlight(browser, "恢复默认标签") { try $0.editHighlight(mark.id, tag: "") }
-                }.disabled(mark.tag == nil)
-            }
-            Button("复制引用") {
-                let target = path.lowercased().hasSuffix(".md") ? String(path.dropLast(3)) : path
-                let anchor = mark.page.map { "#page=\($0)" } ?? mark.anchor.heading.last.map { "#" + $0 } ?? ""
-                let quote = mark.anchor.text.replacingOccurrences(of: "\n", with: "\n> ")
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString("> \(quote)\n[[@\(target)\(anchor)]]", forType: .string)
-            }
-            Button(mark.paused ? "恢复复习" : "暂停复习") {
-                today.changeHighlight(browser, mark.paused ? "恢复复习" : "暂停复习") {
-                    try $0.editHighlight(mark.id, paused: !mark.paused)
-                }
-            }
+            HighlightMenu(browser: browser, today: today, mark: mark, tags: tags)
             Divider()
             Button("移除划线") {
                 today.changeHighlight(browser, "移除划线") { try $0.removeHighlight(mark.id) }
+            }
+        }
+    }
+}
+
+extension BrowserModel {
+    func highlightTags(_ study: Learning) -> [String] {
+        Set(libraries.map { StudyTag.resolve($0.id, study: study, browser: self).0 })
+            .union(study.marks.values.compactMap(\.tag)).sorted()
+    }
+}
+
+struct HighlightMenu: View {
+    let browser: BrowserModel
+    let today: TodayModel
+    let mark: Highlight
+    let tags: [String]
+
+    var body: some View {
+        let path = mark.path ?? mark.file
+        Button("复制引用") {
+            let target = path.lowercased().hasSuffix(".md") ? String(path.dropLast(3)) : path
+            let anchor = mark.page.map { "#page=\($0)" } ?? mark.anchor.heading.last.map { "#" + $0 } ?? ""
+            let quote = mark.anchor.text.replacingOccurrences(of: "\n", with: "\n> ")
+            BrowserModel.copyHighlightText("> \(quote)\n[[@\(target)\(anchor)]]")
+            browser.active.dismissHighlight()
+        }
+        Menu("更改标签") {
+            ForEach(tags, id: \.self) { name in
+                Button {
+                    today.changeHighlight(browser, "更改标签") { try $0.editHighlight(mark.id, tag: name) }
+                } label: {
+                    if mark.tag == name { Label(name, systemImage: "checkmark") } else { Text(name) }
+                }
+            }
+            Divider()
+            Button("恢复默认标签") {
+                today.changeHighlight(browser, "恢复默认标签") { try $0.editHighlight(mark.id, tag: "") }
+            }.disabled(mark.tag == nil)
+        }
+        Button(mark.paused ? "恢复复习" : "暂停复习") {
+            today.changeHighlight(browser, mark.paused ? "恢复复习" : "暂停复习") {
+                try $0.editHighlight(mark.id, paused: !mark.paused)
             }
         }
     }

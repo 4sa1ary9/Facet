@@ -35,7 +35,7 @@
 "Cut" = "剪切";
 
 /* ContextMenu.swift (editor right-click menu); ShellMenus.swift */
-"Copy" = "拷贝";
+"Copy" = "复制";
 
 /* ContextMenu.swift (editor right-click menu); ShellMenus.swift */
 "Paste" = "粘贴";
@@ -125,7 +125,7 @@
 "Open link" = "打开链接";
 
 /* ContextMenu.swift (editor right-click menu) */
-"Copy link" = "拷贝链接";
+"Copy link" = "复制链接";
 
 /* FindOverlay.swift; Find bar: toggle/button to replace text; also the replace field placeholder. */
 "Replace" = "替换";
@@ -182,7 +182,7 @@
 "paragraphs" = "段落";
 
 /* EditorArea.swift */
-"Copy heading link" = "拷贝标题链接";
+"Copy heading link" = "复制标题链接";
 
 /* FloStateCLI.swift */
 "Command Line Tool Removed" = "命令行工具已移除";
@@ -333,10 +333,10 @@
 "Duplicate" = "复制";
 
 /* ShellMenus.swift */
-"Copy relative path" = "拷贝相对路径";
+"Copy relative path" = "复制相对路径";
 
 /* ShellMenus.swift */
-"Copy absolute path" = "拷贝绝对路径";
+"Copy absolute path" = "复制绝对路径";
 
 /* ShellMenus.swift */
 "Reveal in Finder" = "在访达中显示";
@@ -363,10 +363,10 @@
 "New Folder" = "新建文件夹";
 
 /* ShellMenus.swift */
-"Copy %d relative paths" = "拷贝 %d 个相对路径";
+"Copy %d relative paths" = "复制 %d 个相对路径";
 
 /* ShellMenus.swift */
-"Copy %d absolute paths" = "拷贝 %d 个绝对路径";
+"Copy %d absolute paths" = "复制 %d 个绝对路径";
 
 /* ShellMenus.swift */
 "Delete %d items" = "删除 %d 个项目";
@@ -390,7 +390,7 @@
 "Reveal in sidebar" = "在边栏中显示";
 
 /* ShellMenus.swift */
-"Copy path" = "拷贝路径";
+"Copy path" = "复制路径";
 
 /* ShellMenus.swift */
 "Words" = "词数";
@@ -432,7 +432,7 @@
 "Show Substitutions" = "显示替换";
 
 /* ShellMenus.swift */
-"Smart Copy/Paste" = "智能拷贝/粘贴";
+"Smart Copy/Paste" = "智能复制/粘贴";
 
 /* ShellMenus.swift */
 "Smart Quotes" = "智能引号";
@@ -973,7 +973,7 @@
 "Delete Table" = "删除表格";
 "Edit as Table" = "以表格编辑";
 "Open in Finder" = "在访达中打开";
-"Failed to copy:" = "拷贝失败：";
+"Failed to copy:" = "复制失败：";
 
 /* PDF viewer */
 "Zoom Out" = "缩小";

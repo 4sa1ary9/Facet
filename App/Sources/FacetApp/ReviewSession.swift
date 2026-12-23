@@ -263,7 +263,7 @@ struct ReviewSessionView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     if let point = session.current { card(point) }
                     else if let mark = session.mark, let study = model.learning {
-                        highlightCard(mark, study: study)
+                        highlightCard(study.marks[mark.id] ?? mark, study: study)
                     }
                     else { summary }
                 }
@@ -303,8 +303,8 @@ struct ReviewSessionView: View {
                 .interfaceFont(.callout).foregroundStyle(.secondary)
         }
         Divider()
-        let marked = Color(nsColor: .highlight(dark: scheme == .dark))
-        let fill = marked.opacity(0.35), border = marked.mix(with: .orange, by: 0.5)
+        let fill = Color(nsColor: mark.color.ink(dark: scheme == .dark, line: false))
+        let border = Color(nsColor: mark.color.ink(dark: scheme == .dark, line: true))
         let head = before.isEmpty ? "" : mark.gap(before: true), tail = after.isEmpty ? "" : mark.gap(before: false)
         if !math, !before.isEmpty && !head.contains("\n") || !after.isEmpty && !tail.contains("\n") {
             // 划线在句中时随正文排列，逐行加框，读起来不断开。

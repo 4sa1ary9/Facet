@@ -29,7 +29,7 @@ final class WorkspaceDocument: Identifiable {
     var file: URL?
     @ObservationIgnored var reference: CFURL?
     var pdf: PDFDocument?
-    @ObservationIgnored weak var pdfView: PDFView?
+    @ObservationIgnored weak var pdfView: ReadingPDFView?
     var pdfSearch: PDFSearch?
     var pdfSelection: PDFSelection?
     var pdfCaret: UUID?
@@ -102,17 +102,10 @@ final class WorkspaceDocument: Identifiable {
     @ObservationIgnored var outlineTask: Task<(navigation: [Heading], headings: [Heading]), Never>?
     var textRevision = 0
     var highlightJump: UUID?
-    @ObservationIgnored var highlights = [UUID: Highlight]()
-    var highlightRanges = [UUID: NSRange]() {
-        didSet {
-            guard pdf == nil else { return }
-            var characters = IndexSet()
-            for range in highlightRanges.values { characters.insert(integersIn: range.location..<NSMaxRange(range)) }
-            editor.highlightedCharacters = characters
-        }
-    }
+    var highlights = [UUID: Highlight]()
+    var highlightRanges = [UUID: NSRange]()
     var selection = NSRange()
-    var highlightButton: CGPoint?
+    var highlightButton: HighlightPlacement?
     @ObservationIgnored var highlightDelay: Task<Void, Never>?
     let highlightControl = WorkspaceAnchor()
     var resumedReading = false

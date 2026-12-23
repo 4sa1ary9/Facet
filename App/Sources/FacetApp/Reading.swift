@@ -10,6 +10,8 @@ enum DefaultsKey {
     static let resumeOnLaunch = "resumeOnLaunch"
     static let showReadingProgress = "showReadingProgress"
     static let expandProperties = "expandProperties"
+    static let highlightStyle = "highlightStyle"
+    static let highlightColor = "highlightColor"
     static let noteMode = "noteMode"
     static let wikiSuggestions = "wikiSuggestions"
     static let autosave = "autosave"

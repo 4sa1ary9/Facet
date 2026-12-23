@@ -39,13 +39,13 @@ struct ReadingOverlay: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .overlay { HighlightButton(tab: tab, browser: browser) }
             .overlay(alignment: .trailing) {
                 if room, headings.count >= 3 {
                     outline(height: max(0, proxy.size.height - 60))
                         .padding(.trailing, 18).padding(.bottom, 60)
                 }
             }
+            .overlay { HighlightButton(tab: tab, browser: browser) }
             .task(id: room ? tab.textRevision : nil) {
                 guard room else { expanded = false; headings = []; return }
                 if tab.outlineTask == nil { try? await Task.sleep(for: .milliseconds(280)) }
@@ -155,27 +155,107 @@ struct ReadingOverlay: View {
 struct HighlightButton: View {
     let tab: WorkspaceDocument
     let browser: BrowserModel
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered: String?
 
     var body: some View {
         GeometryReader { proxy in
-            if let point = tab.highlightButton, tab === browser.active {
-                Button {
-                    browser.toggleHighlight(tab, range: tab.selection)
-                } label: {
-                    Label(tab.selectedHighlight == nil ? "划线" : "移除划线", systemImage: "highlighter")
-                        .padding(.horizontal, 12).padding(.vertical, 6).contentShape(Capsule())
+            if let placement = tab.highlightButton, tab === browser.active {
+                let frame = placement.frame(in: proxy.size)
+                let shape = RoundedRectangle(cornerRadius: placement.id == nil ? 18 : 11)
+                Group {
+                    if let id = placement.id, let mark = tab.highlights[id], let today = browser.studyModel {
+                        toolbar(mark, today: today)
+                    } else {
+                        Button {
+                            browser.toggleHighlight(tab, range: tab.selection)
+                        } label: {
+                            Label("划线", systemImage: browser.highlightStyle == .underline ? "underline" : "highlighter")
+                                .frame(width: frame.width, height: frame.height).contentShape(Capsule())
+                        }
+                        .help("划线")
+                    }
                 }
                 .buttonStyle(.plain).focusable(false).interfaceFont(.callout)
-                .background(.regularMaterial, in: Capsule())
-                .overlay { Capsule().strokeBorder(.separator) }
+                .frame(width: frame.width, height: frame.height)
+                .background(.regularMaterial, in: shape)
+                .overlay { shape.strokeBorder(.separator, lineWidth: 0.5) }
                 .background(tab.highlightControl)
                 .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
-                .position(x: max(50, min(proxy.size.width - 50, point.x)), y: max(17, point.y))
+                .position(x: frame.midX, y: frame.midY)
+                .transition(.opacity)
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
-            tab.dismissHighlight()
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.12), value: tab.highlightButton != nil)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { event in
+            if event.object as? NSWindow === (tab.pdfView?.window ?? tab.editor.textView.window) {
+                tab.dismissHighlight()
+            }
         }
+        .onChange(of: browser.active.id) { if tab !== browser.active { tab.dismissHighlight() } }
         .onDisappear { tab.dismissHighlight() }
+    }
+
+    private func toolbar(_ mark: Highlight, today: TodayModel) -> some View {
+        HStack(spacing: 1) {
+            icon("高亮", "highlighter", selected: mark.style == .highlight) {
+                browser.formatHighlight(mark, style: .highlight)
+            }
+            icon("下划线", "underline", selected: mark.style == .underline) {
+                browser.formatHighlight(mark, style: .underline)
+            }
+            Divider().frame(height: 18).padding(.horizontal, 3)
+            ForEach(Highlight.Color.allCases, id: \.self) { color in
+                let selected = color == mark.color
+                Button { browser.formatHighlight(mark, color: color) } label: {
+                    Circle().fill(Color(nsColor: color.ink(dark: scheme == .dark, line: true)))
+                        .frame(width: 15, height: 15)
+                        .padding(3)
+                        .overlay { if selected { Circle().strokeBorder(.primary, lineWidth: 1.3) } }
+                        .frame(width: 26, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .highlightAction(color.name, hovered: $hovered)
+            }
+            Divider().frame(height: 18).padding(.horizontal, 3)
+            icon("复制文字", "doc.on.doc") {
+                BrowserModel.copyHighlightText(mark.anchor.text)
+                tab.dismissHighlight()
+            }
+            Menu {
+                if let study = today.learning {
+                    HighlightMenu(browser: browser, today: today, mark: mark, tags: browser.highlightTags(study))
+                }
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 28, height: 28).contentShape(Rectangle())
+            }
+            .menuStyle(.button).menuIndicator(.hidden).fixedSize()
+            .highlightAction("更多", hovered: $hovered)
+            icon("移除划线", "trash") {
+                today.changeHighlight(browser, "移除划线") { try $0.removeHighlight(mark.id) }
+            }
+        }
+    }
+
+    private func icon(_ title: String, _ symbol: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).frame(width: 28, height: 28).contentShape(Rectangle())
+        }
+        .background(.tint.opacity(selected ? 0.20 : 0), in: RoundedRectangle(cornerRadius: 6))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .highlightAction(title, hovered: $hovered)
+    }
+}
+
+private extension View {
+    func highlightAction(_ title: String, hovered: Binding<String?>) -> some View {
+        focusable(false).help(title).accessibilityLabel(title)
+            .background(.primary.opacity(hovered.wrappedValue == title ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 6))
+            .onHover { inside in
+                if inside { hovered.wrappedValue = title }
+                else if hovered.wrappedValue == title { hovered.wrappedValue = nil }
+            }
     }
 }

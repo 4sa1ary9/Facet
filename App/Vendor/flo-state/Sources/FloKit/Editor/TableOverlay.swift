@@ -768,9 +768,9 @@ final class CellEditor: NSTextView {
 }
 
 /// A menu item running a closure.
-final class ClosureItem: NSMenuItem {
+package final class ClosureItem: NSMenuItem {
     private let run: () -> Void
-    init(_ title: String, _ run: @escaping () -> Void) {
+    package init(_ title: String, _ run: @escaping () -> Void) {
         self.run = run
         super.init(title: title, action: #selector(fire), keyEquivalent: "")
         target = self

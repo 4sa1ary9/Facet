@@ -147,7 +147,45 @@ struct PaperComparison: View {
     }
 }
 
-private final class ReadingPDFView: PDFView {
+final class ReadingPDFView: PDFView {
+    struct Mark: Equatable {
+        let page: Int
+        let range: NSRange
+        let style: Highlight.Style
+        let color: Highlight.Color
+    }
+
+    var marks = [UUID: Mark]()
+    typealias Underlines = [PDFPage: [(id: UUID, rect: CGRect, color: NSColor)]]
+    // PDFKit 在后台线程分块绘制页面，绘制和主线程共用这份数据，所以加锁。
+    private let lock = NSLock()
+    nonisolated(unsafe) private var lines = Underlines()
+    nonisolated var underlines: Underlines {
+        get { lock.withLock { lines } }
+        set { lock.withLock { lines = newValue } }
+    }
+    var multipleClick = false
+
+    nonisolated override func draw(_ page: PDFPage, to context: CGContext) {
+        // 父类实现可在后台线程调用，只是 SDK 随 NSView 标成了主线程。
+        nonisolated(unsafe) let page = page, context = context
+        let draw: @MainActor () -> Void = { super.draw(page, to: context) }
+        withoutActuallyEscaping(draw) { unsafeBitCast($0, to: (() -> Void).self)() }
+        guard let lines = underlines[page] else { return }
+        context.saveGState()
+        page.transform(context, for: .cropBox)
+        for (_, rect, color) in lines {
+            context.setFillColor(color.cgColor)
+            context.fill(CGRect(x: rect.minX, y: rect.minY - 1, width: rect.width, height: 1))
+        }
+        context.restoreGState()
+    }
+
+    func paneRect(_ rect: CGRect) -> CGRect {
+        let top = isFlipped ? rect.minY - bounds.minY : bounds.maxY - rect.maxY
+        return CGRect(x: rect.minX - bounds.minX, y: top, width: rect.width, height: rect.height)
+    }
+
     override func setCursorFor(_ area: PDFAreaOfInterest) {
         if area.isSubset(of: [.pageArea, .textArea]) {
             NSCursor.arrow.set()
@@ -161,7 +199,7 @@ struct PaperPDF: NSViewRepresentable {
     let document: PDFDocument
     let tab: WorkspaceDocument
 
-    func makeNSView(context: Context) -> PDFView {
+    func makeNSView(context: Context) -> ReadingPDFView {
         let view = ReadingPDFView()
         tab.pdfView = view
         view.displayMode = .singlePageContinuous
@@ -173,23 +211,20 @@ struct PaperPDF: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ view: PDFView, context: Context) {
+    func updateNSView(_ view: ReadingPDFView, context: Context) {
         let page = tab.page
         context.coordinator.updating = true
         defer { context.coordinator.updating = false }
         let replaced = view.document !== document
         if replaced { view.document = document }
-        if replaced || context.coordinator.ranges != tab.highlightRanges {
-            context.coordinator.ranges = tab.highlightRanges
-            tab.drawPDFHighlights(in: view)
-        }
+        tab.drawPDFHighlights(in: view, replaced: replaced)
         guard let target = document.page(at: page - 1), view.currentPage !== target else { return }
         view.go(to: target)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(tab) }
 
-    static func dismantleNSView(_ view: PDFView, coordinator: Coordinator) {
+    static func dismantleNSView(_ view: ReadingPDFView, coordinator: Coordinator) {
         NotificationCenter.default.removeObserver(coordinator)
         if coordinator.tab.pdfView === view {
             coordinator.tab.pdfSelection = nil
@@ -200,15 +235,20 @@ struct PaperPDF: NSViewRepresentable {
     @MainActor final class Coordinator: NSObject {
         let tab: WorkspaceDocument
         var updating = false
-        var ranges = [UUID: NSRange]()
         init(_ tab: WorkspaceDocument) { self.tab = tab }
 
         @objc func selected(_ event: Notification) {
             guard !updating, let view = event.object as? PDFView, view === tab.pdfView else { return }
+            // 单击也会收到空选区，可能晚于操作条出现，不能让它收起操作条。点别处由 PaneFocus 收起。
+            guard let selection = view.currentSelection, selection.string?.isEmpty == false else {
+                tab.pdfSelection = nil
+                return
+            }
+            tab.pdfSelection = selection
+            tab.pdfCaret = nil
             tab.dismissHighlight()
-            tab.pdfSelection = view.currentSelection
-            if tab.pdfSelection != nil { tab.pdfCaret = nil }
-            if let type = NSApp.currentEvent?.type, [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(type) {
+            if let type = NSApp.currentEvent?.type, [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(type),
+               tab.pdfView?.multipleClick != true || tab.selectedHighlight == nil {
                 tab.showPDFHighlightButton()
             }
         }

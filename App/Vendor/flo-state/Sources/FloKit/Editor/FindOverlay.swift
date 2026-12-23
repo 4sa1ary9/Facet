@@ -112,16 +112,14 @@ extension EditorFeatures {
     }
 
     func drawHighlights(_ dirty: NSRect) {
-        if !editor.highlightedCharacters.isEmpty {
-            let (from, to) = editor.visibleCharacterRange()
-            var visible = editor.highlightedCharacters
-            for fold in editor.folds { visible.remove(integersIn: fold.from..<fold.to) }
-            let dark = editor.textView.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            NSColor.highlight(dark: dark).setFill()
-            for span in visible.rangeView(of: from..<to) {
-                for rect in editor.segmentRects(span.lowerBound, span.upperBound) where rect.intersects(dirty) {
-                    rect.fill(using: .sourceOver)
-                }
+        let dark = editor.textView.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        editor.enumerateHighlights { _, mark, rect in
+            guard rect.intersects(dirty) else { return }
+            (dark ? mark.dark : mark.light).setFill()
+            if mark.underline {
+                NSRect(x: rect.minX, y: rect.maxY - 1.5, width: rect.width, height: 1.5).fill(using: .sourceOver)
+            } else {
+                NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).fill()
             }
         }
         for (m, sel) in visibleHighlights() {
@@ -161,7 +159,42 @@ extension EditorFeatures {
     }
 }
 
+package struct TextHighlight: Equatable {
+    package let range: NSRange
+    package let underline: Bool
+    package let light, dark: NSColor
+
+    package init(range: NSRange, underline: Bool, light: NSColor, dark: NSColor) {
+        self.range = range
+        self.underline = underline
+        self.light = light
+        self.dark = dark
+    }
+}
+
 extension EditorController {
+    fileprivate func enumerateHighlights(_ visit: (UUID, TextHighlight, NSRect) -> Void) {
+        guard !textHighlights.isEmpty else { return }
+        let (from, to) = visibleCharacterRange()
+        var visible = IndexSet(integersIn: from..<to)
+        for fold in folds { visible.remove(integersIn: fold.from..<fold.to) }
+        for (id, mark) in textHighlights {
+            for span in visible.rangeView(of: mark.range.location..<NSMaxRange(mark.range)) {
+                for rect in segmentRects(span.lowerBound, span.upperBound, mark: mark) {
+                    visit(id, mark, rect)
+                }
+            }
+        }
+    }
+
+    func highlightHit(at point: NSPoint) -> (UUID, NSRect)? {
+        var hit: (UUID, NSRect)?
+        enumerateHighlights { id, _, rect in
+            if rect.contains(point) { hit = (id, NSRect(x: point.x, y: rect.minY, width: 0, height: rect.height)) }
+        }
+        return hit
+    }
+
     /// Top/bottom of the line block (logical line) holding `pos`, in text view coordinates.
     func lineBlockRect(_ pos: Int) -> NSRect? {
         guard let tlm = textView.textLayoutManager, let tcm = tlm.textContentManager else { return nil }
@@ -206,15 +239,24 @@ extension EditorController {
     }
 
     /// Text segment rects for `from..<to` in text view coordinates.
-    package func segmentRects(_ from: Int, _ to: Int) -> [NSRect] {
+    package func segmentRects(_ from: Int, _ to: Int, mark: TextHighlight? = nil) -> [NSRect] {
         guard let tlm = textView.textLayoutManager, let tcm = tlm.textContentManager,
               let a = tcm.location(tcm.documentRange.location, offsetBy: from),
               let b = tcm.location(tcm.documentRange.location, offsetBy: to),
               let range = NSTextRange(location: a, end: b) else { return [] }
         var out: [NSRect] = []
         let o = textView.textContainerOrigin
-        tlm.enumerateTextSegments(in: range, type: .standard, options: [.rangeNotRequired]) { _, r, _, _ in
-            if r.width > 0 { out.append(r.offsetBy(dx: o.x, dy: o.y)) }
+        tlm.enumerateTextSegments(in: range, type: .standard, options: mark == nil ? [.rangeNotRequired] : []) { segment, r, _, _ in
+            guard r.width > 0 else { return true }
+            var rect = r.offsetBy(dx: o.x, dy: o.y)
+            if let mark, let segment, let storage = self.textView.textStorage {
+                let i = tcm.offset(from: tcm.documentRange.location, to: segment.location)
+                // FloLayoutFragment 按 floGlyphShift 上移基线，行框底部多出的正是这段留白。
+                let gap = storage.attribute(.floGlyphShift, at: i, effectiveRange: nil) as? CGFloat ?? 0
+                rect = rect.insetBy(dx: 0, dy: max(1, gap - 0.5))
+                if mark.underline { rect.size.height = min(rect.height + 2, r.maxY + o.y - rect.minY) }
+            }
+            out.append(rect)
             return true
         }
         return out

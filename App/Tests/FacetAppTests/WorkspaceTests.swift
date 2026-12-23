@@ -278,11 +278,26 @@ struct WorkspaceTests {
         tab.pdfSelection = first
         browser.togglePDFHighlight(tab)
         #expect(model.learning?.marks.count == 2)
-        let view = PDFView()
+        let view = ReadingPDFView()
         view.document = pdf
         view.currentSelection = first
         tab.drawPDFHighlights(in: view)
         #expect(view.highlightedSelections?.count == 2 && view.currentSelection?.string == first.string)
+        let notice = browser.notice?.id
+        browser.formatHighlight(mark, color: .green)
+        tab.drawPDFHighlights(in: view)
+        let recolored = try #require(view.highlightedSelections?.first { $0.pages.first === page })
+        #expect(recolored.color == Highlight.Color.green.ink(dark: false, line: false))
+        #expect(browser.notice?.id == notice && browser.highlightColor == .green)
+        browser.formatHighlight(mark, style: .underline)
+        tab.drawPDFHighlights(in: view)
+        #expect(view.highlightedSelections?.count == 1 && view.currentSelection?.string == first.string)
+        #expect(view.underlines[page]?.first?.color == Highlight.Color.green.ink(dark: false, line: true))
+        // PDFKit 在后台线程分块绘制页面，覆盖的绘制方法不能限定在主线程。
+        let bitmap = try #require(CGContext(data: nil, width: 100, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+                                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        nonisolated(unsafe) let tile = (page, bitmap)
+        await Task.detached { view.draw(tile.0, to: tile.1) }.value
         model.undoStudy(browser)
         #expect(tab.highlightRanges == [mark.id: range])
         try #require(browser.open(path, paperSource: papers[1]))
@@ -353,6 +368,15 @@ struct WorkspaceTests {
         #expect(mark.anchor.heading == ["标题"])
         #expect(try String(contentsOf: file, encoding: .utf8) == source)
         let action = model.lastStudy?.at
+        let notice = browser.notice?.id
+        let original = try #require(tab.editor.textHighlights[mark.id])
+        browser.formatHighlight(mark, color: .purple)
+        let updated = try #require(tab.editor.textHighlights[mark.id])
+        #expect(original.range == updated.range && original.light != updated.light && original.dark != updated.dark)
+        #expect(updated.dark == Highlight.Color.purple.ink(dark: true, line: false))
+        browser.formatHighlight(mark, style: .underline)
+        #expect(tab.editor.textHighlights[mark.id]?.underline == true)
+        #expect(browser.notice?.id == notice && browser.highlightStyle == .underline)
         tab.setMode(.live)
         view.insertText("🟢", replacementRange: NSRange(location: selected.location, length: 0))
         #expect(tab.highlightRanges[mark.id]?.location == selected.location + 2)

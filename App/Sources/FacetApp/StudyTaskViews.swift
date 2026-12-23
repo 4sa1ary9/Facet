@@ -104,23 +104,14 @@ struct StudyGroupCard<Content: View>: View {
 struct RelatedTaskButton: View {
     let source: StudyLink
     let model: TodayModel
-    var menu = false
     var keepVisible = false
 
     var body: some View {
         if let study = model.learning {
-            let related = study.relatedTasks[source.id] ?? []
-            if menu {
-                let available = !related.isEmpty || !study.choices(for: source.id).isEmpty
-                if available || keepVisible {
-                    Button("关联任务…", systemImage: "link") { model.relatedSource = source }
-                        .disabled(!available)
-                }
-            } else if let first = related.first {
-                let extra = related.count == 1 ? "" : " 等 \(related.count) 项"
-                Button("关联 " + first.title + extra, systemImage: "link") { model.relatedSource = source }
-                    .lineLimit(1).buttonStyle(.borderless).pointerStyle(.link).interfaceFont(.callout)
-                    .help(related.map(\.title).joined(separator: "、"))
+            let available = study.relatedTasks[source.id]?.isEmpty == false || !study.choices(for: source.id).isEmpty
+            if available || keepVisible {
+                Button("关联任务…", systemImage: "link") { model.relatedSource = source }
+                    .disabled(!available)
             }
         }
     }
@@ -187,10 +178,12 @@ struct RelatedTaskSheet: View {
     private func peer(_ task: StudyLink, study: Learning) -> some View {
         HStack {
             let point = task.pointID.flatMap { study.points[$0] }
-            Button(task.title) {
+            Button {
                 dismiss()
                 browser.resume(task.path, line: point?.line, taskID: task.id)
-            }.buttonStyle(.borderless).lineLimit(2).help(task.path)
+            } label: {
+                Text(verbatim: task.title).interfaceFont(.body).lineLimit(2).multilineTextAlignment(.leading)
+            }.buttonStyle(.plain).pointerStyle(.link).help(task.path)
             StudyTag(path: task.path, point: point, study: study, browser: browser)
             Spacer()
             if let item = study.candidates.first(where: { $0.id == task.id }) {

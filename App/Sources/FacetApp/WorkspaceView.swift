@@ -294,7 +294,7 @@ struct WorkspaceView: View {
                         ?? today.learning?.activeTask(for: path)
                     if let assignment { TodayTaskOptions(task: assignment, model: today, browser: model) }
                     if let task {
-                        RelatedTaskButton(source: task, model: today, menu: true)
+                        RelatedTaskButton(source: task, model: today)
                     } else {
                         Button("加入阅读候选", systemImage: "book") { today.offerReading(path, browser: model) }
                     }

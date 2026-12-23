@@ -192,7 +192,7 @@ struct StudyRow: View {
             Divider()
         }
         if let study = model.learning {
-            RelatedTaskButton(source: study.link(task.path, point: task.point), model: model, menu: true, keepVisible: scheduled)
+            RelatedTaskButton(source: study.link(task.path, point: task.point), model: model, keepVisible: scheduled)
         }
         Button("设为参考资料…", systemImage: "pin") { model.presentMaterial(task.path, browser: browser) }
         FavoriteButton(browser: browser, id: task.point?.id ?? task.path)
@@ -241,9 +241,6 @@ struct StudyRow: View {
                         let text = detail
                         if let plan = model.plan { StageTag(stage: task.stage(in: plan)) }
                         if !text.isEmpty { Text(text).lineLimit(1).truncationMode(.middle) }
-                        if let study = model.learning {
-                            RelatedTaskButton(source: study.link(task.path, point: point), model: model)
-                        }
                     }.interfaceFont(.callout).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 let disclosure = answer == nil ? "展开学习重点" : "收起学习重点"

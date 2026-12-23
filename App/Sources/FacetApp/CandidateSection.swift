@@ -114,7 +114,6 @@ struct CandidateSection: View {
                     Text(verbatim: detail).interfaceFont(.callout).foregroundStyle(.secondary)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true).help(detail)
                 }
-                RelatedTaskButton(source: study.link(item.path, point: item.point), model: model)
             }
         }
         .padding(.vertical, 7)
@@ -140,7 +139,7 @@ struct CandidateSection: View {
                     addToToday(peers.union([item.id]))
                 }
             }
-            RelatedTaskButton(source: study.link(item.path, point: item.point), model: model, menu: true)
+            RelatedTaskButton(source: study.link(item.path, point: item.point), model: model)
             Divider()
             FavoriteButton(browser: browser, id: item.point?.id ?? item.path)
             Button("设为参考资料…") { model.presentMaterial(item.path, browser: browser) }

@@ -43,9 +43,6 @@ struct ReadingSection: View {
         let marks = model.learning?.dailyHighlightCount ?? 0
         let count = tasks.count + pending + (marks > 0 ? 1 : 0)
         let markMinutes = (marks + 1) / 2
-        let groups = model.learning.map { study in Dictionary(grouping: tasks) { $0.stage(in: study.plan) } } ?? [:]
-        let learning = (groups[.ongoing] ?? []) + (groups[.fresh] ?? [])
-        let reviews = groups[.review] ?? []
         let completed = model.learning.map { $0.completed(on: $0.day).count } ?? 0
         let finished = count == 0 && (completed > 0 || handwrittenDone > 0)
         return VStack(alignment: .leading, spacing: 12) {
@@ -82,32 +79,13 @@ struct ReadingSection: View {
                 let detail = handwrittenDone == 0 ? "\(pending) 项" : "\(pending) 项待办 · 已完成 \(handwrittenDone) 项"
                 taskGroup("手写计划", detail) { handwrittenRows }
             }
-            if !learning.isEmpty {
-                if model.handwritten.isEmpty && reviews.isEmpty && marks == 0 {
-                    taskRows(learning)
-                } else {
-                    taskGroup("今日学习", "\(learning.count) 项 · 约 \(learning.reduce(0) { $0 + $1.minutes }) 分钟") {
-                        taskRows(learning)
-                    }
+            if !tasks.isEmpty || marks > 0, let study = model.learning {
+                let rows = VStack(alignment: .leading, spacing: 10) {
+                    StudyGroups(items: tasks, study: study, browser: browser) { StudyRow(task: $0, model: model, browser: browser) }
+                    if marks > 0 { StudyGroupCard { highlightRow(marks, minutes: markMinutes) } }
                 }
-            }
-            if !reviews.isEmpty || marks > 0 {
-                let minutes = reviews.reduce(markMinutes) { $0 + $1.minutes }
-                taskGroup("复习", "\(reviews.count + (marks > 0 ? 1 : 0)) 项 · 约 \(minutes) 分钟") {
-                    taskRows(reviews)
-                    if marks > 0 {
-                        if !reviews.isEmpty { Divider().padding(.leading, 30) }
-                        HStack(spacing: 12) {
-                            Image(systemName: "highlighter").frame(width: 18).foregroundStyle(.secondary)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("划线复习").fontWeight(.medium)
-                                Text("\(marks) 条 · 约 \(markMinutes) 分钟").interfaceFont(.callout).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("开始") { model.startHighlights(browser) }.buttonStyle(.borderless)
-                        }.padding(.vertical, 5)
-                    }
-                }
+                if model.handwritten.isEmpty { rows }
+                else { taskGroup("今日学习", "\(count - pending) 项 · 约 \(study.planned + markMinutes) 分钟") { rows } }
             }
             if completed > 0, let study = model.learning {
                 Divider()
@@ -119,11 +97,16 @@ struct ReadingSection: View {
         .onChange(of: finished, initial: true) { showCompleted = finished }
     }
 
-    private func taskRows(_ items: [StudyTask]) -> some View {
-        ForEach(items) { task in
-            if task.id != items.first?.id { Divider().padding(.leading, 30) }
-            StudyRow(task: task, model: model, browser: browser)
-        }
+    private func highlightRow(_ count: Int, minutes: Int) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "highlighter").frame(width: 18).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("划线复习").fontWeight(.medium)
+                Text("\(count) 条 · 约 \(minutes) 分钟").interfaceFont(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("开始") { model.startHighlights(browser) }.buttonStyle(.borderless)
+        }.padding(.vertical, 5)
     }
 
     @ViewBuilder

@@ -7,7 +7,6 @@ struct CandidateSection: View {
     let browser: BrowserModel
     let change: (PlannedReading, PlannedReading.Action) -> Void
     @FocusState private var enteringTopic: Bool
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let main = study.mainCandidates
@@ -27,10 +26,10 @@ struct CandidateSection: View {
                 Text("可以让 Agent 推荐，或从笔记中加入阅读候选。")
                     .interfaceFont(.callout).foregroundStyle(.secondary)
             }
-            ForEach(main) { row($0) }
+            StudyGroups(items: main, study: study, browser: browser) { row($0) }
             if !others.isEmpty {
                 DisclosureGroup("其他候选 · \(others.count) 项") {
-                    ForEach(others) { row($0) }
+                    StudyGroups(items: others, study: study, browser: browser) { row($0) }
                 }
             }
         }
@@ -100,7 +99,7 @@ struct CandidateSection: View {
                         browser.resume(item.path, line: item.point?.line, taskID: item.id)
                     } label: {
                         Text(verbatim: title).fontWeight(.semibold).foregroundStyle(.primary)
-                            .multilineTextAlignment(.leading).lineLimit(2)
+                            .multilineTextAlignment(.leading).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }
                     .buttonStyle(.plain).pointerStyle(.link).help(full + "\n" + item.path).accessibilityLabel(full)
                     StudyTag(path: item.path, point: item.point, study: study, browser: browser)
@@ -110,24 +109,24 @@ struct CandidateSection: View {
                     actions(item, library: library)
                 }
                 let detail = detail(item)
-                Text(verbatim: detail).interfaceFont(.callout).foregroundStyle(.secondary)
-                    .lineLimit(2).help(detail)
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    StageTag(stage: item.stage(in: study.plan))
+                    Text(verbatim: detail).interfaceFont(.callout).foregroundStyle(.secondary)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true).help(detail)
+                }
                 RelatedTaskButton(source: study.link(item.path, point: item.point), model: model)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
+        .padding(.vertical, 7)
         .modifier(StudyRowBackground(selected: false))
-        .background(.primary.opacity(scheme == .dark ? 0.075 : 0.035), in: RoundedRectangle(cornerRadius: 9))
     }
 
     private func detail(_ item: StudyTask) -> String {
-        let status: String? = switch item.stage(in: study.plan) {
-        case .ongoing: browser.continuationDetail(item.path, plan: study.plan)
-        case .review: item.point?.forgot == true ? "复习 · 上次忘记" : "复习"
-        case .fresh: item.unfinished ? "上次未完成" : nil
-        }
+        let stage = item.stage(in: study.plan)
+        let status = stage == .ongoing ? browser.continuationDetail(item.path, plan: study.plan)
+            : item.point?.forgot == true ? "上次忘记" : item.unfinished ? "上次未完成" : nil
         let reason = item.suggestion ?? item.article?.reason ?? item.reason
-        guard let status else { return reason }
+        guard let status else { return reason == "复习" ? "已到期" : reason }
         guard item.suggestion != nil, !status.contains(reason) else { return status }
         return reason.contains(status) ? reason : status + " · " + reason
     }

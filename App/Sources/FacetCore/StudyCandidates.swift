@@ -38,7 +38,7 @@ package struct StudyTask: Identifiable, Sendable {
     package func stage(in plan: ReadingPlan) -> Stage {
         if point?.due != nil { return .review }
         if article != nil && plan.inProgress(path) { return .ongoing }
-        return .fresh
+        return point?.block == nil && plan.hasRead(path) ? .review : .fresh
     }
 }
 

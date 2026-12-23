@@ -15,8 +15,7 @@ struct ReviewSession {
     let addedAt: Date?
     var marks = [Highlight]()
     var daily = false
-    var revealed = false
-    var pause: (position: Int, at: Date, revealed: Bool)?
+    var pause: (position: Int, at: Date)?
     var count: Int { queue.count + marks.count }
     var mark: Highlight? { marks.indices.contains(position) ? marks[position] : nil }
     var position = 0
@@ -26,7 +25,6 @@ struct ReviewSession {
 
     mutating func advance() {
         answer = nil
-        revealed = false
         position += 1
     }
 }
@@ -119,11 +117,6 @@ extension TodayModel {
     }
 
     func revealReview(_ browser: BrowserModel) {
-        if let mark = review?.mark {
-            checkReview(browser)
-            if review?.mark?.id == mark.id { review?.revealed = true }
-            return
-        }
         guard let point = review?.current, review?.answer == nil, let index = browser.index else { return }
         checkReview(browser)
         guard review?.current?.id == point.id else { return }
@@ -151,7 +144,7 @@ extension TodayModel {
     }
 
     func reviewHighlight(_ grade: Learning.Grade?, browser: BrowserModel) {
-        guard let session = review, let mark = session.mark, grade == nil || session.revealed else { return }
+        guard let session = review, let mark = session.mark else { return }
         checkReview(browser)
         guard review?.mark?.id == mark.id else { return }
         let error = updateStudy(browser, grade == nil ? "暂停复习" : "为划线评分") { study in
@@ -164,7 +157,7 @@ extension TodayModel {
             if let grade {
                 review?.scores.append(.init(position: session.position, at: at, grade: grade, due: next.due))
             } else {
-                review?.pause = (session.position, at, session.revealed)
+                review?.pause = (session.position, at)
             }
             review?.advance()
         }
@@ -176,10 +169,10 @@ extension TodayModel {
             review?.scores.removeLast()
             review?.position = score.position
             review?.answer = nil
+            checkReview(browser)
             revealReview(browser)
         } else if let pause = review?.pause, pause.at == at {
             review?.position = pause.position
-            review?.revealed = pause.revealed
             review?.pause = nil
             checkReview(browser)
         } else if review?.addedAt == at {
@@ -219,6 +212,28 @@ extension TodayModel {
             if !event.isARepeat { gradeReview(grade, browser: browser) }
         } else { return false }
         return true
+    }
+}
+
+private struct MarkedText: TextAttribute {}
+
+private struct MarkedTextRenderer: TextRenderer {
+    let fill, border: Color
+    var displayPadding: EdgeInsets { .init(top: 4, leading: 5, bottom: 4, trailing: 5) }
+
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        for line in layout {
+            let marked = line.filter { $0[MarkedText.self] != nil }.map(\.typographicBounds.rect)
+            if let first = marked.first {
+                let box = marked.dropFirst().reduce(first) { $0.union($1) }
+                if box.width > 1 {
+                    let path = Path(roundedRect: box.insetBy(dx: -2, dy: -2), cornerRadius: 5)
+                    context.fill(path, with: .color(fill))
+                    context.stroke(path, with: .color(border), lineWidth: 1.5)
+                }
+            }
+            context.draw(line)
+        }
     }
 }
 
@@ -288,26 +303,24 @@ struct ReviewSessionView: View {
                 .interfaceFont(.callout).foregroundStyle(.secondary)
         }
         Divider()
-        if !before.isEmpty { excerpt(before, math: math) }
-        excerpt(mark.anchor.text, math: math)
-            .opacity(session.revealed ? 1 : 0)
-            .accessibilityHidden(!session.revealed)
-            .allowsHitTesting(session.revealed)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(session.revealed ? Color(nsColor: .highlight(dark: scheme == .dark)) : .primary.opacity(0.12))
-                    .padding(.horizontal, -6).padding(.vertical, -3)
-            }
-        if !after.isEmpty { excerpt(after, math: math) }
-        ZStack {
-            grades { study.nextReview(mark, grade: $0, at: .now).days }
-                .opacity(session.revealed ? 1 : 0).disabled(!session.revealed).accessibilityHidden(!session.revealed)
-            if !session.revealed {
-                Button("显示划线  空格") { model.revealReview(browser) }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-            }
+        let marked = Color(nsColor: .highlight(dark: scheme == .dark))
+        let fill = marked.opacity(0.35), border = marked.mix(with: .orange, by: 0.5)
+        let head = before.isEmpty ? "" : mark.gap(before: true), tail = after.isEmpty ? "" : mark.gap(before: false)
+        if !math, !before.isEmpty && !head.contains("\n") || !after.isEmpty && !tail.contains("\n") {
+            // 划线在句中时随正文排列，逐行加框，读起来不断开。
+            prose(Text(verbatim: before + head) + Text(verbatim: mark.anchor.text).customAttribute(MarkedText())
+                + Text(verbatim: tail + after))
+                .textRenderer(MarkedTextRenderer(fill: fill, border: border))
+        } else {
+            if !before.isEmpty { excerpt(before, math: math) }
+            excerpt(mark.anchor.text, math: math)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+                .background {
+                    RoundedRectangle(cornerRadius: 8).fill(fill).strokeBorder(border, lineWidth: 1.5).padding(.horizontal, -10)
+                }
+            if !after.isEmpty { excerpt(after, math: math) }
         }
+        grades { study.nextReview(mark, grade: $0, at: .now).days }
     }
 
     // 含公式的卡片整张使用正文排版，其余用同一字体和字号的纯文本。
@@ -317,12 +330,16 @@ struct ReviewSessionView: View {
             StudyPreview(text: text, path: nil, browser: browser).id(text)
                 .fixedSize(horizontal: false, vertical: true).padding(.horizontal, -12)
         } else {
-            let style = browser.reading
-            let font = EditorTheme.cssFont(families: [style.family], size: CGFloat(style.size))
-            Text(verbatim: text).font(Font(font))
-                .lineSpacing(max(0, CGFloat(style.size) * style.lineHeight - (font.ascender - font.descender + font.leading)))
-                .fixedSize(horizontal: false, vertical: true)
+            prose(Text(verbatim: text))
         }
+    }
+
+    private func prose(_ text: Text) -> some View {
+        let style = browser.reading
+        let font = EditorTheme.cssFont(families: [style.family], size: CGFloat(style.size))
+        return text.font(Font(font))
+            .lineSpacing(max(0, CGFloat(style.size) * style.lineHeight - (font.ascender - font.descender + font.leading)))
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func grades(_ interval: @escaping (Learning.Grade) -> Int) -> some View {

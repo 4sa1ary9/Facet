@@ -60,31 +60,47 @@ struct TodayView: View {
         let sections = groups()
         return GeometryReader { proxy in
             let showSidebar = showAgenda || !sections.isEmpty || (recentCount > 0 && !browser.recent.isEmpty)
-            let width = min(1260, proxy.size.width)
+            let width = proxy.size.width
             let wide = !sidePanel && browser.companion == nil && width >= 850 && showSidebar
-            let secondary = wide ? min(400, width * 0.35) : 0
-            let primary = min(860, width - secondary)
-            HStack(alignment: .top, spacing: 0) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        if !showingAgent && ((model.busy && !model.recommending) || model.pending != nil || model.selectionMessage != nil || model.quickReply != nil || !model.conversation.isEmpty) {
-                            AgentResult(model: model, browser: browser, compact: true).dashboardCard()
-                        }
-                        if browser.refreshing && browser.revision == 0 {
-                            ProgressView("正在索引工作区…")
-                                .frame(maxWidth: .infinity, minHeight: 160)
-                        } else {
-                            ReadingSection(model: model, browser: browser, now: now, compact: sidePanel || primary - (wide ? 24 : 32) < 520)
-                        }
-                        if !wide { sidebar(sections) }
-                    }
-                    .padding(16).padding(.trailing, wide ? -8 : 0)
-                }.frame(width: primary)
-                if wide {
+            // 主栏在正中，侧栏占右侧余下的位置。窗口较窄时并排，优先保证主栏宽度。
+            let centered = wide && width >= 1160
+            let secondary = centered ? min(400, max(280, (width - 860) / 2)) : wide ? min(400, width * 0.35) : 0
+            let primary = min(860, width - secondary * (centered ? 2 : 1))
+            let main = VStack(alignment: .leading, spacing: 14) {
+                if !showingAgent && ((model.busy && !model.recommending) || model.pending != nil || model.selectionMessage != nil || model.quickReply != nil || !model.conversation.isEmpty) {
+                    AgentResult(model: model, browser: browser, compact: true).dashboardCard()
+                }
+                if browser.refreshing && browser.revision == 0 {
+                    ProgressView("正在索引工作区…")
+                        .frame(maxWidth: .infinity, minHeight: 160)
+                } else {
+                    ReadingSection(model: model, browser: browser, now: now, compact: sidePanel || primary - (wide ? 24 : 32) < 520)
+                }
+                if !wide { sidebar(sections) }
+            }
+            Group {
+                if centered {
+                    // 滚动条贴窗口右缘，两侧空白处也能滚动主栏。
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 14) { sidebar(sections) }
-                            .padding(16).padding(.leading, -8)
-                    }.frame(width: secondary)
+                        main.padding(16).frame(width: primary)
+                            .padding(.leading, (width - primary) / 2).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .overlay(alignment: .topLeading) {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 14) { sidebar(sections) }.padding(.vertical, 16)
+                        }
+                        .frame(width: secondary - 16).padding(.leading, (width + primary) / 2)
+                    }
+                } else {
+                    HStack(alignment: .top, spacing: 0) {
+                        ScrollView { main.padding(16).padding(.trailing, wide ? -8 : 0) }.frame(width: primary)
+                        if wide {
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 14) { sidebar(sections) }
+                                    .padding(16).padding(.leading, -8)
+                            }.frame(width: secondary)
+                        }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

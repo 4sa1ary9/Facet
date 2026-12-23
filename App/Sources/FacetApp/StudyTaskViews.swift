@@ -40,6 +40,67 @@ struct StudyTag: View {
     }
 }
 
+// 学习状态用描边胶囊放在第二行，与标题旁填色的领域标签区分。
+struct StageTag: View {
+    let stage: StudyTask.Stage
+
+    var body: some View {
+        let (name, hint, style): (String, String, AnyShapeStyle) = switch stage {
+        case .fresh: ("new", "之前没有学过", AnyShapeStyle(.tint))
+        case .ongoing: ("continue", "读过一部分，还没读完", AnyShapeStyle(.secondary))
+        case .review: ("review", "之前学过或读完过", AnyShapeStyle(.secondary))
+        }
+        Text(verbatim: name).interfaceFont(.caption).fontWeight(.medium)
+            .padding(.horizontal, 7).padding(.vertical, 1)
+            .overlay { Capsule().strokeBorder(style, lineWidth: 1) }
+            .foregroundStyle(style).fixedSize().help(hint).accessibilityLabel(hint)
+    }
+}
+
+// 同一领域和已关联的条目放在一起，组内依次为复习、续读和新内容。
+struct StudyGroups<Row: View>: View {
+    let items: [StudyTask]
+    let study: Learning
+    let browser: BrowserModel
+    @ViewBuilder let row: (StudyTask) -> Row
+
+    private var groups: [[StudyTask]] {
+        var groups = [(name: String, items: [StudyTask])]()
+        for item in items {
+            let peers = Set((study.relatedTasks[item.id] ?? []).map(\.id))
+            let name = StudyTag.resolve(item.path, career: item.point?.career == true, study: study, browser: browser).0
+            if let i = groups.firstIndex(where: { $0.items.contains { peers.contains($0.id) } })
+                ?? groups.firstIndex(where: { $0.name == name }) { groups[i].items.append(item) }
+            else { groups.append((name, [item])) }
+        }
+        return groups.map { group in
+            [StudyTask.Stage.review, .ongoing, .fresh].flatMap { stage in group.items.filter { $0.stage(in: study.plan) == stage } }
+        }
+    }
+
+    var body: some View {
+        ForEach(groups, id: \.first?.id) { group in
+            StudyGroupCard {
+                ForEach(group) { item in
+                    if item.id != group.first?.id { Divider().padding(.leading, 30) }
+                    row(item)
+                }
+            }
+        }
+    }
+}
+
+struct StudyGroupCard<Content: View>: View {
+    @Environment(\.colorScheme) private var scheme
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) { content }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(.primary.opacity(scheme == .dark ? 0.075 : 0.035), in: RoundedRectangle(cornerRadius: 9))
+    }
+}
+
 struct RelatedTaskButton: View {
     let source: StudyLink
     let model: TodayModel

@@ -142,6 +142,11 @@ package struct ReadingPlan: Sendable {
         files[canonical(path)].flatMap { started[$0] } != nil
     }
 
+    func hasRead(_ path: String) -> Bool {
+        let file = files[canonical(path)]
+        return sessions.values.contains { $0.action == .done && $0.path == file }
+    }
+
     package func session(on date: String, file: String) -> PlannedReading? {
         sessions[date + "/" + file]
     }

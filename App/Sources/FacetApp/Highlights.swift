@@ -319,6 +319,16 @@ extension Highlight {
         return before ? "…" + text : text + "…"
     }
 
+    // 摘录与前后文之间原来的间隔。前后文已去掉列表、标题和强调标记，间隔也按去掉后的位置算。
+    func gap(before: Bool) -> String {
+        let raw = before ? anchor.prefix.replacing(/[*_`\[]+$/, with: "").replacing(/(?:[-*+>]|#{1,6})[ \t]+$/, with: "")
+            : anchor.suffix.replacing(/^[*_`\]]+/, with: "")
+        let space = before ? String(raw.reversed().prefix(while: \.isWhitespace)) : String(raw.prefix(while: \.isWhitespace))
+        let lines = space.count { $0 == "\n" }
+        if page == nil && lines > 0 { return String(repeating: "\n", count: min(2, lines)) }
+        return space.isEmpty ? "" : " "
+    }
+
     // 去掉被字数截断的半句，整段只有半句时保留。
     private static func wholeSentences(_ text: String, before: Bool, ends: Regex<Substring>) -> String {
         let ends = text.ranges(of: ends)

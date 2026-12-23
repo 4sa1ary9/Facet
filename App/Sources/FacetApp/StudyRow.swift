@@ -237,8 +237,9 @@ struct StudyRow: View {
                             StudyTag(path: task.path, point: point, study: study, browser: browser)
                         }
                     }
-                    HStack(spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
                         let text = detail
+                        if let plan = model.plan { StageTag(stage: task.stage(in: plan)) }
                         if !text.isEmpty { Text(text).lineLimit(1).truncationMode(.middle) }
                         if let study = model.learning {
                             RelatedTaskButton(source: study.link(task.path, point: point), model: model)

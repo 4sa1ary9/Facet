@@ -55,19 +55,18 @@ struct WorkspaceTests {
         clipped.anchor = try .init(source: long, range: (long as NSString).range(of: "重点"), text: "重点", heading: [])
         #expect(clipped.context(before: true) == "…整句「甲」：")
         #expect(clipped.context(before: false) == "后半。\n• 列表…")
+        #expect(clipped.gap(before: true).isEmpty && clipped.gap(before: false).isEmpty)
         clipped.anchor = try .init(source: long, range: (long as NSString).range(of: "列表"), text: "列表", heading: [])
         #expect(clipped.context(before: true) == "…整句「甲」：重点后半。")
+        #expect(clipped.gap(before: true) == "\n" && clipped.gap(before: false) == "\n")
         model.reviewHighlight(nil, browser: browser)
         #expect(model.review?.mark == nil && model.learning?.marks[mark.id]?.paused == true)
         model.undoStudy(browser)
-        #expect(model.review?.mark?.id == mark.id && model.review?.revealed == false)
-        model.gradeReview(.again, browser: browser)
-        #expect(model.review?.position == 0)
-        model.revealReview(browser)
+        #expect(model.review?.mark?.id == mark.id && model.review?.position == 0)
         model.gradeReview(.good, browser: browser)
         #expect(model.review?.scores.count == 1 && model.learning?.completed(on: localDay(.now)) == [.highlights(1)])
         model.undoStudy(browser)
-        #expect(model.review?.mark?.id == mark.id && model.review?.revealed == true)
+        #expect(model.review?.mark?.id == mark.id && model.review?.scores.isEmpty == true)
     }
 
     @Test func pdfHighlightRangesAndText() async throws {

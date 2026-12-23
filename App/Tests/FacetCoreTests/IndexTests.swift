@@ -97,6 +97,26 @@ struct IndexTests {
         #expect(RenderPlanner.plan(inside).widgets.count == 1)
     }
 
+    @Test func bracketsWithoutDestinations() {
+        let plain = "[文字] [文字][ref] [文字][] [见 "
+        let source = plain + "https://x.com] [**粗体** $x$] [链接](url)"
+        let plan = RenderPlanner.plan(EditorState(source), mode: .preview)
+        for i in 0..<plain.utf16.count {
+            let style = plan.style(at: i)
+            #expect(style.hidden == nil && style.color == .text && !style.underline && !style.clickableLink)
+        }
+        #expect(plan.style(at: plain.utf16.count).clickableLink)
+        #expect(plan.style(at: (source as NSString).range(of: "粗体").location).weight == 600)
+        #expect(plan.style(at: (source as NSString).range(of: "链接").location).clickableLink)
+        #expect(CellMarkdown.parse(source) == [
+            .text(plain),
+            .element(tag: .span, className: "cm-rendered-link", href: "https://x.com", wikiTarget: nil, children: [.text("https://x.com")]),
+            .text("] ["), .element(tag: .strong, className: nil, href: nil, wikiTarget: nil, children: [.text("粗体")]),
+            .text(" "), .math("x"), .text("] "),
+            .element(tag: .span, className: "cm-rendered-link", href: "url", wikiTarget: nil, children: [.text("链接")])
+        ])
+    }
+
     @Test func editableFrontmatter() {
         let source = "---\ntitle: \"CAPE\"\ntags:\n  - 图像\nrelated: \"[[示例]]\"\n---\n\n```yaml\ntitle: example\n```"
         let state = EditorState(source, selection: .cursor(source.utf16.count))

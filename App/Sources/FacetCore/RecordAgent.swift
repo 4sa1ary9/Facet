@@ -42,6 +42,7 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
         let request = self == .agy
             ? #"{"event":"user","message":{"content":\#(try quoted(content))}}"# + "\n" : content
         var args = [String]()
+        var environment = [String: String]()
         let selection = model.isEmpty ? [] : ["--model", model]
         switch self {
         case .claude:
@@ -49,12 +50,13 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
             var allowed = AgentPreset.readTools.filter(preset.tools.contains) + ["Skill"]
             if writable { allowed += AgentPreset.knowledgeTools }
             args = ["-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config",
+                    "--settings", #"{"disableAllHooks":true}"#,
                     "--permission-mode", "dontAsk", "--append-system-prompt", system,
                     "--tools", (allowed + (writable ? ["Bash"] : [])).joined(separator: ","),
                     "--allowedTools", (allowed + (writable ? ["Bash(defuddle:*)"] : [])).joined(separator: ",")]
             if let session { args += ["--resume", session] }
         case .codex:
-            args = ["exec", "--json", "--skip-git-repo-check", "--sandbox", writable ? "workspace-write" : "read-only",
+            args = ["--disable", "hooks", "exec", "--json", "--skip-git-repo-check", "--sandbox", writable ? "workspace-write" : "read-only",
                     "-c", "approval_policy=\"never\"", "-c", writable ? "web_search=\"live\"" : "web_search=\"disabled\"",
                     "-c", "sandbox_workspace_write.network_access=\(writable)", "-c", "developer_instructions=" + (try quoted(system))]
             args += selection
@@ -65,10 +67,11 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
                     "--sandbox", "--mode", writable ? "accept-edits" : "plan"]
             if let session { args += ["--conversation", session] }
         case .opencode:
+            environment["OPENCODE_CONFIG_CONTENT"] = #"{"plugins":["-vibe-island"]}"#
             args = ["run", "--standalone", "--format", "json", "--agent", writable ? "build" : "plan"]
             if let session { args += ["--session", session] }
         }
-        return AgentCommand(name: name, arguments: args + selection, request: request)
+        return AgentCommand(name: name, arguments: args + selection, request: request, environment: environment)
     }
 }
 
@@ -76,11 +79,13 @@ struct AgentCommand: Sendable {
     let name: String
     let arguments: [String]
     let request: String
+    let environment: [String: String]
 
-    fileprivate init(name: String, arguments: [String], request: String) {
+    fileprivate init(name: String, arguments: [String], request: String, environment: [String: String] = [:]) {
         self.name = name
         self.arguments = arguments
         self.request = request
+        self.environment = environment
     }
 }
 
@@ -127,7 +132,7 @@ private struct FinalReply {
             if type == "step_finish", part?["reason"] as? String == "stop" { text = step }
         case .codex:
             if type == "thread.started" { session = event["thread_id"] as? String }
-            if type == "turn.failed" { throw FacetError("Codex 未能完成处理，请检查登录状态、额度或网络后重新投递。") }
+            if type == "turn.failed" { throw FacetError("Codex 未能完成处理，请检查登录状态、额度或网络后重试。") }
             guard type == "item.completed", let item = event["item"] as? [String: Any],
                   item["type"] as? String == "agent_message" else { return }
             let phase = item["phase"] as? String

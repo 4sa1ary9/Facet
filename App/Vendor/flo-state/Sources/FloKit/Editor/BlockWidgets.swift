@@ -120,11 +120,9 @@ extension EditorController {
 }
 
 extension EditorController {
-    /// A click on a rendered task checkbox (the area left of the item's text on a `- [ ]` line)
-    /// toggles it. Returns true when the click was on a checkbox.
-    func toggleCheckbox(at point: NSPoint) -> Bool {
+    func checkbox(at point: NSPoint) -> Int? {
         let i = textView.characterIndexForInsertion(at: point)
-        guard i != NSNotFound, let plan = currentPlan, let win = textView.window else { return false }
+        guard i != NSNotFound, let plan = currentPlan, let win = textView.window else { return nil }
         let line = state.doc.lineAt(min(i, state.doc.length))
         for w in plan.widgetsOverlapping(line.from, line.to) {
             guard case .checkbox = w.kind, w.from >= line.from, w.to <= line.to else { continue }
@@ -132,13 +130,17 @@ extension EditorController {
             let screen = textView.firstRect(forCharacterRange: NSRange(location: w.to, length: 0), actualRange: nil)
             let r = textView.convert(win.convertFromScreen(screen), from: nil)
             let box = CGRect(x: r.minX - 34, y: r.minY - 4, width: 34, height: r.height + 8)
-            guard box.contains(point), let spec = ListCommands.checkboxToggle(state, at: w.from) else { continue }
-            run(scroll: false) { t in t.dispatch(spec); return true }   // the caret may be far away: the view stays put
-            popCheckbox(at: w.from)
-            showCheckboxShortcutTip()
-            return true
+            if box.contains(point) { return w.from }
         }
-        return false
+        return nil
+    }
+
+    func toggleCheckbox(at point: NSPoint) -> Bool {
+        guard let from = checkbox(at: point), let spec = ListCommands.checkboxToggle(state, at: from) else { return false }
+        run(scroll: false) { t in t.dispatch(spec); return true }
+        popCheckbox(at: from)
+        showCheckboxShortcutTip()
+        return true
     }
 
     // MARK: check animation

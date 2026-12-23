@@ -147,9 +147,14 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
     private var hoverRow: Int?
     private var hoverCol: Int?
     private var resizeCol: Int?
-    private enum Drag { case resize(col: Int, startX: CGFloat, widths: [CGFloat], current: CGFloat)
+    private var editable: Bool { overlay?.editor?.textView.isEditable == true }
+    private enum Drag { case select(start: CGPoint, anchor: TableLayout.Position, link: EditorController.LinkClick?)
+                        case resize(col: Int, startX: CGFloat, widths: [CGFloat], current: CGFloat)
                         case row(from: Int, target: Int), col(from: Int, target: Int) }
     private var drag: Drag?
+    private var selection: TableLayout.Selection? { didSet { needsDisplay = true } }
+    private var scrollTimer: Timer? { didSet { oldValue?.invalidate() } }
+    private var outsideClick: Any?
     private var editorField: CellEditor?
     private var editing: (row: Int, col: Int)?
     private var tracking: NSTrackingArea?
@@ -166,6 +171,7 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
 
     func update(from: Int, to: Int, source: String, layout: TableLayout, tableOrigin: CGPoint) {
         let changed = source != self.source
+        if selection != nil, layout !== self.layout || from != self.from { clearSelection() }
         self.from = from; self.to = to; self.source = source; self.layout = layout
         if changed || grid == nil { grid = TableGrid(markdown: source) ?? TableGrid.empty(rows: 1, columns: 1) }
         let f = CGRect(x: tableOrigin.x - Self.margin.width, y: tableOrigin.y - Self.margin.height,
@@ -248,8 +254,9 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
         guard x >= 0, x < CGFloat(CTLineGetTypographicBounds(l.line, nil, nil, nil)) else { return nil }
         let i = CTLineGetStringIndexForPosition(l.line, CGPoint(x: x, y: 0))
         guard i != kCFNotFound else { return nil }
-        let offset = min(l.range.length - 1, max(0, i - CTLineGetStringRange(l.line).location))
-        let attrs = cell.content.attributes(at: l.range.location + offset, effectiveRange: nil)
+        let index = i - l.base
+        let hit = l.offset(index) > x ? index - 1 : index
+        let attrs = cell.content.attributes(at: min(NSMaxRange(l.range) - 1, max(l.range.location, hit)), effectiveRange: nil)
         if let wiki = attrs[TableLayout.wikiKey] as? String { return .wiki(wiki) }
         if let href = attrs[TableLayout.hrefKey] as? String { return .href(href) }
         return nil
@@ -258,9 +265,7 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard layout != nil, let sup = superview else { return nil }
         let p = convert(point, from: sup)
-        if overlay?.editor?.textView.isEditable != true {
-            return NSApp.currentEvent?.type == .leftMouseDown && link(at: p) != nil ? self : nil
-        }
+        if !editable { return tableRect.contains(p) ? self : nil }
         // right-click / ctrl-click on the cell being edited: the table menu, not the field's Cut/Copy/Paste
         let ev = NSApp.currentEvent
         let menuClick = ev?.type == .rightMouseDown || (ev?.type == .leftMouseDown && ev?.modifierFlags.contains(.control) == true)
@@ -293,8 +298,18 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
         return columnWidths.indices.first { c in let f = cellFrame(0, c); return p.x >= f.minX && p.x < f.maxX }
     }
 
+    private func cursor(at p: CGPoint) -> NSCursor {
+        if editorField?.frame.contains(p) == true { return .iBeam }
+        if case .resize = drag { return .resizeLeftRight }
+        if editable && border(at: p) != nil { return .resizeLeftRight }
+        if overlay?.editor?.onLinkClick != nil && link(at: p) != nil { return .pointingHand }
+        return .arrow
+    }
+
     override func mouseMoved(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
+        cursor(at: p).set()
+        guard editable else { return }
         var r = hoverRow, c = hoverCol
         if let (cr, cc) = cell(at: p) { r = cr; c = cc }
         else if let br = rowBand(at: p) { r = br }
@@ -302,7 +317,6 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
         else { r = nil; c = nil }
         let b = border(at: p)
         if r != hoverRow || c != hoverCol || b != resizeCol { hoverRow = r; hoverCol = c; resizeCol = b; needsDisplay = true }
-        if b != nil { NSCursor.resizeLeftRight.set() }
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -312,26 +326,79 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
     }
 
     override func cursorUpdate(with event: NSEvent) {
-        if resizeCol != nil || drag.map({ if case .resize = $0 { return true }; return false }) == true { NSCursor.resizeLeftRight.set() }
+        cursor(at: convert(event.locationInWindow, from: nil)).set()
     }
 
-    /// The text view under the table keeps resetting its I-beam from its cursor rects; ours win over it:
-    /// ↔ on every column border, the arrow on the handle strips.
     override func resetCursorRects() {
-        for (rect, cursor) in cursorRegions() { addCursorRect(rect, cursor: cursor) }
+        guard layout != nil else { return }
+        addCursorRect(visibleRect, cursor: .arrow)
+        guard editable else { return }
+        for c in columnWidths.indices {
+            let x = cellFrame(0, c).maxX
+            let rect = CGRect(x: x - 4, y: tableRect.minY, width: 8, height: tableRect.height)
+            if rect.intersects(visibleRect) { addCursorRect(rect.intersection(visibleRect), cursor: .resizeLeftRight) }
+        }
     }
 
-    /// ↔ on every column border; the regular arrow on the row-handle strip (left of the table) and the
-    /// column-handle strip (above it). Cells keep the text view's I-beam (they're text to click into).
-    func cursorRegions() -> [(CGRect, NSCursor)] {
-        guard layout != nil else { return [] }
-        var out: [(CGRect, NSCursor)] = columnWidths.indices.map { c in
-            let x = cellFrame(0, c).maxX
-            return (CGRect(x: x - 4, y: tableRect.minY, width: 8, height: tableRect.height), .resizeLeftRight)
+    // MARK: selection
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        // 点击链接或工具栏按钮时，AppKit 不一定转移键盘焦点。
+        outsideClick = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, let window = self.window, event.window === window else { return event }
+            let p = self.convert(event.locationInWindow, from: nil)
+            if !self.visibleRect.intersection(self.tableRect).contains(p) {
+                window.makeFirstResponder(self.overlay?.editor?.textView)
+            }
+            return event
         }
-        out.append((CGRect(x: 0, y: tableRect.minY, width: tableRect.minX - 4, height: tableRect.height), .arrow))
-        out.append((CGRect(x: tableRect.minX, y: 0, width: tableRect.width, height: tableRect.minY), .arrow))
-        return out
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        if let outsideClick { NSEvent.removeMonitor(outsideClick); self.outsideClick = nil }
+        clearSelection()
+        return true
+    }
+
+    private func clearSelection() {
+        if case .select = drag { drag = nil }
+        scrollTimer = nil
+        if selection != nil { selection = nil }
+    }
+
+    @objc func copy(_ sender: Any?) {
+        guard let selection, selection.characters?.length != 0 else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(layout.text(in: selection), forType: .string)
+    }
+
+    private func position(at p: CGPoint) -> TableLayout.Position? {
+        let x = min(max(p.x, cellFrame(0, 0).minX), cellFrame(0, columnWidths.count - 1).maxX - 0.5)
+        let y = min(max(p.y, cellFrame(0, 0).minY), cellFrame(layout.cells.count - 1, 0).maxY - 0.5)
+        guard let (r, c) = cell(at: CGPoint(x: x, y: y)) else { return nil }
+        let point = CGPoint(x: p.x - tableRect.minX, y: p.y - tableRect.minY)
+        return (r, c, layout.cells[r][c].index(at: point))
+    }
+
+    @objc private func continueScrolling(_ timer: Timer) {
+        if let event = timer.userInfo as? NSEvent { mouseDragged(with: event) }
+    }
+
+    private func extendSelection(from anchor: TableLayout.Position, with event: NSEvent) {
+        scrollTimer = nil
+        if scroller != nil, autoscroll(with: event) {
+            scrollTimer = Timer.scheduledTimer(timeInterval: 0.05, target: self, selector: #selector(continueScrolling),
+                                               userInfo: event, repeats: false)
+        }
+        if let head = position(at: convert(event.locationInWindow, from: nil)) {
+            selection = TableLayout.Selection(anchor, head)
+        }
     }
 
     // MARK: mouse
@@ -339,24 +406,39 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         if editing != nil, !(editorField?.frame.contains(p) ?? false) { endEditing(commit: true) }
-        if !event.modifierFlags.contains(.shift), let open = overlay?.editor?.onLinkClick, let target = link(at: p) {
-            open(target)
+        clearSelection()
+        if editable {
+            if let c = border(at: p) {
+                if event.clickCount == 2 { var g = grid!; g.setWidths(nil, unit: Double(TableLayout.widthUnit(theme))); commit(g); return }
+                drag = .resize(col: c, startX: p.x, widths: columnWidths, current: columnWidths[c])
+                return
+            }
+            if let r = rowBand(at: p), p.x < tableRect.minX { drag = .row(from: r, target: r); return }
+            if let c = colBand(at: p), p.y < tableRect.minY { drag = .col(from: c, target: c); return }
+        }
+        guard let tv = overlay?.editor?.textView, let anchor = position(at: p) else { return }
+        if tv.selectedRanges.count > 1 || tv.selectedRange().length > 0 {
+            tv.setSelectedRange(NSRange(location: tv.selectedRange().location, length: 0))
+        }
+        window?.makeFirstResponder(self)
+        let content = layout.cells[anchor.row][anchor.col].content
+        if !editable, event.clickCount == 2, content.length > 0 {
+            let word = content.doubleClick(at: min(anchor.index, content.length - 1))
+            selection = .init((anchor.row, anchor.col, word.location), (anchor.row, anchor.col, NSMaxRange(word)))
             return
         }
-        guard overlay?.editor?.textView.isEditable == true else { return }
-        if let c = border(at: p) {
-            if event.clickCount == 2 { var g = grid!; g.setWidths(nil, unit: Double(TableLayout.widthUnit(theme))); commit(g); return }
-            drag = .resize(col: c, startX: p.x, widths: columnWidths, current: columnWidths[c])
-            return
-        }
-        if let r = rowBand(at: p), p.x < tableRect.minX { drag = .row(from: r, target: r); return }
-        if let c = colBand(at: p), p.y < tableRect.minY { drag = .col(from: c, target: c); return }
-        if let (r, c) = cell(at: p) { beginEditing(row: r, col: c) }
+        let target = event.modifierFlags.contains(.shift) ? nil : link(at: p)
+        drag = .select(start: event.locationInWindow, anchor: anchor, link: target)
     }
 
     override func mouseDragged(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         switch drag {
+        case .select(let start, let anchor, _)?:
+            let point = event.locationInWindow
+            guard selection != nil || hypot(point.x - start.x, point.y - start.y) >= 3 else { return }
+            NSCursor.arrow.set()
+            extendSelection(from: anchor, with: event)
         case .resize(let col, let startX, let widths, _)?:
             NSCursor.resizeLeftRight.set()
             drag = .resize(col: col, startX: startX, widths: widths, current: max(TableLayout.minColumn(theme), widths[col] + p.x - startX))
@@ -378,6 +460,18 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
         defer { drag = nil; needsDisplay = true }
         var g = grid!
         switch drag {
+        case .select(_, let anchor, let target)?:
+            scrollTimer = nil
+            if selection != nil { return }
+            if let target, let open = overlay?.editor?.onLinkClick {
+                window?.makeFirstResponder(overlay?.editor?.textView)
+                open(target)
+            } else if editable {
+                beginEditing(row: anchor.row, col: anchor.col)
+            } else {
+                window?.makeFirstResponder(overlay?.editor?.textView)
+            }
+            return
         case .resize(let col, _, var widths, let current)?:
             guard abs(current - widths[col]) >= 1 else { return }
             widths[col] = current
@@ -409,6 +503,26 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
         if layout.needsHorizontalScroll, let ctx = NSGraphicsContext.current?.cgContext {
             layout.draw(at: tableRect.origin, theme: th, in: ctx, hidden: editing)
         }
+        if let selection {
+            // 选区叠在文字上方，用低透明度的强调色保持文字清楚。
+            th.accent.withAlphaComponent(0.2).setFill()
+            let r = selection.rows.lowerBound, c = selection.cols.lowerBound
+            let first = cellFrame(r, c)
+            if let range = selection.characters {
+                let cell = layout.cells[r][c]
+                for l in cell.lines {
+                    let part = NSIntersectionRange(range, l.range)
+                    guard part.length > 0 else { continue }
+                    let x0 = l.offset(part.location), x1 = l.offset(NSMaxRange(part))
+                    NSBezierPath(rect: CGRect(x: first.minX + cell.padding + l.x + min(x0, x1),
+                                              y: tableRect.minY + cell.contentTop + l.top,
+                                              width: abs(x1 - x0), height: l.bottom - l.top)).fill()
+                }
+            } else {
+                NSBezierPath(rect: first.union(cellFrame(selection.rows.upperBound, selection.cols.upperBound))).fill()
+            }
+        }
+        guard editable else { return }
         let ink = th.foreground.withAlphaComponent(th.contrast * 0.6)
         let accent = th.accent
         func grip(_ rect: CGRect, vertical: Bool) {
@@ -443,6 +557,7 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
             accent.setFill()
             NSBezierPath(rect: CGRect(x: x - 1, y: tableRect.minY, width: 2, height: tableRect.height)).fill()
             grip(colHandle(f), vertical: false)
+        case .select: break
         case nil:
             if let c = resizeCol {
                 accent.withAlphaComponent(0.6).setFill()
@@ -570,6 +685,13 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
         let g = grid!
         let m = NSMenu(title: L("Table"))
         m.autoenablesItems = false
+        if let selection, selection.characters?.length != 0, selection.rows.contains(r), selection.cols.contains(c) {
+            m.addItem(ClosureItem("拷贝") { [weak self] in self?.copy(nil) })
+        } else {
+            clearSelection()
+        }
+        guard editable else { return m.items.isEmpty ? nil : m }
+        if !m.items.isEmpty { m.addItem(.separator()) }
         func item(_ title: String, enabled: Bool = true, _ f: @escaping (inout TableGrid) -> Void) {
             let it = ClosureItem(L(title)) { [weak self] in
                 guard let self else { return }

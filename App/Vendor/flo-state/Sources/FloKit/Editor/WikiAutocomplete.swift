@@ -483,13 +483,6 @@ extension EditorFeatures {
         p.needsDisplay = true
     }
 
-    // MARK: pointer (link cursor)
-
-    func pointerOverLink(_ event: NSEvent) -> Bool {
-        guard editor.onLinkClick != nil else { return false }
-        let tv = editor.textView
-        return tv.linkHit(at: tv.convert(event.locationInWindow, from: nil)) != nil
-    }
 }
 
 extension EditorController {

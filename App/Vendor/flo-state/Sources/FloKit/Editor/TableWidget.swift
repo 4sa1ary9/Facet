@@ -14,6 +14,9 @@ final class TableLayout {
         var range: NSRange      // in the cell's attributed string
         var bottom: CGFloat = 0 // line box bottom relative to the content box top
         var top: CGFloat = 0    // line box top relative to the content box top
+
+        var base: Int { CTLineGetStringRange(line).location - range.location }
+        func offset(_ index: Int) -> CGFloat { CTLineGetOffsetForStringIndex(line, index + base, nil) }
     }
     struct Cell {
         var frame: CGRect       // border box relative to the table's top-left
@@ -23,6 +26,44 @@ final class TableLayout {
         var contentTop: CGFloat = 0   // content box top relative to the table
         var header: Bool
         var alignment: ParsedTable.Alignment?
+
+        func index(at point: CGPoint) -> Int {
+            let y = point.y - contentTop
+            guard y >= 0 else { return 0 }
+            guard let l = lines.first(where: { y < $0.bottom }) else { return content.length }
+            let x = point.x - frame.minX - padding - l.x
+            let i = CTLineGetStringIndexForPosition(l.line, CGPoint(x: x, y: 0))
+            return i == kCFNotFound ? l.range.location : min(NSMaxRange(l.range), max(l.range.location, i - l.base))
+        }
+
+        func plainText(in range: NSRange?) -> String {
+            var result = ""
+            content.enumerateAttribute(copyKey, in: range ?? NSRange(location: 0, length: content.length)) { value, span, _ in
+                if let text = value as? String { result += String(repeating: text, count: span.length) }
+                else { result += (content.string as NSString).substring(with: span) }
+            }
+            return result
+        }
+    }
+
+    typealias Position = (row: Int, col: Int, index: Int)
+
+    struct Selection {
+        let rows, cols: ClosedRange<Int>
+        let characters: NSRange?
+
+        init(_ a: Position, _ b: Position) {
+            rows = min(a.row, b.row)...max(a.row, b.row)
+            cols = min(a.col, b.col)...max(a.col, b.col)
+            characters = a.row == b.row && a.col == b.col
+                ? NSRange(location: min(a.index, b.index), length: abs(a.index - b.index)) : nil
+        }
+    }
+
+    func text(in selection: Selection) -> String {
+        selection.rows.map { r in
+            selection.cols.map { cells[r][$0].plainText(in: selection.characters) }.joined(separator: "\t")
+        }.joined(separator: "\n")
     }
 
     let table: ParsedTable
@@ -58,6 +99,7 @@ final class TableLayout {
 
     static let mathKey = NSAttributedString.Key("flo.table.math")
     static let imageKey = NSAttributedString.Key("flo.table.image")
+    static let copyKey = NSAttributedString.Key("flo.table.copy")
     static let advanceKey = NSAttributedString.Key(kCTRunDelegateAttributeName as String)
 
     final class Picture: NSObject {
@@ -81,7 +123,7 @@ final class TableLayout {
 
     static func spacer(_ width: CGFloat, font: NSFont) -> NSAttributedString {
         return NSAttributedString(string: "\u{FFFC}", attributes: [.font: font, advanceKey: advance(width),
-                                                                   codeFontKey: true, .foregroundColor: NSColor.clear])
+                                                                   codeFontKey: true, copyKey: "", .foregroundColor: NSColor.clear])
     }
 
     struct Ctx { var weight: Int; var italic = false; var strike = false; var underline = false; var color: NSColor; var code = false
@@ -123,7 +165,8 @@ final class TableLayout {
                         continue
                     }
                     append("\u{FFFC}", c)
-                    out.addAttributes([mathKey: math, advanceKey: advance(math.width)], range: NSRange(location: out.length - 1, length: 1))
+                    out.addAttributes([mathKey: math, advanceKey: advance(math.width), copyKey: "$\(formula)$"],
+                                      range: NSRange(location: out.length - 1, length: 1))
                 case .image(let target, let wiki, let width, let alt):
                     var link = c
                     if wiki { link.wiki = target } else { link.href = target }
@@ -133,7 +176,8 @@ final class TableLayout {
                         continue
                     }
                     append("\u{FFFC}", link)
-                    out.addAttribute(imageKey, value: Picture(image, width: width), range: NSRange(location: out.length - 1, length: 1))
+                    out.addAttributes([imageKey: Picture(image, width: width), copyKey: alt],
+                                      range: NSRange(location: out.length - 1, length: 1))
                 case .element(let tag, let cls, let href, let wiki, let kids):
                     var k = c
                     switch tag {
@@ -362,7 +406,7 @@ final class TableLayout {
             if hard.length == 0 {
                 let box = lineBox(s, hard, lh: lh, strut: strut)
                 y += (box.above + box.below + 0.001).rounded(.down)  // WebKit line boxes are whole pixels here
-                out.append(Line(line: CTLineCreateWithAttributedString(NSAttributedString(string: "")), x: 0, baseline: y - box.below, range: hard, bottom: y))
+                out.append(Line(line: CTLineCreateWithAttributedString(NSAttributedString(string: "")), x: 0, baseline: y - box.below, range: hard, bottom: y, top: y - box.above - box.below))
                 continue
             }
             let sub = s.attributedSubstring(from: hard)
@@ -427,8 +471,8 @@ final class TableLayout {
         // x of a string index: lines from the typesetter index the whole cell string, so
         // map through the line's own string range (subtracting the line start put every
         // pill after a cell's first line at the wrong place)
-        let base = CTLineGetStringRange(l.line).location - l.range.location
-        func offset(_ i: Int) -> CGFloat { CTLineGetOffsetForStringIndex(l.line, i + base, nil) }
+        let base = l.base
+        let offset = l.offset
         // inline code pills behind the glyphs
         s.enumerateAttribute(Self.codeFontKey, in: l.range) { v, r, _ in
             guard v != nil, let f = s.attribute(.font, at: r.location, effectiveRange: nil) as? NSFont else { return }

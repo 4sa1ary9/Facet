@@ -19,8 +19,9 @@ package final class ProcessingRun: Sendable {
     func execute(_ command: AgentCommand, executable: URL, in workspace: URL, consume: (Data) throws -> Void) throws {
         let input = Pipe(), output = Pipe()
         let writer = input.fileHandleForWriting
-        guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else { throw FacetError("准备启动 \(command.name) 时出错，请稍后重新投递。") }
+        guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else { throw FacetError("准备启动 \(command.name) 时出错，请稍后重试。") }
         var env = ProcessInfo.processInfo.environment
+        env.merge(command.environment) { existing, _ in existing }
         env["PATH"] = (env["PATH"] ?? "") + ":" + executable.deletingLastPathComponent().path + ":/opt/homebrew/bin:/usr/local/bin"
         let stderr = try FileHandle(forWritingTo: URL(fileURLWithPath: "/dev/null"))
         let pid = try process.withLock { [env] state in
@@ -68,10 +69,10 @@ package final class ProcessingRun: Sendable {
         }
         if cancelled { throw CancellationError() }
         if process.withLock({ $0.timedOut }) {
-            throw FacetError("\(command.name) 处理超时（超过 \(Self.timeoutMinutes) 分钟），请核对是否已有部分生成内容后再重新投递。")
+            throw FacetError("\(command.name) 处理超时（超过 \(Self.timeoutMinutes) 分钟），请核对是否已有部分生成内容后重试。")
         }
-        guard status == 0 else { throw FacetError("\(command.name) 异常退出（退出码 \(status)），请检查登录状态与网络后重新投递。") }
-        guard !inputFailed.withLock({ $0 }) else { throw FacetError("无法向 \(command.name) 传递记录内容，请稍后重新投递。") }
+        guard status == 0 else { throw FacetError("\(command.name) 异常退出（退出码 \(status)），请检查登录状态与网络后重试。") }
+        guard !inputFailed.withLock({ $0 }) else { throw FacetError("无法向 \(command.name) 传递记录内容，请稍后重试。") }
     }
 
     private static func spawnAgent(
@@ -80,7 +81,7 @@ package final class ProcessingRun: Sendable {
     ) throws -> pid_t {
         func check(_ status: Int32) throws {
             guard status == 0 else {
-                throw FacetError("无法启动 Agent（\(executable)：\(String(cString: strerror(status)))），请检查安装路径和权限后重新投递。")
+                throw FacetError("无法启动 Agent（\(executable)：\(String(cString: strerror(status)))），请检查安装路径和权限后重试。")
             }
         }
 
@@ -127,7 +128,7 @@ package final class ProcessingRun: Sendable {
     private static func waitForAgent(_ pid: pid_t) throws -> Int32 {
         var status: Int32 = 0
         while waitpid(pid, &status, 0) == -1 {
-            if errno != EINTR { throw FacetError("等待 Agent 结束时出错，请核对后再重新投递。") }
+            if errno != EINTR { throw FacetError("等待 Agent 结束时出错，请核对后重试。") }
         }
         let signal = status & 0x7f
         return signal == 0 ? (status >> 8) & 0xff : 128 + signal
@@ -141,7 +142,7 @@ package final class ProcessingRun: Sendable {
             if count == 0 { break }
             if count == -1 {
                 if errno == EINTR { continue }
-                throw FacetError("读取 Agent 输出时出错，请核对后再重新投递。")
+                throw FacetError("读取 Agent 输出时出错，请核对后重试。")
             }
             var start = 0
             while let end = bytes[start..<count].firstIndex(of: 10) {

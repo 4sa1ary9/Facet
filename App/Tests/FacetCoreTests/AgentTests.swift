@@ -24,7 +24,18 @@ struct AgentTests {
             #expect(args.contains(flag[agent]! + " fixture"))
             #expect(args.contains("--model test"))
             #expect(!args.contains("skip-permissions"))
-            if agent == .agy {
+            let calls = args.split(separator: "\n")
+            #expect(calls.count == 2)
+            switch agent {
+            case .claude:
+                #expect(calls.allSatisfy { $0.contains(#"--settings {"disableAllHooks":true}"#) })
+            case .codex:
+                #expect(calls.allSatisfy { $0.hasPrefix("--disable hooks exec --json ") })
+                #expect(calls.last?.hasSuffix(" resume fixture -") == true)
+            case .opencode:
+                let config = try String(contentsOf: workspace.file("opencode-config"), encoding: .utf8)
+                #expect(config == (ProcessInfo.processInfo.environment["OPENCODE_CONFIG_CONTENT"] ?? #"{"plugins":["-vibe-island"]}"#))
+            case .agy:
                 #expect(args.contains("--input-format stream-json --output-format stream-json --sandbox --mode plan"))
                 let data = try Data(contentsOf: workspace.file("agy-input"))
                 let event = try JSONSerialization.jsonObject(with: data) as? [String: Any]

@@ -147,12 +147,22 @@ struct PaperComparison: View {
     }
 }
 
+private final class ReadingPDFView: PDFView {
+    override func setCursorFor(_ area: PDFAreaOfInterest) {
+        if area.isSubset(of: [.pageArea, .textArea]) {
+            NSCursor.arrow.set()
+        } else {
+            super.setCursorFor(area)
+        }
+    }
+}
+
 struct PaperPDF: NSViewRepresentable {
     let document: PDFDocument
     let tab: WorkspaceDocument
 
     func makeNSView(context: Context) -> PDFView {
-        let view = PDFView()
+        let view = ReadingPDFView()
         tab.pdfView = view
         view.displayMode = .singlePageContinuous
         view.autoScales = true

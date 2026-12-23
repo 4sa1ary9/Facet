@@ -416,6 +416,11 @@ private func inlineLinkEnd(_ cx: MDInlineContext, _ next: Int, _ start: Int) -> 
             }
             let content = cx.takeContent(i)
             let link = mdFinishLink(cx, content, part.type == .linkStart ? MDType.Link : MDType.Image, part.from, start + 1)
+            // 只有 ] 后的目标地址才能构成链接，标签中的裸 URL 仍独立渲染。
+            if part.type == .linkStart, !link.children.contains(where: { $0.type == MDType.URL && $0.from > start }) {
+                for child in content { cx.parts.append(.elt(child)) }
+                return start + 1
+            }
             cx.parts.append(.elt(link))
             if part.type == .linkStart {
                 for j in 0..<i {
@@ -454,7 +459,7 @@ func mdFinishLink(_ cx: MDInlineContext, _ contentIn: [MDElt], _ type: Int, _ st
             if let t = title.elt { content.append(t) }
             content.append(MDElt(MDType.LinkMark, pos, endPos))
         }
-    } else if next == 91 {
+    } else if type == MDType.Image && next == 91 {
         if let label = mdParseLinkLabel(text, startPos - cx.offset, cx.offset, false).elt {
             content.append(label)
             endPos = label.to

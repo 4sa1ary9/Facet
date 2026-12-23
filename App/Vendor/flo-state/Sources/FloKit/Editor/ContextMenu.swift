@@ -102,9 +102,8 @@ extension EditorFeatures {
         var href: String? = nil
         st.tree.iterate(from: pos, to: pos, enter: { n, _ in
             guard n.name == "Link" else { return true }
-            for c in n.children where c.name == "URL" {
+            if let c = n.children.last(where: { $0.name == "URL" }) {
                 href = LinkPaths.normalizeMarkdownDestination(st.doc.slice(c.from, c.to))
-                break
             }
             return false
         })

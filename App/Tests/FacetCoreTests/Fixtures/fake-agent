@@ -3,6 +3,8 @@ set -eu
 prompt=$(cat)
 printf '%s' "$*" | tr '\n' ' ' >> calls
 printf '\n' >> calls
+if [ "$1" = --disable ] && [ "$2" = hooks ]; then shift 2; fi
+if [ "$1" = run ]; then printf '%s' "$OPENCODE_CONFIG_CONTENT" > opencode-config; fi
 case "$prompt" in
     *检查回复排版*)
         printf '%s\n' '{"type":"result","subtype":"success","session_id":"fixture","is_error":false,"result":"# 摘要\n\n- 第一项\n- 第二项\n\n~~~swift\nlet x = 1\n~~~\n\n请看[[@llm/wiki/模型 A]]"}'

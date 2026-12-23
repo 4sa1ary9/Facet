@@ -184,7 +184,7 @@ public enum CellMarkdown {
 
         func link(_ n: SyntaxNode) -> [CellInline] {
             var kids = children(n, hidden: CellMarkdown.linkHidden)
-            let href = n.children.first { $0.name == "URL" }.map { ParsedTable.jsTrim(slice($0.from, $0.to)) }
+            let href = n.children.last { $0.name == "URL" }.map { ParsedTable.jsTrim(slice($0.from, $0.to)) }
             if kids.isEmpty, let h = href { push(&kids, .text(h)) }
             return el(.span, kids, cls: "cm-rendered-link", href: href)
         }

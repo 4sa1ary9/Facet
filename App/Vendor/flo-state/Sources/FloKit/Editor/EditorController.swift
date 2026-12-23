@@ -76,6 +76,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         layoutColumn()
         if let anchor { restoreScrollAnchor(anchor) }
         refreshViewport()
+        textView.refreshCursor()
     }
 
     @MainActor package func commitTableCell() {
@@ -551,6 +552,10 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         if force { planCache.invalidated = true }
         let upd = planCache.update(state)
         let newPlan = upd.plan
+        if force || upd.change != nil || !state.selection.main.empty,
+           let table = textView.window?.firstResponder as? TableOverlayView, table.isDescendant(of: textView) {
+            textView.window?.makeFirstResponder(textView)
+        }
         if upd.change != nil || force || foldSections.isEmpty && state.doc.lines > 1 {
             updateFoldsForDocChange(upd.change)
         }
@@ -914,21 +919,44 @@ public final class FloTextView: NSTextView {
         }
     }
 
+    public override var isEditable: Bool {
+        didSet { if isEditable != oldValue { refreshCursor() } }
+    }
+
+    fileprivate func refreshCursor() {
+        guard let window else { return }
+        window.invalidateCursorRects(for: self)
+        let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        if window.isKeyWindow, visibleRect.contains(p), hitTest(convert(p, to: superview)) === self {
+            cursor(at: p).set()
+        }
+    }
+
+    private func cursor(at point: NSPoint? = nil) -> NSCursor {
+        guard let c = controller else { return .arrow }
+        if let p = point {
+            if chromeRect.contains(p) { return .arrow }
+            if c.imageOverlay.handleContains(p) { return ImageResizeOverlay.diagonalCursor }
+            if chevronLine(at: p) != nil || c.imageFileURL(at: p)?.pathExtension.lowercased() == "pdf" ||
+                (c.onLinkClick != nil && (linkHit(at: p) != nil || c.htmlBlockLink(at: p) != nil)) ||
+                (isEditable && c.checkbox(at: p) != nil) {
+                return .pointingHand
+            }
+        }
+        return isEditable && c.planCache.mode == .source ? .iBeam : .arrow
+    }
+
     public override func resetCursorRects() {
         let chrome = chromeRect
-        if chrome.isEmpty { super.resetCursorRects(); return }
         let vr = visibleRect
-        let below = NSRect(x: vr.minX, y: chrome.maxY, width: vr.width, height: max(0, vr.maxY - chrome.maxY))
-        addCursorRect(below, cursor: .iBeam)
-        addCursorRect(chrome, cursor: .arrow)
+        let top = chrome.isEmpty ? vr.minY : chrome.maxY
+        addCursorRect(NSRect(x: vr.minX, y: top, width: vr.width, height: max(0, vr.maxY - top)), cursor: cursor())
+        if !chrome.isEmpty { addCursorRect(chrome, cursor: .arrow) }
     }
 
     public override func cursorUpdate(with event: NSEvent) {
-        if chromeRect.contains(convert(event.locationInWindow, from: nil)) { NSCursor.arrow.set() }
-        else if let c = controller, c.imageOverlay.handleContains(convert(event.locationInWindow, from: nil)) { ImageResizeOverlay.diagonalCursor.set() }
-        else if let c = controller, c.features.pointerOverLink(event) { NSCursor.pointingHand.set() }
-        else if let c = controller, c.pdfQuickLookURL(at: convert(event.locationInWindow, from: nil)) != nil { NSCursor.pointingHand.set() }
-        else { super.cursorUpdate(with: event) }
+        let p = convert(event.locationInWindow, from: nil)
+        if hitTest(convert(p, to: superview)) === self { cursor(at: p).set() }
     }
 
     /// Unshifted base characters by virtual key code (US layout), for CM's
@@ -1029,22 +1057,20 @@ public final class FloTextView: NSTextView {
     }
 
     public override func mouseMoved(with event: NSEvent) {
-        // on an image's resize handle: keep the resize cursor (super would reset the I-beam every move)
-        if let c = controller, c.imageOverlay.handleContains(convert(event.locationInWindow, from: nil)) {
-            ImageResizeOverlay.diagonalCursor.set()
-            return
-        }
-        super.mouseMoved(with: event)
-        if chromeRect.contains(convert(event.locationInWindow, from: nil)) { NSCursor.arrow.set(); return }
-        if let c = controller, c.features.pointerOverLink(event) { NSCursor.pointingHand.set() }
-        if let c = controller, c.pdfQuickLookURL(at: convert(event.locationInWindow, from: nil)) != nil { NSCursor.pointingHand.set(); return }
         guard let c = controller else { return }
         let p = convert(event.locationInWindow, from: nil)
+        if c.imageOverlay.handleContains(p) { cursor(at: p).set(); return }
+        guard hitTest(convert(p, to: superview)) === self else {
+            c.hoverLine = nil
+            c.hoverChevron = false
+            if c.imageOverlay.hit != nil { c.imageOverlay.show(nil) }
+            return
+        }
+        cursor(at: p).set()
         let i = characterIndexForInsertion(at: NSPoint(x: textContainerOrigin.x + c.applier.gutter + 1, y: p.y))
         let line = i == NSNotFound ? nil : c.state.doc.lineAt(i).number
         c.hoverLine = line.flatMap { c.foldSections[$0] != nil ? $0 : nil }
         c.hoverChevron = chevronLine(at: p) != nil
-        if c.hoverChevron { NSCursor.pointingHand.set() }
         let img = c.image(at: p, slop: ImageResizeOverlay.handle)
         if img != c.imageOverlay.hit { c.imageOverlay.show(img) }
     }
@@ -1059,7 +1085,7 @@ public final class FloTextView: NSTextView {
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
         for t in trackingAreas where t.owner === self && t.userInfo?["flo"] != nil { removeTrackingArea(t) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
                                        owner: self, userInfo: ["flo": true]))
     }
 
@@ -1152,11 +1178,14 @@ public final class FloTextView: NSTextView {
         RunLoop.current.add(pump, forMode: .eventTracking)
         defer { pump.invalidate() }
         super.mouseDown(with: event)
+        refreshCursor()
         if selectedRange().length > 0 { controller?.onMouseSelection?() }
     }
 
     private func pumpScrollDuringDrag() {
         guard let w = window, let sv = enclosingScrollView else { return }
+        // NSTextView 在内部拖选循环中会自行重设光标。
+        if NSCursor.current == .iBeam, cursor() == .arrow { NSCursor.arrow.set() }
         var scrolled = false
         while let e = NSApp.nextEvent(matching: .scrollWheel, until: .distantPast, inMode: .eventTracking, dequeue: true) {
             sv.scrollWheel(with: e)

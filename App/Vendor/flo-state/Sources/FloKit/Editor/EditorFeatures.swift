@@ -67,6 +67,7 @@ public final class EditorFeatures {
     public internal(set) var searchQuery = FindQuery(search: "")
     /// CM `searchState.panel`: gates the match highlighter.
     public internal(set) var searchPanelOpen = false
+    public var onFindVisibilityChanged: ((Bool) -> Void)?
     /// Mirror of the overlay's query for the overview (`useEditorSearchStore.query`).
     var storeQuery = ""
     /// The find bar's "Headings only" toggle; remembered across launches.

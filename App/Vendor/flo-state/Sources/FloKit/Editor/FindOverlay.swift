@@ -293,7 +293,9 @@ final class FindField: NSTextField {
 /// query/replace/row state persists across close/open like the React state.
 public final class FindOverlayView: NSView, NSTextFieldDelegate {
     public private(set) weak var editor: EditorController?
-    public private(set) var isOpen = false
+    public private(set) var isOpen = false {
+        didSet { editor?.features.onFindVisibilityChanged?(isOpen) }
+    }
     public private(set) var query = ""
     public private(set) var replaceText = ""
     public private(set) var showReplace = false

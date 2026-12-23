@@ -103,7 +103,7 @@ Facet 功能齐全，但日常使用有三类阻力：
 
 验收：完成一项后点撤销，待办、用时和到期日全部恢复，重启后仍正确，跨月撤销同样有效。另一台设备同一毫秒的事件不受影响。编辑后立即关标签页，不弹窗且内容已保存。外部改过的文件不会被覆盖。
 
-涉及：`WorkspaceLog`、`TodayModel`、`BrowserModel`、`WorkspaceView`、`SettingsView`。日志格式写入 [AGENT_LEARNING](AGENT_LEARNING.md)。
+涉及：`WorkspaceLog`、`TodayModel`、`BrowserModel`、`WorkspaceView`、`SettingsView`。日志规则见 [AGENTS.md](../AGENTS.md) §8。
 
 ### 批次四：控制台与专注复习
 

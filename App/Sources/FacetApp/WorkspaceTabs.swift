@@ -60,7 +60,8 @@ extension WorkspaceView {
             }
         }
         // 左右常驻工具占 372 点，另为合并分屏和保存各留一个按钮位，避免编辑时标签跳动。
-        .frame(width: max(100, model.windowWidth - 372 - 2 * 34), height: 32)
+        // 工具栏给的宽度比窗口慢一步，写死宽度会在窗口大幅缩放后盖住两侧图标，所以允许压缩。
+        .frame(minWidth: 100, maxWidth: max(100, model.windowWidth - 372 - 2 * 34), minHeight: 32, maxHeight: 32)
         .background(tabAnchor)
         .coordinateSpace(name: "tabs")
     }

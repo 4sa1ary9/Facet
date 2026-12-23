@@ -81,7 +81,9 @@ struct ReadingSection: View {
             }
             if !tasks.isEmpty || marks > 0, let study = model.learning {
                 let rows = VStack(alignment: .leading, spacing: 10) {
-                    StudyGroups(items: tasks, study: study, browser: browser) { StudyRow(task: $0, model: model, browser: browser) }
+                    StudyGroups(items: tasks, study: study, browser: browser, dividerInset: 0) {
+                        StudyRow(task: $0, model: model, browser: browser)
+                    }
                     if marks > 0 { StudyGroupCard { highlightRow(marks, minutes: markMinutes) } }
                 }
                 if model.handwritten.isEmpty { rows }
@@ -99,9 +101,11 @@ struct ReadingSection: View {
 
     private func highlightRow(_ count: Int, minutes: Int) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: "highlighter").frame(width: 18).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 3) {
-                Text("划线复习").fontWeight(.medium)
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Image(systemName: "highlighter").foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text("划线复习").fontWeight(.medium)
+                }
                 Text("\(count) 条 · 约 \(minutes) 分钟").interfaceFont(.callout).foregroundStyle(.secondary)
             }
             Spacer()

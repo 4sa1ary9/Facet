@@ -218,17 +218,9 @@ struct StudyRow: View {
         let advice = point?.advice
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
-                if point?.due == nil {
-                    Button("完成", systemImage: "circle") {
-                        if scheduled { model.complete(task, browser: browser) }
-                        else { model.presentMaterial(task.path, browser: browser, finish: true, pointID: point?.id) }
-                    }.labelStyle(.iconOnly).interfaceFont(.title3).frame(width: 18).pointerStyle(.link)
-                        .help("标记为已完成")
-                } else {
-                    Image(systemName: "arrow.clockwise").interfaceFont(.title3).frame(width: 18).foregroundStyle(.secondary)
-                }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        if let plan = model.plan { StageIcon(stage: task.stage(in: plan)) }
                         Button(action: open) { Text(verbatim: paper?.shortTitle ?? title) }
                             .buttonStyle(.plain).foregroundStyle(.primary).pointerStyle(.link).fontWeight(.medium).lineLimit(2)
                             .multilineTextAlignment(.leading).accessibilityLabel(title)
@@ -292,9 +284,10 @@ struct StudyRow: View {
                         }
                     }
                 }
-            }.padding(.leading, 30)
+            }
         }.padding(.vertical, 5).buttonStyle(.borderless)
-        .modifier(StudyRowBackground(selected: false))
+        // 悬停底色向两侧各留 6 pt，内容仍与分隔线对齐。
+        .padding(.horizontal, 6).modifier(StudyRowBackground(selected: false)).padding(.horizontal, -6)
         .onChange(of: browser.revision) { if answer != nil { refreshPreview() } }
         .contextMenu { actions }
     }

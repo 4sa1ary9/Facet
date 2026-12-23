@@ -57,11 +57,28 @@ struct StageTag: View {
     }
 }
 
+// 只标明状态，不可点击，半圆与侧栏的「学习中」一致。读屏由同行的 StageTag 说明。
+struct StageIcon: View {
+    let stage: StudyTask.Stage
+
+    var body: some View {
+        let name = switch stage {
+        case .fresh: "circle"
+        case .ongoing: "circle.lefthalf.filled"
+        case .review: "arrow.clockwise"
+        }
+        // 各图标宽度不同，统一占一个圆的宽度，标题才能对齐。
+        Image(systemName: "circle").hidden().overlay { Image(systemName: name) }
+            .foregroundStyle(.secondary).accessibilityHidden(true)
+    }
+}
+
 // 同一领域和已关联的条目放在一起，组内依次为复习、续读和新内容。
 struct StudyGroups<Row: View>: View {
     let items: [StudyTask]
     let study: Learning
     let browser: BrowserModel
+    var dividerInset: CGFloat = 30
     @ViewBuilder let row: (StudyTask) -> Row
 
     private var groups: [[StudyTask]] {
@@ -82,7 +99,7 @@ struct StudyGroups<Row: View>: View {
         ForEach(groups, id: \.first?.id) { group in
             StudyGroupCard {
                 ForEach(group) { item in
-                    if item.id != group.first?.id { Divider().padding(.leading, 30) }
+                    if item.id != group.first?.id { Divider().padding(.leading, dividerInset) }
                     row(item)
                 }
             }

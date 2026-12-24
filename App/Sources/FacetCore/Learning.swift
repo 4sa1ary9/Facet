@@ -188,7 +188,8 @@ package struct Learning: Sendable {
             case .candidate:
                 points[id]?.suggestion = event
             case .remove:
-                if points[id]?.task?.type == .backlog { points[id]?.task = nil }
+                // 往日没完成的待办也能移出，当天的待办只能先退回候选区。
+                if let task = points[id]?.task, task.type == .backlog || localDay(task.at) < date { points[id]?.task = nil }
                 points[id]?.suggestion = nil
             case .dismiss, .ignore:
                 points[id]?.suggestion = nil

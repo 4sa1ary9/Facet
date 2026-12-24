@@ -395,6 +395,30 @@ struct LearningTests {
         }
     }
 
+    @Test func unfinishedTasksStayListedUntilRemoved() throws {
+        try withWorkspace { root, db in
+            for name in ["甲", "乙"] {
+                try Data("# \(name)\n正文".utf8).write(to: root.appendingPathComponent("llm/wiki/\(name).md"))
+            }
+            let index = try Index(workspace: root, databaseURL: db)
+            func study(_ date: Date) throws -> Learning { try Learning(index, at: date, preview: false) }
+            let carried = "llm:wiki/甲.md", suggested = "llm:wiki/乙.md"
+            try study(start).addToToday(carried, at: start)
+            #expect(throws: FacetError.self) { try study(start + 1).removeCandidate(carried, at: start + 1) }
+            let next = start + 86400
+            try index.workspace.appendLog([PointEvent(type: .candidate, at: next, id: suggested, minutes: 5, reason: "新推荐")])
+            let current = try study(next + 1)
+            #expect(current.mainCandidates.map(\.id) == [carried, suggested])
+            #expect(current.mainCandidates.first?.unfinished == true)
+            try current.removeCandidate(carried, at: next + 2)
+            #expect(try study(next + 3).candidates.map(\.id) == [suggested])
+            // 其他设备迟到的移出记录不影响当天重新加入的待办。
+            try study(next + 4).addToToday(carried, at: next + 4)
+            try index.workspace.appendLog([PointEvent(type: .remove, at: next + 5, id: carried)])
+            #expect(try study(next + 6).selected.map(\.id) == [carried])
+        }
+    }
+
     @Test func budgetAndCarry() throws {
         try withWorkspace { root, db in
             for i in 0..<8 {

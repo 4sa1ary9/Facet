@@ -20,7 +20,7 @@ package struct StudyTask: Identifiable, Sendable {
     package var unfinished: Bool {
         article?.action == .today || article?.action == .unread || point?.task?.type == .today
     }
-    package var removable: Bool { article == nil && point?.task?.type == .backlog && point?.due == nil }
+    package var removable: Bool { article == nil && point?.task != nil && point?.due == nil }
     fileprivate var suggestedAt: Date? { article?.suggested == true ? article?.at : point?.suggestion?.at }
     private var rank: Int { article?.rank ?? point?.suggestion?.rank ?? .max }
     fileprivate static func priority(_ lhs: Self, _ rhs: Self) -> Bool {
@@ -55,10 +55,14 @@ extension Learning {
     }
 
     package var mainCandidates: [StudyTask] {
-        let suggestions = candidates.filter { $0.suggestion != nil }
-        if !suggestions.isEmpty { return suggestions.sorted(by: StudyTask.priority) }
         let foldReviews = candidates.count(where: { $0.point?.due != nil }) > 5
-        return candidates.filter { $0.recommended && (!foldReviews || $0.point?.due == nil) }
+        let options = candidates.filter { $0.suggestion == nil && (!foldReviews || $0.point?.due == nil) }
+        let suggestions = candidates.filter { $0.suggestion != nil }.sorted(by: StudyTask.priority)
+        // 没完成的待办由用户选定，Agent 没选中也留在主列表，当天忽略的除外。
+        return options.filter { item in
+            if item.point?.ignored == true || item.article?.ignored(on: day) == true { return false }
+            return item.unfinished || item.article?.action == .progress || (suggestions.isEmpty && item.recommended)
+        } + suggestions
     }
 
     // 遗留条目可能占满预算。两块都要给出可选的新知识，Agent 才能决定延续还是换新。

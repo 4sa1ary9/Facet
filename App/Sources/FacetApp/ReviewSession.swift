@@ -12,20 +12,79 @@ struct ReviewSession {
 
     let day: String
     let queue: [StudyPoint]
+    let marks: [Highlight]
     let addedAt: Date?
-    var marks = [Highlight]()
-    var daily = false
-    var pause: (position: Int, at: Date)?
+    let daily: Bool
+    private var pause: (position: Int, at: Date)?
+    private(set) var position = 0
+    private(set) var answer: StudyAnswer.Excerpt?
+    private(set) var scores = [Score]()
     var count: Int { queue.count + marks.count }
     var mark: Highlight? { marks.indices.contains(position) ? marks[position] : nil }
-    var position = 0
-    var answer: StudyAnswer.Excerpt?
-    var scores = [Score]()
     var current: StudyPoint? { position < queue.count ? queue[position] : nil }
+
+    init(day: String, queue: [StudyPoint], addedAt: Date?) {
+        self.day = day
+        self.queue = queue
+        self.addedAt = addedAt
+        marks = []
+        daily = false
+    }
+
+    init(day: String, marks: [Highlight], daily: Bool) {
+        self.day = day
+        self.marks = marks
+        self.daily = daily
+        queue = []
+        addedAt = nil
+    }
+
+    mutating func reveal(_ answer: StudyAnswer.Excerpt) {
+        self.answer = answer
+    }
+
+    mutating func score(_ grade: Learning.Grade, at: Date, due: String) {
+        scores.append(.init(position: position, at: at, grade: grade, due: due))
+        advance()
+    }
+
+    mutating func pause(at: Date) {
+        pause = (position, at)
+        advance()
+    }
 
     mutating func advance() {
         answer = nil
         position += 1
+    }
+
+    mutating func skipInvalid(in learning: Learning) -> Bool {
+        let start = position
+        while let current, !learning.containsReview(current) { advance() }
+        if daily && learning.remainingHighlights == 0 {
+            position = count
+            return false
+        }
+        while let mark, !learning.containsReview(mark) { advance() }
+        return position != start
+    }
+
+    // 撤销的操作不在本次会话中时返回 nil。撤销加入待办会让会话一起结束，session 为空。
+    func restored(afterUndo at: Date) -> (session: Self?, reveal: Bool)? {
+        var session = self
+        if let score = scores.last, score.at == at {
+            session.scores.removeLast()
+            session.position = score.position
+            session.answer = nil
+            return (session, true)
+        }
+        if let pause, pause.at == at {
+            session.position = pause.position
+            session.pause = nil
+            return (session, false)
+        }
+        if addedAt == at { return (nil, false) }
+        return nil
     }
 }
 
@@ -64,7 +123,7 @@ extension TodayModel {
         guard let learning else { return }
         let marks = learning.highlightQueue(selection?.compactMap { learning.marks[$0.id] })
         guard !marks.isEmpty else { browser.message = "当前没有可复习的划线。"; return }
-        review = ReviewSession(day: learning.day, queue: [], addedAt: nil, marks: marks, daily: selection == nil)
+        review = ReviewSession(day: learning.day, marks: marks, daily: selection == nil)
     }
 
     func startReview(_ browser: BrowserModel, continuing: Bool = false) {
@@ -105,13 +164,7 @@ extension TodayModel {
             browser.message = studyError ?? "学习记录暂不可用，本次复习已结束。"
             return
         }
-        while let point = review?.current, !learning.containsReview(point) { review?.advance() }
-        if session.daily && learning.remainingHighlights == 0 {
-            review?.position = session.count
-            return
-        }
-        while let item = review?.mark, !learning.containsReview(item) { review?.advance() }
-        if review?.position != session.position {
+        if review?.skipInvalid(in: learning) == true {
             browser.message = session.marks.isEmpty ? "复习任务已变化，已跳过失效的知识点。" : "复习任务已变化，已跳过失效的划线。"
         }
     }
@@ -122,7 +175,7 @@ extension TodayModel {
         guard review?.current?.id == point.id else { return }
         do {
             try index.checkReviewSource(point)
-            review?.answer = try index.excerpt(StudyTask(point: point), readingLine: nil)
+            try review?.reveal(index.excerpt(StudyTask(point: point), readingLine: nil))
         } catch { skipReview(point, error: error, browser: browser) }
     }
 
@@ -154,30 +207,17 @@ extension TodayModel {
             else { try study.editHighlight(mark.id, paused: true) }
         }
         if error == nil, let at = lastStudy?.at, let next = learning?.marks[mark.id] {
-            if let grade {
-                review?.scores.append(.init(position: session.position, at: at, grade: grade, due: next.due))
-            } else {
-                review?.pause = (session.position, at)
-            }
-            review?.advance()
+            if let grade { review?.score(grade, at: at, due: next.due) }
+            else { review?.pause(at: at) }
         }
         checkReview(browser)
     }
 
     func restoreReview(afterUndo at: Date, browser: BrowserModel) {
-        if let score = review?.scores.last, score.at == at {
-            review?.scores.removeLast()
-            review?.position = score.position
-            review?.answer = nil
-            checkReview(browser)
-            revealReview(browser)
-        } else if let pause = review?.pause, pause.at == at {
-            review?.position = pause.position
-            review?.pause = nil
-            checkReview(browser)
-        } else if review?.addedAt == at {
-            review = nil
-        }
+        guard let restored = review?.restored(afterUndo: at) else { return }
+        review = restored.session
+        checkReview(browser)
+        if restored.reveal { revealReview(browser) }
     }
 
     func openReviewPoint(_ point: StudyPoint, browser: BrowserModel) {
@@ -191,7 +231,7 @@ extension TodayModel {
     func handleReviewKey(_ event: NSEvent, flags: NSEvent.ModifierFlags, browser: BrowserModel) -> Bool {
         let key = event.charactersIgnoringModifiers?.lowercased()
         if flags == .command || flags == [.option, .command], key == "z" {
-            if !event.isARepeat, let at = lastStudy?.at, at == review?.scores.last?.at || at == review?.addedAt || at == review?.pause?.at {
+            if !event.isARepeat, let at = lastStudy?.at, review?.restored(afterUndo: at) != nil {
                 undoStudy(browser)
             }
             return true

@@ -190,6 +190,11 @@ struct WorkspaceTests {
         try study.highlight(path, selection: (source as NSString).range(of: "答案"), ranges: [:], at: yesterday) {
             try Highlight.Anchor(source: source, range: $0, text: "答案", heading: [])
         }
+        for text in ["甲", "乙", "重点", "论文", "x+y", "目标", "别名", "内容", "value"] {
+            try study.highlight(path, selection: (source as NSString).range(of: text), ranges: [:]) {
+                try Highlight.Anchor(source: source, range: $0, text: text, heading: [])
+            }
+        }
         try fm.removeItem(at: file)
         browser.refresh()
         while browser.refreshing { await Task.yield() }
@@ -216,6 +221,14 @@ struct WorkspaceTests {
         #expect(model.review?.scores.count == 1 && model.learning?.completed(on: localDay(.now)) == [.highlights(1)])
         model.undoStudy(browser)
         #expect(model.review?.mark?.id == mark.id && model.review?.scores.isEmpty == true)
+
+        // 会话外评分同时用完今日名额并使当前划线失效，名额用完优先。
+        let current = try #require(model.learning)
+        for item in current.marks.values { try current.rate(item, grade: .good) }
+        browser.message = nil
+        model.refreshStudy(browser)
+        #expect(model.learning?.remainingHighlights == 0)
+        #expect(model.review?.position == 1 && model.review?.mark == nil && browser.message == nil)
     }
 
     @Test func pdfHighlightRangesAndText() async throws {

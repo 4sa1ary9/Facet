@@ -42,7 +42,7 @@ flowchart LR
 | 命令与工具 | FacetCLI 的 Facet.swift 定义命令、输出和工作区选项，MCPCommand 注册工具，Session 固定范围并串行刷新 | CLI 输出 JSON，process 逐行输出，MCP 文本携带 JSON | ToolTests、包内 facet |
 | 窗口与编辑器 | FacetApp 管窗口与命令，WorkspaceView 组合侧栏与编辑器，BrowserModel 管标签、分屏、导航、未保存内容和刷新，WorkspaceDocument 保存每份文档的大纲缓存和阅读状态，ReadingOverlay 绘制进度与大纲，PaperView 管论文占位、PDFKit 分页与异步查找 | SidebarTree 按库枚举，LinkPicker 调用 LinkDestination.quickOpen 排序，双链补全保留 matchScore，WorkspaceWatcher 接收文件通知，写入交给 Workspace | WorkspaceTests、IndexTests、打包与本机交互 |
 | Agent 侧栏 | AgentView 展示示例、预设和回复，AgentComposer 处理组字、选区和发送，StudyPreview 复用 FloKit 渲染 Markdown | TodayModel 保存草稿与对话，回复按发起时的文档解析链接 | WorkspaceTests、输入法与滚动实测 |
-| 控制台与偏好 | TodayModel 持有收件箱、学习状态、复习队列、Agent 请求与待确认建议。TodayView 切换控制台和 ReviewSessionView，ReadingSection 组合 LearningOverview、StudyRow 与 CandidateSection，MaterialSheet 确认学习内容和参考资料 | PaneFocus 处理活动窗格的复习按键，AgentResult 和 DecisionView 展示建议与决策，Copy 提供文案，NoteTheme 管配色，App 的 Reading.swift 管排版与侧栏偏好 | WorkspaceTests、系统外观与键盘操作 |
+| 控制台与偏好 | TodayModel 持有收件箱、学习状态、复习会话、Agent 请求与待确认建议。TodayView 切换控制台和 ReviewSessionView，ReadingSection 组合 LearningOverview、StudyRow 与 CandidateSection，MaterialSheet 确认学习内容和参考资料 | PaneFocus 处理活动窗格的复习按键，AgentResult 和 DecisionView 展示建议与决策，Copy 提供文案，NoteTheme 管配色，App 的 Reading.swift 管排版与侧栏偏好 | WorkspaceTests、系统外观与键盘操作 |
 | 系统日程 | Agenda 按时间区间与权限读取 EventKit，AgendaView 请求授权、展示和完成待办 | 主动规划才给 Agent 日程与待办，确认建议才写入新提醒，授权说明在 Info.plist | LearningTests 的建议校验、需授权的本机验收 |
 
 标题栏左侧依次放置导航、常驻控制台和文档标签。右侧依次是文档模式、Agent、右侧控制台和更多操作。控制台固定为首个标签，不参与关闭和重排。文档模式以图标表示当前标签的模式，点按展开「阅读」「实时」「源码」菜单。分屏可从「更多」打开，也可拖动标签到正文左右两侧。
@@ -113,7 +113,7 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 32. **外部显示配置不控制写入。** Clewline 负责创建和维护 slots.json，App 只读队列名。投递方式始终由 Workspace 的 slots 映射和内置方式决定，时间安排以 records 原记录为准。
 33. **撤销只追加事件。** 多设备共享日志不能就地删行。WorkspaceLog 按设备文件名与原始时间精确匹配，截止时间之后的撤销不影响历史查询。撤销后据此重建阅读快照。
 34. **每份文档独立自动保存。** 分屏和同一论文的多个草稿可以交替编辑。各自取消并重排延时任务，组字和冲突期间不写盘，索引读回本次保存时保留现有编辑器。
-35. **复习队列归 TodayModel。** 查看笔记再返回时应保留题目和已显示的学习重点。开局固定队列。评分前，知识点复核任务和文件，划线复核日志里的摘录、暂停状态与最近评分。
+35. **复习会话自己管进度。** `TodayModel` 持有 `ReviewSession`，查看笔记再返回时保留题目和已显示的学习重点。开局固定队列。会话负责记分、暂停、跳过失效项和按时间撤销，`TodayModel` 写日志、弹提示和跳转。评分前，知识点复核任务和文件，划线复核日志里的摘录、暂停状态与最近评分。
 36. **索引就绪后恢复标签。** 只有此时才能判断路径是否有效。按原下标恢复顺序和分屏，跳过缺失文件。启动中途退出不覆盖上次会话。
 37. **划线独立于知识点。** Learning.marks 以 UUID 保留摘录和评分。只有打开的文档持有编辑器范围。原文定位使用 LF 归一化后的 UTF-16 偏移和上下文，无法消歧时保留摘录。FloKit 按每条划线的样式和颜色绘制可见且未折叠的文字，命中检测共用文字矩形，查找结果在上层。移动按物理路径重放，单独移动 PDF 也记录映射。
 38. **同一套专注复习界面分别展示知识点和划线。** 划线卡片从日志生成，`Highlight.gap` 还原摘录与前后文之间的换行，句中的划线才能随正文排列。每日名额按当天评分过的不同划线扣减，学习概览按天合并完成记录。

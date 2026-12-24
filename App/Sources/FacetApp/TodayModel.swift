@@ -404,10 +404,9 @@ extension TodayModel {
             }
         }
         guard error == nil else { return }
-        if let grade, let session = review, session.current?.id == task.id,
+        if let grade, review?.current?.id == task.id,
            let at = lastStudy?.at, let due = learning?.points[task.id]?.due {
-            review?.scores.append(.init(position: session.position, at: at, grade: grade, due: due))
-            review?.advance()
+            review?.score(grade, at: at, due: due)
         }
         if fromDocument {
             browser.active.completionPanel = nil

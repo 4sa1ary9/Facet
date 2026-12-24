@@ -19,6 +19,7 @@ extension Learning {
         case unplanned, assigned(pointID: String?), review(String), read, completed
     }
 
+    // 切换本页任务后，菜单中仍可选回从另一文件进入的原题。
     package func scheduledTasks(for path: String, taskID: String? = nil) -> [StudyTask] {
         let target = plan.canonical(path)
         return today.filter { task in
@@ -26,8 +27,9 @@ extension Learning {
         }
     }
 
-    package func scheduledTask(for path: String, taskID: String? = nil, line: Int? = nil) -> StudyTask? {
+    package func scheduledTask(for path: String, selectedID: String? = nil, taskID: String? = nil, line: Int? = nil) -> StudyTask? {
         let tasks = scheduledTasks(for: path, taskID: taskID)
+        if let selectedID, let task = tasks.first(where: { $0.id == selectedID }) { return task }
         if let taskID, let task = tasks.first(where: { $0.id == taskID }) { return task }
         if let line, let task = tasks.first(where: { $0.point?.questionLines?.contains(line) == true }) { return task }
         return tasks.first

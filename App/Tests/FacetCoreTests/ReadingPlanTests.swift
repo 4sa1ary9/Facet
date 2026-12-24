@@ -704,6 +704,8 @@ struct ReadingPlanTests {
             #expect(current.scheduledTask(for: file, line: 0)?.id == a)
             #expect(current.scheduledTask(for: file, line: 4)?.id == b)
             #expect(current.scheduledTask(for: file, taskID: a, line: 4)?.id == a)
+            #expect(current.scheduledTask(for: file, selectedID: a, taskID: b, line: 4)?.id == a)
+            #expect(current.scheduledTask(for: file, selectedID: "missing", taskID: b, line: 1)?.id == b)
             let answer = try index.excerpt(#require(current.points[b]))
             #expect(answer.path == "llm/notes/资料.md")
             let task = try #require(current.scheduledTask(for: answer.path, taskID: b))

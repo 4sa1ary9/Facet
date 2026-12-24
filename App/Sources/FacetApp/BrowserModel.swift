@@ -197,11 +197,7 @@ final class BrowserModel {
             self.focus(tab)
             self.follow(click, from: tab.path)
         }
-        editor.resolveImage = { [weak self, weak tab] click in
-            guard let self, let index, let path = tab?.path,
-                  let target = try? index.resolve(click.markup, from: path).path else { return nil }
-            return try? index.fileURL(for: target)
-        }
+        editor.resolveImage = { [weak self, weak tab] in self?.resolveImage($0, from: tab?.path) }
         editor.openImageFile = { [weak self, weak tab] url in
             guard let self, let tab else { return }
             self.focus(tab)
@@ -232,7 +228,7 @@ final class BrowserModel {
             readingPercentages = defaults.dictionary(forKey: percentageKey) as? [String: Int] ?? [:]
             readingLines = defaults.dictionary(forKey: readingKey) as? [String: Int] ?? [:]
             pdfPages = defaults.dictionary(forKey: pdfKey) as? [String: Int] ?? [:]
-            home.library = libraries.first { recent.first?.hasPrefix($0.id + "/") == true } ?? libraries.first
+            home.library = recent.first.flatMap(libraries.library(for:)) ?? libraries.first
         } catch { message = error.localizedDescription }
     }
 
@@ -348,10 +344,9 @@ final class BrowserModel {
             if !tab.modified { tab.conflict = false }
             if images && !editing { editor.reloadImages() }
         }
-        tab.editable = current.allowsTextEditing(file, workspace: root) && tab.roundTrips
+        tab.updateEditingPermission(in: root)
         if !tab.editable && (tab.modified || editing) { tab.conflict = true }
-        let editable = tab.editable && tab.mode != .preview
-        if editor.textView.isEditable != editable { editor.textView.isEditable = editable }
+        tab.applyEditability()
         if !tab.conflict { tab.trackFile() }
     }
 
@@ -362,6 +357,11 @@ final class BrowserModel {
         do {
             backlinks = try index.references(to: path)
         } catch { message = error.localizedDescription }
+    }
+
+    func resolveImage(_ click: EditorController.LinkClick, from path: String?) -> URL? {
+        guard let path, let index, let target = try? index.resolve(click.markup, from: path).path else { return nil }
+        return try? index.fileURL(for: target)
     }
 
     func follow(_ click: EditorController.LinkClick, from path: String?) {
@@ -395,7 +395,7 @@ final class BrowserModel {
               let text = String(data: data, encoding: .utf8) else { throw FacetError("无法按 UTF-8 读取笔记。") }
         let editor = tab.editor
         var folder = url.deletingLastPathComponent()
-        while folder.path.hasPrefix(library.root.path + "/") {
+        while folder.path(relativeTo: library.root) != nil {
             expanded.insert(folder.path)
             folder.deleteLastPathComponent()
         }
@@ -411,8 +411,8 @@ final class BrowserModel {
         tab.syncHighlights(studyModel?.learning, reloaded: true)
         // FloKit 会归一化换行，只允许原文可逐字节往返的文件进入编辑。
         tab.roundTrips = data == tab.encodedText
-        tab.editable = library.allowsTextEditing(url, workspace: root) && tab.roundTrips
-        editor.textView.isEditable = tab.editable && tab.mode != .preview
+        tab.updateEditingPermission(in: root)
+        tab.applyEditability()
         if let position { restore(position, in: tab) }
         else { editor.scrollView.contentView.scroll(to: .zero) }
         tab.selection = editor.textView.selectedRange()
@@ -495,7 +495,7 @@ final class BrowserModel {
         let workspace = try Workspace(root)
         guard target.pathExtension.lowercased() == "md",
               let library = workspace.libraries.first(where: { $0.allowsEditing(target, workspace: root) }),
-              Workspace.isLinkable(String(target.path.dropFirst(root.path.count + 1))) else {
+              let relative = target.path(relativeTo: root), Workspace.isLinkable(relative) else {
             throw FacetError("请选择可写知识库中的新 Markdown 文件，名称不能包含 #、|、[ 或 ]。")
         }
         let data = tab.encodedText

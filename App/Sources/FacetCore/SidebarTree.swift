@@ -5,9 +5,13 @@ package enum SidebarPDF: String, Sendable {
 }
 
 extension Library {
+    package func allowsCreatingNote(in folder: URL, workspace: URL) -> Bool {
+        allowsEditing(folder.appendingPathComponent("笔记.md"), workspace: workspace)
+    }
+
     package func allowsOrganizing(_ url: URL, workspace: URL) -> Bool {
         if url.hasDirectoryPath {
-            return allowsEditing(url.appendingPathComponent("笔记.md"), workspace: workspace)
+            return allowsCreatingNote(in: url, workspace: workspace)
                 && !rawDirectories.contains { $0.path.lowercased().hasPrefix(url.path.lowercased() + "/") }
         }
         return url.pathExtension.lowercased() == "md" && allowsEditing(url, workspace: workspace)
@@ -20,7 +24,7 @@ extension Library {
               folder.matchesResolvedPath else { throw FacetError("名称或路径无效。") }
         let filename = directory || name.lowercased().hasSuffix(".md") ? name : name + ".md"
         let target = folder.appendingPathComponent(filename, isDirectory: directory)
-        guard allowsEditing(directory ? target.appendingPathComponent("笔记.md") : target, workspace: workspace),
+        guard directory ? allowsCreatingNote(in: target, workspace: workspace) : allowsEditing(target, workspace: workspace),
               let relative = target.path(relativeTo: workspace) else { throw FacetError("目标目录只读或超出当前知识库。") }
         guard Workspace.isLinkable(relative) else { throw FacetError("目标路径不能包含隐藏目录或 #、|、[、]。") }
         guard !FileManager.default.fileExists(atPath: target.path) else { throw FacetError("已存在同名文件或文件夹。") }

@@ -417,10 +417,7 @@ struct StudyPreview: NSViewRepresentable {
         editor.setMode(.preview)
         editor.onLinkClick = { [weak browser, path] click in browser?.follow(click, from: path) }
         editor.openImageFile = { [weak browser] in browser?.openAttachment($0) }
-        editor.resolveImage = { [weak browser, path] click in
-            guard let path, let index = browser?.index, let target = try? index.resolve(click.markup, from: path).path else { return nil }
-            return try? index.fileURL(for: target)
-        }
+        editor.resolveImage = { [weak browser, path] in browser?.resolveImage($0, from: path) }
         editor.load(text)
         return editor
     }

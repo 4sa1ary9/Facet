@@ -8,7 +8,7 @@ extension URL {
     // 比较既有路径的磁盘拼写。创建新文件时仍需 checkedFile 逐级检查。
     package var matchesResolvedPath: Bool { resolvingSymlinksInPath().path == path }
 
-    func path(relativeTo directory: URL) -> String? {
+    package func path(relativeTo directory: URL) -> String? {
         let prefix = directory.path + "/"
         return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : nil
     }
@@ -47,7 +47,28 @@ extension URL {
     }
 }
 
+extension Array where Element == Library {
+    package func library(for path: String) -> Library? { first { $0.contains(path) } }
+
+    package func document(at file: URL) -> (library: Library, path: String)? {
+        for library in self {
+            if let path = library.documentPath(for: file) { return (library, path) }
+        }
+        return nil
+    }
+}
+
 extension Library {
+    package func documentPath(for file: URL) -> String? {
+        file.path(relativeTo: root).map { id + "/" + $0 }
+    }
+
+    package func contains(_ path: String) -> Bool { path.hasPrefix(id + "/") }
+
+    package func fileURL(for path: String) -> URL {
+        root.appendingPathComponent(String(path.dropFirst(id.count + 1)))
+    }
+
     var rawDirectories: Set<URL> {
         [root.appendingPathComponent("raw", isDirectory: true),
          root.appendingPathComponent(layer("raw"), isDirectory: true).standardizedFileURL]
@@ -147,10 +168,9 @@ extension Workspace {
     }
 
     package func createPaperFile(_ part: Paper.Part, for paper: Paper, beside note: URL, data: Data) throws -> URL {
-        guard paper.paths(for: part).isEmpty, let library = libraries.first(where: { library in
-            note.path(relativeTo: library.root).map { library.id + "/" + $0 } == paper.path
-        }), library.allowsEditing(note, workspace: root),
-           try note.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+        guard paper.paths(for: part).isEmpty, let library = libraries.library(for: paper.path),
+              library.documentPath(for: note) == paper.path, library.allowsEditing(note, workspace: root),
+              try note.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
             throw FacetError("论文已变化或目录只读，请刷新后重试。")
         }
         let name: String

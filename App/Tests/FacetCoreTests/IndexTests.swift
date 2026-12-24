@@ -35,8 +35,10 @@ struct IndexTests {
         try withWorkspace { root, _ in
             let workspace = try Workspace(root)
             let library = try #require(workspace.libraries.first { $0.id == "agent" })
+            #expect(!library.allowsOrganizing(library.root, workspace: workspace.root))
             let folder = try library.sidebarDestination(in: library.root, name: "新目录", directory: true, workspace: workspace.root)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            #expect(library.allowsOrganizing(folder, workspace: workspace.root))
             #expect(try library.sidebarTree()[library.root.path]?.contains(folder) == true)
             let note = try library.sidebarDestination(in: folder, name: "新笔记", directory: false, workspace: workspace.root)
             #expect(note.lastPathComponent == "新笔记.md")
@@ -281,6 +283,26 @@ struct IndexTests {
         }
     }
 
+    @Test func guidesExcludeWholePageCardsButKeepQuestionBlocks() throws {
+        try withWorkspace { root, db in
+            let library = root.appendingPathComponent("llm")
+            try Data("facet: 1\ncards:\n  - {from: wiki, back: 摘要, block: '^q-*'}\n".utf8)
+                .write(to: library.appendingPathComponent("facet.yaml"))
+            for path in ["说明/AGENTS.md", "说明/README.md", "普通/readme.md"] {
+                let file = library.appendingPathComponent("wiki/" + path)
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data("问题 ^q-test".utf8).write(to: file)
+            }
+            let index = try Index(workspace: root, scope: "llm", databaseURL: db)
+            for name in ["AGENTS.md", "README.md"] {
+                let guide = try #require(index.documents["llm/wiki/说明/" + name])
+                #expect(!guide.isWiki && guide.cards.map(\.block?.id) == ["q-test"])
+            }
+            let note = try #require(index.documents["llm/wiki/普通/readme.md"])
+            #expect(note.isWiki && note.cards.map(\.block?.id) == [nil, "q-test"])
+        }
+    }
+
     @Test func questionBanks() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, scope: "artificial-intelligence:career", databaseURL: db)
@@ -432,6 +454,10 @@ struct IndexTests {
             #expect(try index.links("notes/thin/note.md").outgoing.map(\.path) == [
                 "cv-crack/notes/diagram.png", "cv-crack/notes/diagram.png"
             ])
+            #expect(try index.fileURL(for: "cv-crack/notes/inside.png").path == diagram.path)
+            #expect(throws: FacetError.self) { try index.fileURL(for: "cv/notes/diagram.png") }
+            try FileManager.default.removeItem(at: diagram)
+            #expect(throws: (any Error).self) { try index.fileURL(for: "cv-crack/notes/diagram.png") }
             #expect(throws: FacetError.self) { try index.links("notes/thin/../thin/note.md") }
             try FileManager.default.createDirectory(at: notes.appendingPathComponent("deep/sub"), withIntermediateDirectories: true)
             for name in ["note.md", "deep/sub/note.md", "deep/sub/other.md"] {
@@ -524,6 +550,13 @@ struct IndexTests {
             let workspace = try Workspace(root)
             let library = try #require(workspace.libraries.first { $0.id == "agent" })
             let file = library.root.appendingPathComponent("wiki/工具.md")
+            let nested = Library(id: "agent-wiki", root: file.deletingLastPathComponent(), manifest: Manifest())
+            #expect([library, nested].document(at: file)?.path == "agent/wiki/工具.md")
+            #expect([nested, library].document(at: file)?.path == "agent-wiki/工具.md")
+            #expect([library, nested].library(for: "agent-wiki/工具.md")?.id == nested.id)
+            #expect(workspace.libraries.library(for: "agent") == nil)
+            #expect(library.documentPath(for: library.root) == nil)
+            #expect(library.documentPath(for: workspace.root.appendingPathComponent("agent-old/工具.md")) == nil)
             #expect(library.allowsEditing(file, workspace: workspace.root))
             #expect(!library.allowsEditing(file, workspace: workspace.root.appendingPathComponent("elsewhere")))
             #expect(!library.allowsEditing(library.root.appendingPathComponent("raw/原文.md"), workspace: workspace.root))

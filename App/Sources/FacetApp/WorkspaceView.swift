@@ -327,7 +327,7 @@ struct WorkspaceView: View {
                     Divider()
                     Button("在访达中显示", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
                     if model.isNote { Button("在 Obsidian 中打开", systemImage: "arrow.up.forward.app") { model.openInObsidian(file) } }
-                    else { Button("用默认应用打开") { NSWorkspace.shared.open(file) } }
+                    else { Button("用默认应用打开") { model.openWithDefaultApp(file) } }
                 }
                 Divider()
                 Button(model.refreshing ? "正在刷新…" : "刷新工作区", systemImage: "arrow.clockwise") { model.refresh() }
@@ -400,7 +400,6 @@ private struct NoteList: View {
     }
 
     @ViewBuilder private func itemMenu(_ url: URL) -> some View {
-        let relative = String(url.path.dropFirst(root.path.count + 1))
         let note = !url.hasDirectoryPath && url.pathExtension.lowercased() == "md"
         if url.hasDirectoryPath {
             NewItems(folder: url, library: library, model: model)
@@ -411,24 +410,24 @@ private struct NoteList: View {
             Button("折叠文件夹", systemImage: "arrow.down.right.and.arrow.up.left") {
                 model.expanded = model.expanded.filter { $0 != url.path && !$0.hasPrefix(url.path + "/") }
             }
-        } else if note {
-            FavoriteButton(browser: model, id: library.id + "/" + relative)
+        } else if note, let path = library.documentPath(for: url) {
+            FavoriteButton(browser: model, id: path)
             Button("在标签页打开", systemImage: "macwindow") { model.openFile(url) }
             Button("在右侧分屏打开", systemImage: "rectangle.split.2x1") { model.openBeside(url) }
             Button("在 Obsidian 中打开", systemImage: "arrow.up.forward.app") { model.openInObsidian(url) }
             Divider()
             Button("设为参考资料…", systemImage: "pin") {
-                today.presentMaterial(library.id + "/" + relative, browser: model)
+                today.presentMaterial(path, browser: model)
             }
-            Button("复制内部链接", systemImage: "link") { copy("[[@" + library.id + "/" + relative.dropLast(3) + "]]") }
-        } else {
+            Button("复制内部链接", systemImage: "link") { copy("[[@" + path.dropLast(3) + "]]") }
+        } else if !note {
             Button("在右侧分屏打开", systemImage: "rectangle.split.2x1") { model.openBeside(url) }
             Button("快速查看", systemImage: "eye") { model.editor.previewPDF(url) }
-            Button("用默认应用打开", systemImage: "arrow.up.forward.app") {
-                if !NSWorkspace.shared.open(url) { model.message = "无法打开附件。" }
-            }
+            Button("用默认应用打开", systemImage: "arrow.up.forward.app") { model.openWithDefaultApp(url) }
         }
-        Button("复制库内路径", systemImage: "doc.on.doc") { copy(relative) }
+        if let relative = url.path(relativeTo: root) {
+            Button("复制库内路径", systemImage: "doc.on.doc") { copy(relative) }
+        }
         Button("复制完整路径") { copy(url.path) }
         Button("在访达中显示", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         if library.allowsOrganizing(url, workspace: model.root) {
@@ -473,9 +472,8 @@ private struct NoteList: View {
             .help(url.lastPathComponent + "\n" + url.path)
         } else {
             let filename = url.deletingPathExtension().lastPathComponent
-            let key = library.id + "/" + url.path.dropFirst(root.path.count + 1)
             let useTitle = sidebar.names == .title || (sidebar.names == .automatic && filename == "note")
-            let name = useTitle ? model.notes[key]?.title ?? filename : filename
+            let name = useTitle ? library.documentPath(for: url).flatMap { model.notes[$0]?.title } ?? filename : filename
             entry(name) {
                 Text("M↓").font(.system(size: 9, weight: .semibold, design: .rounded))
                     .foregroundStyle(.secondary)
@@ -508,7 +506,7 @@ private struct NewItems: View {
     let model: BrowserModel
 
     var body: some View {
-        if library.allowsEditing(folder.appendingPathComponent("笔记.md"), workspace: model.root) {
+        if library.allowsCreatingNote(in: folder, workspace: model.root) {
             Button("新建笔记…", systemImage: "square.and.pencil") { model.manage(.note, folder, in: library) }
             Button("新建文件夹…", systemImage: "folder.badge.plus") { model.manage(.folder, folder, in: library) }
         }

@@ -26,7 +26,7 @@ flowchart LR
 
 | 业务 | 权威实现与输入 | 结果与调用方 | 主要回归入口 |
 |---|---|---|---|
-| 工作区、库清单、范围 | `Workspace` 读取 workspace.json、facet.yaml，`Library` 解释层和模式，`Rule` 判定相对路径 | Index 固定范围，App 可重新发现库 | IndexTests |
+| 工作区、库清单、范围 | `Workspace` 读取 workspace.json、facet.yaml，`Library` 解释层和模式，换算文档路径与文件位置，`Rule` 判定相对路径 | Index 固定范围，App 可重新发现库 | IndexTests |
 | Markdown | `Markdown` 生成 Note、标题、块和有原文范围的链接 | 索引、导航、按节读取和移动预演 | IndexTests、LinkTests |
 | 数据与检索 | `IndexCache` 封装 GRDB、分词与排序，`Index.refresh` 发布快照，Queries 和 Catalog 负责查询、列表与今日计划 | CLI/MCP 与 App 共用，结果字段见 [MCP](MCP.md) | IndexTests |
 | 跳转与改名 | `LinkGraph.resolve` 解释同库、跨库、记录链接和附件，`Index.move` 用同样规则验证投影 | 编辑器、反链、诊断、Agent 引用与 mv | LinkTests |
@@ -80,10 +80,10 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 ## 决策记录
 
 1. **保留三层和本地编辑器。** SwiftPM 已隔离可执行程序和核心。继续用具体值类型与窄接口，按规则所有权组织源码，不增设通用仓储、服务容器或全局状态。Vendor 保持独立的 Swift 5 编译模式。上游基点见 [依赖记录](OPEN_SOURCE_REFERENCES.md)，本地补丁以 `git log -- App/Vendor` 为准。
-2. **按语义区分路径。** 对外检索和编辑器用库 ID 路径。记录链接、移动计划和阅读日志用工作区实际目录。卡片用库 ID、稳定标识或相对路径以及可选块 ID。换库 ID、换目录、换文件名是三个不同操作。
+2. **按语义区分路径。** 对外检索和编辑器用库 ID 路径，它与文件位置的换算只在 `Library`，按路径或文件找库只在 `[Library]` 的扩展。记录链接、移动计划和阅读日志用工作区实际目录。卡片用库 ID、稳定标识或相对路径以及可选块 ID。换库 ID、换目录、换文件名是三个不同操作。
 3. **保留有契约的差异。** 编辑器增量语法树与知识索引的全文解析有不同的性能和原文需求。宽容索引可以跳过错误 YAML，严格记录回写必须保留字节和换行。手写计划、设备快照、稍后读清单各有写入者，不作格式迁移。
 4. **用编译器约束模块方向。** SwiftPM 管理目标图和版本，实际测试时 `swiftc -emit-imported-modules` 校验生产源码的直接导入，覆盖重导出和指定类型的导入。Core 按文件检查，GRDB 和 NaturalLanguage 只由 IndexCache 导入，FSRS 只由 Scheduling 导入。仅开 SwiftPM 显式依赖检查会漏掉当前 App 的 `import struct FloCore.…`。本地和 CI 共用 [验证入口](../Scripts/swiftpm.sh)，[macOS 镜像](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md)使用 26.5 SDK。
-5. **权限按操作叠加。** `Workspace.file` 检查物理路径每一层，允许尚未创建的末级。`Library.allowsEditing` 约束可编辑目录。`Workspace.knowledgeLink` 额外要求可链接且已落盘的 Markdown。`Library.rawDirectories` 同时供只读判断和投递前后比对使用。阅读 raw、更新目录索引和显式移动仍按各自契约处理。
+5. **权限按操作叠加。** `Workspace.file` 检查物理路径每一层，允许尚未创建的末级。`Library.allowsEditing` 约束可编辑目录，`Library.allowsCreatingNote` 据此判断目录里能否新建笔记。`Workspace.knowledgeLink` 额外要求可链接且已落盘的 Markdown。`Library.rawDirectories` 同时供只读判断和投递前后比对使用。阅读 raw、更新目录索引和显式移动仍按各自契约处理。
 6. **范围在加载工作区时选定。** `Workspace.select` 合并同库规则，`Index` 只遍历选中库，先识别磁盘上仍存在的文件再过滤范围。`LinkGraph` 也保留范围外的库名以区分越界和断链。移动必须使用完整范围，投影和改写后各建一次查找表。
 7. **只发布完整快照。** `IndexCache.scan` 只接收已选中的库和匹配规则，事务结束后才构造链接图并替换整个 Index。允许重用上一版解析结果的条件是同一数据库、同一库根、同一路径和同一行号。
 8. **列表协议只在输出时构造。** `Document.cards` 解释库规则，`Document.cardID` 同时接受当前或投影路径。`Entry` 保持 CLI/MCP 字段和省略规则，不承载学习状态。
@@ -106,7 +106,7 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 25. **按当下索引核对候选。** 两处控制台共用 `TodayModel` 的每日推荐判断。`Learning` 从合并日志判断当天是否已有推荐，本机按工作区在 UserDefaults 记录尝试日。程序提供初选、可选文章和直接链接。选文先按发起时的范围校验，返回后再按最新计划、索引和进度复核。第二次只核对首次通过的条目，并保留 Agent 指定的方向，超量项不会补进来。`ReadingPlan` 只重放和写入安排，不依赖 `Learning`。关联只接受已选条目或待办的一跳链接，追加配对事件后双方独立排期。主列表先列未完成的待办，再按推荐批次和批内顺序显示。到期复习超过 5 项时，没被推荐的复习收进「其他候选」。无有效结果时保留原候选。设备快照写物理路径和理由，对外查询只返回当前范围允许的库 ID 链接。
 26. **检索随共享缓存更新。** 已打开的 Index 可搜到同一库、同一路径的最新片段。返回的标题必须和命中行属于同一版文档。库集合与权限仍取打开时的范围，目录和链接表随 refresh 更新。
 27. **保留一个评分枚举。** `Scheduling.swift` 是生产代码唯一导入 FSRS 的位置，以 `Learning.Grade` 命名已有的 Rating，保持日志的 1 到 4。App 只决定中文标签，不根据按钮位置推断分数。
-28. **打开时通过只代表当时可编辑。** 保存从磁盘重读清单，用 `Workspace.saveNote` 核对库 ID 与根、权限、内容，再更新文件。`Library.allowsTextEditing` 额外允许年月目录下的记录正文，保存时按字节核对头部，附件仍只读。新建、移动、知识产出和学习推荐沿用原范围。App 仅在成功后替换缓冲基准。这里没有对其他编辑器加锁。
+28. **打开时通过只代表当时可编辑。** 保存从磁盘重读清单，用 `Workspace.saveNote` 核对库 ID 与根、权限、内容，再更新文件。`Library.allowsTextEditing` 额外允许年月目录下的记录正文，保存时按字节核对头部，附件仍只读。`WorkspaceDocument` 合并编辑资格和当前模式，决定编辑器能否输入。新建、移动、知识产出和学习推荐沿用原范围。App 仅在成功后替换缓冲基准。这里没有对其他编辑器加锁。
 29. **监听范围随工作区刷新。** `Workspace.WatchScope` 只判断监听目录和可见路径。记录变化直接刷新收件箱。没有决策时跳过复查日志。最近融入和打开产出复用 BrowserModel 的索引。WorkspaceWatcher 区分笔记变更与需要重载附件的变更。注册时保存系统路径和物理路径，删除通知也能匹配。BrowserModel 合并刷新，窗口停止时释放监听。
 30. **先解析根目录，再固定访问目标。** 打开工作区时解析显式配置的路径。旧实例再次枚举或访问时，若已解析的根被符号链接替换则拒绝访问。新文件路径继续逐级检查，文件名的大小写和相对路径规则保持原有语义。
 31. **会话由生效的选择决定。** TodayModel 统一比较变更前后的选择。实际对话后端或模型改变才重置会话，投递后端改变才需要刷新可用性。多个窗口或面板不各自处理同一次偏好更改。

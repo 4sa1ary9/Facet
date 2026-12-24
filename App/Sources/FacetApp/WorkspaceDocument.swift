@@ -65,13 +65,20 @@ final class WorkspaceDocument: Identifiable {
         page = min(page, document.pageCount)
         pdf = document
     }
-    var path: String? {
-        guard let library, let file else { return nil }
-        return library.id + "/" + file.path.dropFirst(library.root.path.count + 1)
-    }
-    var editable = false
+    var path: String? { file.flatMap { library?.documentPath(for: $0) } }
+    private(set) var editable = false
     var roundTrips = false
     var usesCRLF = false
+
+    func updateEditingPermission(in workspace: URL) {
+        guard let file, let library else { editable = false; return }
+        editable = library.allowsTextEditing(file, workspace: workspace) && roundTrips
+    }
+
+    func applyEditability() {
+        let enabled = editable && mode != .preview
+        if editor.textView.isEditable != enabled { editor.textView.isEditable = enabled }
+    }
 
     var encodedText: Data {
         let text = usesCRLF ? editor.text.replacingOccurrences(of: "\n", with: "\r\n") : editor.text
@@ -160,6 +167,6 @@ final class WorkspaceDocument: Identifiable {
         editor.features.closeFind()
         editor.setMode(value)
         mode = value
-        editor.textView.isEditable = editable && mode != .preview
+        applyEditability()
     }
 }

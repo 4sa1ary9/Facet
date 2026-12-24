@@ -11,6 +11,16 @@ extension BrowserModel {
     var right: WorkspaceDocument? { activeOnRight ? active : companion }
     var hasDrafts: Bool { tabs.contains(where: \.modified) }
 
+    static let positionSeparator = "|"
+
+    private func pdfPageKey(_ path: String, paper: String) -> String {
+        path + Self.positionSeparator + paper
+    }
+
+    private func isSharedPDF(_ path: String) -> Bool {
+        papers.lazy.filter { $0.pdfs.contains(path) }.prefix(2).count == 2
+    }
+
     func rememberReadingLine() {
         for tab in documents where tab !== active && tab.file != nil { rememberReadingLine(tab) }
         rememberReadingLine(active)
@@ -21,7 +31,7 @@ extension BrowserModel {
         if tab.pdf != nil {
             pdfPages[path] = tab.page > 1 ? tab.page : nil
             if let paper = tab.paperPath {
-                pdfPages[path + "|" + paper] = tab.page
+                pdfPages[pdfPageKey(path, paper: paper)] = tab.page
             }
             defaults.set(pdfPages, forKey: pdfKey)
             return
@@ -101,7 +111,7 @@ extension BrowserModel {
             return
         }
         rememberReadingLine(document)
-        let page = pdfPages[path + "|" + paper.path] ?? (document.paperPath == nil ? document.page : 1)
+        let page = pdfPages[pdfPageKey(path, paper: paper.path)] ?? (document.paperPath == nil ? document.page : 1)
         document.paperPath = paper.path
         document.page = min(max(1, page), pdf.pageCount)
     }
@@ -172,7 +182,7 @@ extension BrowserModel {
 
     func restoreTabs() throws {
         guard let data = defaults.data(forKey: tabsKey) else {
-            if file == nil, picker == nil, let last = recent.first, last.hasPrefix((library?.id ?? "") + "/") {
+            if file == nil, picker == nil, let last = recent.first, library?.contains(last) == true {
                 resume(last)
             }
             return
@@ -183,7 +193,7 @@ extension BrowserModel {
         var restored = [0: tabs[0]]
         for (i, position) in session.documents.enumerated() {
             guard let url = try? index?.fileURL(for: position.path),
-                  let library = libraries.first(where: { position.path.hasPrefix($0.id + "/") }),
+                  let library = libraries.library(for: position.path),
                   ["md", "pdf"].contains(url.pathExtension.lowercased()),
                   matchingDocument(url, source: position.paperPath) == nil else { continue }
             do {
@@ -349,8 +359,8 @@ extension BrowserModel {
     func reopenTab() {
         guard !composingText else { return }
         while let position = closedTabs.popLast() {
-            guard let library = libraries.first(where: { position.path.hasPrefix($0.id + "/") }) else { continue }
-            let url = library.root.appendingPathComponent(String(position.path.dropFirst(library.id.count + 1)))
+            guard let library = libraries.library(for: position.path) else { continue }
+            let url = library.fileURL(for: position.path)
             guard url.matchesResolvedPath, FileManager.default.fileExists(atPath: url.path) else { continue }
             if let existing = matchingDocument(url, source: position.paperPath) {
                 activate(existing)
@@ -387,7 +397,7 @@ extension BrowserModel {
 
     func openNote(_ url: URL) {
         dismissPicker()
-        guard let destination = libraries.first(where: { url.path.hasPrefix($0.root.path + "/") }),
+        guard let destination = libraries.document(at: url)?.library,
               url.matchesResolvedPath else { message = Copy.openFailed; return }
         do { _ = try show(url, in: destination, line: nil, restoring: nil) }
         catch { message = error.localizedDescription }
@@ -437,19 +447,19 @@ extension BrowserModel {
     func openFile(_ url: URL?, beside: Bool = false) {
         // 冷启动的全文索引可能还没完成，目录树里的笔记可以直接打开。
         guard let url, let library,
-              url.path.hasPrefix(library.root.path + "/"), url.matchesResolvedPath else { return }
+              library.documentPath(for: url) != nil, url.matchesResolvedPath else { return }
         guard ["md", "pdf"].contains(url.pathExtension.lowercased()) else { return }
         do { _ = try show(url, in: library, line: nil, restoring: nil, beside: beside) }
         catch { message = error.localizedDescription }
     }
 
+    func openWithDefaultApp(_ url: URL) {
+        if !NSWorkspace.shared.open(url) { message = "无法打开附件。" }
+    }
+
     func openAttachment(_ url: URL) {
-        guard url.pathExtension.lowercased() == "pdf" else {
-            if !NSWorkspace.shared.open(url) { message = "无法打开附件。" }
-            return
-        }
-        guard let library = libraries.first(where: { url.path.hasPrefix($0.root.path + "/") }) else { return }
-        let path = library.id + "/" + url.path.dropFirst(library.root.path.count + 1)
+        guard url.pathExtension.lowercased() == "pdf" else { return openWithDefaultApp(url) }
+        guard let path = libraries.document(at: url)?.path else { return }
         open(path, page: WikiLinks.pdfPage(in: url.absoluteString))
     }
 
@@ -463,10 +473,10 @@ extension BrowserModel {
             guard let index else { message = "正在准备索引，请稍后再试。"; return false }
             let url = try index.fileURL(for: target)
             guard ["md", "pdf"].contains(url.pathExtension.lowercased()) else {
-                if !NSWorkspace.shared.open(url) { message = "无法打开附件。" }
+                openWithDefaultApp(url)
                 return false
             }
-            guard let destination = libraries.first(where: { target.hasPrefix($0.id + "/") }) else { return false }
+            guard let destination = libraries.library(for: target) else { return false }
             return try show(url, in: destination, line: line, page: page, restoring: position, beside: beside, paperSource: paperSource)
         } catch { message = error.localizedDescription; return false }
     }
@@ -477,7 +487,7 @@ extension BrowserModel {
             guard $0.pdf != nil else { return true }
             // 共用 PDF 的各论文和独立打开的 PDF 应分别记页。
             guard let path = $0.path else { return false }
-            return $0.paperPath == sourcePath || papers.lazy.filter { $0.pdfs.contains(path) }.prefix(2).count < 2
+            return $0.paperPath == sourcePath || !isSharedPDF(path)
         }
     }
 
@@ -488,8 +498,7 @@ extension BrowserModel {
         configure(tab)
         tab.paperPath = sourcePath
         if url.pathExtension.lowercased() == "pdf", let target = tab.path {
-            let shared = papers.lazy.filter { $0.pdfs.contains(target) }.prefix(2).count > 1
-            let key = shared ? sourcePath.map { target + "|" + $0 } ?? target : target
+            let key = if let sourcePath, isSharedPDF(target) { pdfPageKey(target, paper: sourcePath) } else { target }
             tab.page = max(1, position?.page ?? pdfPages[key] ?? 1)
             try tab.loadPDF(url)
             tab.syncHighlights(studyModel?.learning)
@@ -506,7 +515,7 @@ extension BrowserModel {
     func show(_ url: URL, in destination: FacetCore.Library, line: Int?, page: Int? = nil,
               restoring position: Visit?, beside: Bool = false, createdIn paperTab: WorkspaceTab? = nil,
               paperSource: String? = nil) throws -> Bool {
-        let target = destination.id + "/" + url.path.dropFirst(destination.root.path.count + 1)
+        guard let target = destination.documentPath(for: url) else { return false }
         let isPDF = url.pathExtension.lowercased() == "pdf"
         let sourcePath: String?
         if let paperTab { sourcePath = paper(for: paperTab.current)?.path }

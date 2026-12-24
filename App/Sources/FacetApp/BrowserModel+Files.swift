@@ -10,7 +10,7 @@ extension BrowserModel {
     var newNoteFolder: URL? {
         guard let library else { return nil }
         let folder = newNotesAtRoot ? library.root : file?.deletingLastPathComponent() ?? library.root
-        return library.allowsEditing(folder.appendingPathComponent("笔记.md"), workspace: root) ? folder : nil
+        return library.allowsCreatingNote(in: folder, workspace: root) ? folder : nil
     }
 
     func newNote() {
@@ -85,7 +85,7 @@ extension BrowserModel {
                 case .folder: try manager.createDirectory(at: target, withIntermediateDirectories: false)
                 case .note: try Data().write(to: target, options: .withoutOverwriting)
                 case .duplicate:
-                    let relative = String(target.path.dropFirst(library.root.path.count + 1))
+                    guard let relative = target.path(relativeTo: library.root) else { throw FacetError("目标目录只读或超出当前知识库。") }
                     let data = try Markdown.copyData(Data(contentsOf: url), in: library, relative: relative)
                     try data.write(to: target, options: .withoutOverwriting)
                 case .rename, .move, .trash: break
@@ -101,30 +101,32 @@ extension BrowserModel {
         guard !refreshing else { throw FacetError("索引正在刷新，请稍后再移动。") }
         let current = try FacetCore.Index(workspace: root, databaseURL: databaseURL, reusing: index)
         guard let source = current.libraries.first(where: { $0.allowsOrganizing(url, workspace: root) }),
-              let destination = current.libraries.first(where: { folder.path == $0.root.path || folder.path.hasPrefix($0.root.path + "/") }),
+              let old = source.documentPath(for: url), let from = url.path(relativeTo: root),
+              let destination = current.libraries.first(where: { folder.path == $0.root.path || folder.path(relativeTo: $0.root) != nil }),
               try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == url.hasDirectoryPath else {
             throw FacetError("请在工作区的可写知识库之间移动。")
         }
         let target = try destination.sidebarDestination(in: folder, name: name, directory: url.hasDirectoryPath, workspace: root)
-        func relative(_ file: URL, to base: URL) -> String { String(file.path.dropFirst(base.path.count + 1)) }
-        let old = source.id + "/" + relative(url, to: source.root)
-        let new = destination.id + "/" + relative(target, to: destination.root)
+        guard let new = destination.documentPath(for: target), let to = target.path(relativeTo: root) else {
+            throw FacetError("目标目录只读或超出当前知识库。")
+        }
         var drafts = Set<String>()
         for tab in documents {
-            guard let file = tab.file, let path = tab.path, file.path.hasPrefix(root.path + "/") else { continue }
+            guard let relative = tab.file?.path(relativeTo: root), let path = tab.path else { continue }
             tab.editor.commitTableCell()
             guard tab.modified || tab.editor.textView.hasMarkedText() else { continue }
             if current.draftReferences(tab.editor.text, from: path, target: old) {
                 throw FacetError("“\(title(of: tab))”的草稿引用了要移动的内容，请先保存。")
             }
-            drafts.insert(relative(file, to: root))
+            drafts.insert(relative)
         }
         defer { refresh() }
-        _ = try current.move([(relative(url, to: root), relative(target, to: root))], apply: true, protecting: drafts)
+        _ = try current.move([(from, to)], apply: true, protecting: drafts)
         for tab in documents {
-            guard let file = tab.file, file.path == url.path || file.path.hasPrefix(url.path + "/") else { continue }
-            let next = file.path == url.path ? target : target.appendingPathComponent(relative(file, to: url))
-            tab.relocate(to: next, in: destination)
+            if tab.file?.path == url.path { tab.relocate(to: target, in: destination) }
+            else if let child = tab.file?.path(relativeTo: url) {
+                tab.relocate(to: target.appendingPathComponent(child), in: destination)
+            }
         }
         renamePaths(from: old, to: new)
         expanded.insert(folder.path)
@@ -149,7 +151,7 @@ extension BrowserModel {
         recent = recent.map(updated).filter { seen.insert($0).inserted }
         func relocatePositions(_ positions: inout [String: Int]) {
             for (path, position) in positions {
-                let next = path.components(separatedBy: "|").map(updated).joined(separator: "|")
+                let next = path.components(separatedBy: Self.positionSeparator).map(updated).joined(separator: Self.positionSeparator)
                 guard next != path else { continue }
                 positions[path] = nil
                 positions[next] = position
@@ -166,13 +168,13 @@ extension BrowserModel {
 
     func canCreatePart(of paper: Paper) -> Bool {
         guard let note = try? index?.fileURL(for: paper.path),
-              let library = libraries.first(where: { paper.path.hasPrefix($0.id + "/") }) else { return false }
+              let library = libraries.library(for: paper.path) else { return false }
         return library.allowsEditing(note, workspace: root) && FileManager.default.isWritableFile(atPath: note.deletingLastPathComponent().path)
     }
 
     func createPart(_ part: Paper.Part, in tab: WorkspaceTab, importing pdf: URL? = nil) throws {
         guard let paper = paper(for: tab.current), let note = try index?.fileURL(for: paper.path),
-              let library = libraries.first(where: { paper.path.hasPrefix($0.id + "/") }) else {
+              let library = libraries.library(for: paper.path) else {
             throw FacetError("论文目录已变化，请刷新后重试。")
         }
         var data = Data()
@@ -203,9 +205,8 @@ extension BrowserModel {
         let file = (resolved.takeRetainedValue() as URL).standardizedFileURL.resolvingSymlinksInPath()
         guard file.pathExtension.lowercased() == tab.file?.pathExtension.lowercased(),
               !documents.contains(where: { $0 !== tab && $0.file == file }),
-              let library = libraries.first(where: { file.path.hasPrefix($0.root.path + "/") }) else { return }
-        let new = library.id + "/" + file.path.dropFirst(library.root.path.count + 1)
-        guard let indexed = try? index?.fileURL(for: new), indexed.path == file.path else { return }
+              let (library, new) = libraries.document(at: file),
+              let indexed = try? index?.fileURL(for: new), indexed.path == file.path else { return }
         tab.relocate(to: indexed, in: library)
         renamePaths(from: old, to: new)
     }

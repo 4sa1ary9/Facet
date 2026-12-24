@@ -12,7 +12,8 @@ public struct Entry: Encodable {
 }
 
 extension Document {
-    var isGuide: Bool { ["AGENTS.md", "README.md"].contains(url.lastPathComponent) }
+    static func isGuide(_ name: String) -> Bool { name == "AGENTS.md" || name == "README.md" }
+    var isGuide: Bool { Self.isGuide(url.lastPathComponent) }
     var isWiki: Bool { relative.hasPrefix(library.layer("wiki") + "/") && !isGuide }
 
     struct Card {
@@ -33,7 +34,6 @@ extension Document {
 
 extension Note {
     func cards(in library: Library, relative: String) -> [Document.Card] {
-        let isGuide = ["AGENTS.md", "README.md"].contains((relative as NSString).lastPathComponent)
         let isWiki = relative.hasPrefix(library.layer("wiki") + "/")
         let rules = library.manifest.cards
         if rules == nil && [library.careerPrefix + "qbank-practice.md", library.careerPrefix + "pbank-practice.md"].contains(relative) { return [] }
@@ -43,7 +43,7 @@ extension Note {
             return relative == from || relative.hasPrefix(from + "/")
         }
         let back = rules == nil && isWiki ? "核心理解" : applicable?.compactMap(\.back).first
-        if let back, !isGuide {
+        if let back, !Document.isGuide((relative as NSString).lastPathComponent) {
             result.append(.init(title: title, back: back))
         }
         let patterns = applicable?.compactMap(\.block) ?? ["^q-*", "^p-*"]

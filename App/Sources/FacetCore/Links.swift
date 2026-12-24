@@ -318,8 +318,8 @@ extension Index {
     }
 
     package func fileURL(for path: String) throws -> URL {
-        if let target = graph.assets[path], let library = libraries.first(where: { target.hasPrefix($0.id + "/") }) {
-            let url = library.root.appendingPathComponent(String(target.dropFirst(library.id.count + 1)))
+        if let target = graph.assets[path], let library = libraries.library(for: target) {
+            let url = library.fileURL(for: target)
             guard url.matchesResolvedPath,
                   try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw FacetError.denied }
             return url

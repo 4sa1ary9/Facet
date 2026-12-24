@@ -322,7 +322,7 @@ extension TodayModel {
 
     @discardableResult
     func updateStudy(_ browser: BrowserModel, _ name: @autoclosure () -> String, undoable: Bool = true,
-                     _ change: (Learning) throws -> Void) -> String? {
+                     _ change: (Learning) throws -> Void) -> (at: Date?, error: String?) {
         let previous = lastStudy?.at
         var failure: String?
         let text: String
@@ -332,20 +332,16 @@ extension TodayModel {
         } catch {
             text = error.localizedDescription
             failure = text
-            if lastStudy?.at == previous {
-                browser.message = text
-                return text
-            }
         }
-        guard let action = lastStudy, action.at != previous else {
-            if !undoable || studyError != nil { browser.message = text }
-            return nil
+        guard let at = lastStudy?.at, at != previous else {
+            if failure != nil || !undoable || studyError != nil { browser.message = text }
+            return (nil, failure)
         }
         browser.notice = .init(text: text, action: ("撤销", { [weak self, weak browser] in
-            guard let self, let browser, lastStudy?.at == action.at else { return }
+            guard let self, let browser, lastStudy?.at == at else { return }
             undoStudy(browser)
         }))
-        return failure ?? studyError
+        return (at, failure ?? studyError)
     }
 
     func undoStudy(_ browser: BrowserModel) {
@@ -391,7 +387,7 @@ extension TodayModel {
 
     func complete(_ task: StudyTask, browser: BrowserModel, grade: Learning.Grade? = nil, fromDocument: Bool = false) {
         let title = browser.taskTitle(task)
-        let error = updateStudy(browser, grade == nil ? "完成 \(title)" : "为 \(title) 评分") { current in
+        let (at, error) = updateStudy(browser, grade == nil ? "完成 \(title)" : "为 \(title) 评分") { current in
             if let grade {
                 guard let point = task.point, current.containsReview(point), review?.current?.id != task.id || review?.day == current.day
                 else { throw FacetError("复习任务已变化。") }
@@ -404,8 +400,7 @@ extension TodayModel {
             }
         }
         guard error == nil else { return }
-        if let grade, review?.current?.id == task.id,
-           let at = lastStudy?.at, let due = learning?.points[task.id]?.due {
+        if let grade, let at, review?.current?.id == task.id, let due = learning?.points[task.id]?.due {
             review?.score(grade, at: at, due: due)
         }
         if fromDocument {

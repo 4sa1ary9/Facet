@@ -77,7 +77,7 @@ struct MaterialSheet: View {
         let title = request.pointID.flatMap { model.learning?.points[$0]?.title } ?? browser.notes[request.id]?.title ?? request.id
         error = model.updateStudy(browser, request.finish ? "完成 \(title)" : "更新参考资料", undoable: request.finish) {
             try $0.confirm(request, chosen: chosen, actualMinutes: minutes)
-        }
+        }.error
         if error == nil { dismiss() }
     }
 }

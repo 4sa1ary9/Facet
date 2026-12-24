@@ -79,11 +79,11 @@ struct TrackTests {
             let options = try #require(preview.trackOptions.first?.topics.first)
             #expect(options.ids.contains(model) && options.ids.contains { $0.hasSuffix("#^q-cache") })
             #expect(options.paths.contains(file) && !options.paths.contains { $0.hasSuffix("qbank.md") })
-            let picks = try preview.suggest(using: ProcessingRun(), agent: .claude, recent: [], wish: nil,
+            let reply = try preview.suggest(using: ProcessingRun(), agent: .claude, recent: [], wish: nil,
                                             day: preview.day, executable: root.appendingPathComponent("fake-agent"))
-            let result = preview.selection(picks, day: preview.day)
+            let result = preview.selection(reply.picks, day: preview.day)
             #expect(result.accepted.map(\.id) == [model, file, "cv-crack:skeleton"])
-            #expect(result.skipped == ["agent:wiki/工具.md"])
+            #expect(reply.skipped + result.skipped == ["agent:wiki/工具.md"])
             let added = try preview.add(result.accepted, day: preview.day, wish: nil, at: now)
             #expect(added.count == 3)
             let log = try WorkspaceLog(index.workspace, for: .study)
@@ -118,15 +118,15 @@ struct TrackTests {
             #expect(!options.ids.contains(model))
             let raw = try preview.suggest(using: ProcessingRun(), agent: .claude, recent: [], wish: nil,
                                           day: preview.day, executable: fake)
-            let choices = preview.selection(raw, day: preview.day).accepted
+            let choices = preview.selection(raw.picks, day: preview.day).accepted
             #expect(choices.map(\.id) == [model, id])
             #expect(choices.first?.placement?.track == track.id && choices.last?.placement == nil)
             let wish = try Learning.recommendationPreview(index, at: now, minutes: 120, searchTracks: false)
-            let picks = try wish.suggest(using: ProcessingRun(), agent: .claude, recent: [], wish: "模型",
+            let reply = try wish.suggest(using: ProcessingRun(), agent: .claude, recent: [], wish: "模型",
                                          day: wish.day, executable: fake)
             let input = try String(contentsOf: root.appendingPathComponent("selection-input"), encoding: .utf8)
             #expect(!input.contains("进行中的主线"))
-            let themed = wish.selection(picks, day: wish.day, wish: "模型").accepted
+            let themed = wish.selection(reply.picks, day: wish.day, wish: "模型").accepted
             #expect(themed.contains { $0.id == model } && themed.allSatisfy { $0.placement == nil })
         }
     }
@@ -162,8 +162,9 @@ struct TrackTests {
             let manual = try Learning.recommendationPreview(index, at: now, minutes: 45)
             let choices = manual.selection(picks, day: day).accepted
             #expect(choices.count == 2)
-            let remaining = [Track(goal: "其他")]
-            let updated = manual.selection(choices, day: day, tracks: remaining)
+            try index.workspace.saveTracks([Track(goal: "其他")])
+            let latest = try Learning.recommendationPreview(index, at: now, minutes: 45, searchTracks: false)
+            let updated = latest.selection(choices, day: day)
             #expect(updated.accepted.count == 2 && updated.accepted.allSatisfy { $0.placement == nil })
         }
     }

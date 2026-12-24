@@ -134,13 +134,15 @@ extension TodayModel {
         }
         showReview(browser)
         if review != nil && !continuing { checkReview(browser); return }
-        let previous = lastStudy?.at
+        var addedAt: Date?
         if let learning, pendingReviews(in: learning).isEmpty {
-            guard updateStudy(browser, "将推荐复习加入今日待办", { current in
+            let result = updateStudy(browser, "将推荐复习加入今日待办") { current in
                 if pendingReviews(in: current).isEmpty {
                     try current.addRecommendedReviews()
                 }
-            }) == nil else { return }
+            }
+            guard result.error == nil else { return }
+            addedAt = result.at
         } else {
             refreshStudy(browser)
         }
@@ -148,7 +150,6 @@ extension TodayModel {
             browser.message = studyError ?? "当前没有可复习的知识点。"
             return
         }
-        let addedAt = lastStudy?.at == previous ? nil : lastStudy?.at
         review = ReviewSession(day: learning.day, queue: pendingReviews(in: learning), addedAt: addedAt)
     }
 
@@ -200,13 +201,13 @@ extension TodayModel {
         guard let session = review, let mark = session.mark else { return }
         checkReview(browser)
         guard review?.mark?.id == mark.id else { return }
-        let error = updateStudy(browser, grade == nil ? "暂停复习" : "为划线评分") { study in
+        let (at, error) = updateStudy(browser, grade == nil ? "暂停复习" : "为划线评分") { study in
             guard study.day == session.day, study.containsReview(mark),
                   !session.daily || study.remainingHighlights > 0 else { throw FacetError("划线复习任务已变化。") }
             if let grade { try study.rate(mark, grade: grade) }
             else { try study.editHighlight(mark.id, paused: true) }
         }
-        if error == nil, let at = lastStudy?.at, let next = learning?.marks[mark.id] {
+        if error == nil, let at, let next = learning?.marks[mark.id] {
             if let grade { review?.score(grade, at: at, due: next.due) }
             else { review?.pause(at: at) }
         }

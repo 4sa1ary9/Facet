@@ -16,10 +16,10 @@ extension Learning {
                                   model: String, preset: AgentPreset, executable: URL?) throws -> Recommendation? {
         let preview = try recommendationPreview(index, at: at, minutes: minutes, searchTracks: wish == nil)
         if automatic && preview.recommendedToday { return nil }
-        let picks = try preview.suggest(using: run, agent: agent, recent: recent, wish: wish, day: day,
+        let reply = try preview.suggest(using: run, agent: agent, recent: recent, wish: wish, day: day,
                                         model: model, preset: preset, executable: executable)
-        let (accepted, skipped) = preview.selection(picks, day: day, wish: wish)
-        return Recommendation(picks: accepted, skipped: skipped.count, day: day, wish: wish, automatic: automatic)
+        let (accepted, skipped) = preview.selection(reply.picks, day: day, wish: wish)
+        return Recommendation(picks: accepted, skipped: reply.skipped.count + skipped.count, day: day, wish: wish, automatic: automatic)
     }
 
     // 等待 Agent 时可以继续学习。写入前只复核首次通过的条目，避免用超量项补位。
@@ -161,7 +161,7 @@ extension Learning {
 
     func suggest(using run: ProcessingRun, agent: RecordAgent, recent: [String], wish: String?,
                  day: String, model: String = "", preset: AgentPreset? = nil,
-                 executable: URL? = nil) throws -> [Pick] {
+                 executable: URL? = nil) throws -> (picks: [Pick], skipped: [String]) {
         let workspace = index.workspace
         let history = plan.latest.values.sorted { $0.at > $1.at }
         let exclude = history.filter { $0.excludesRecommendation(on: day) }
@@ -202,27 +202,31 @@ extension Learning {
         """
         let reply = try run.ask(agent, workspace: workspace.root, preset: preset ?? workspace.preset("reading"),
                                 prompt: prompt, model: model, executable: executable).decode(Reply.self)
-        // 部分条目缺字段时只跳过该项，保留其余建议和跳过原因。
-        return reply.picks.map { item in
+        var picks = [Pick]()
+        var skipped = [String]()
+        for item in reply.picks {
             let candidate = item.id.flatMap { id in candidates.first { $0.id == id } }
-            let point = item.id.flatMap { points[$0] }
-            let path = item.path ?? (candidate?.path ?? point?.path).flatMap { plan.files[$0] } ?? ""
+            let linked = item.relatedTo == nil ? nil : item.id.flatMap { points[$0] }
+            let path = item.path ?? (candidate?.path ?? linked?.path).flatMap { plan.files[$0] } ?? ""
             let offered = item.id != nil || item.relatedTo != nil || extra.contains(path)
-            let valid = offered && ((item.id == nil) != (item.path == nil))
-            return Pick(path: path, reason: valid ? item.reason ?? "" : "", candidateID: item.id, relatedTo: item.relatedTo,
-                        requested: wish == nil ? item.topic.flatMap { trackKeys[$0] } : nil)
+            guard offered, !path.isEmpty, item.id == nil || item.path == nil, let reason = item.reason else {
+                skipped.append(item.id ?? (path.isEmpty ? "缺少路径" : path))
+                continue
+            }
+            picks.append(Pick(path: path, reason: reason, candidateID: item.id, relatedTo: item.relatedTo,
+                              requested: wish == nil ? item.topic.flatMap { trackKeys[$0] } : nil))
         }
+        return (picks, skipped)
     }
 
-    func selection(_ picks: [Pick], day: String, wish: String? = nil,
-                   tracks: [Track]? = nil) -> (accepted: [Pick], skipped: [String]) {
+    func selection(_ picks: [Pick], day: String, wish: String? = nil) -> (accepted: [Pick], skipped: [String]) {
         var accepted = [Pick]()
         var skipped = [String]()
         var seen = Set<String>()
         var counts = [StudyArea: Int]()
         var unavailable = Set<String>()
         var sources = [String: StudyLink]()
-        let active = tracks ?? activeTracks
+        let active = activeTracks
         func ongoing(_ placement: Track.Placement?) -> Track.Placement? {
             guard let placement, active.contains(where: { $0.id == placement.track }) else { return nil }
             return placement
@@ -292,7 +296,7 @@ extension Learning {
                   !paper || chosenPaper == nil || chosenPaper == target,
                   counts[area, default: 0] < Self.pickLimit, (1...200).contains(reason.count), !reason.contains(where: \.isNewline),
                   plan.valid(pick.path), path == pick.path || plan.valid(path), seen.insert(key).inserted else {
-                skipped.append(pick.candidateID ?? (path.isEmpty ? "缺少路径" : path))
+                skipped.append(pick.candidateID ?? path)
                 continue
             }
             counts[area, default: 0] += 1
@@ -310,8 +314,7 @@ extension Learning {
         guard day >= localDay(at), self.day == localDay(at) else {
             throw FacetError("日期已变更，请重新选文。")
         }
-        let tracks = try wish == nil ? index.workspace.tracks().filter { $0.ended == nil } : []
-        let (accepted, skipped) = selection(picks, day: day, wish: wish, tracks: tracks)
+        let (accepted, skipped) = selection(picks, day: day, wish: wish)
         let refresh = day == self.day && wish == nil
         var points = [PointEvent]()
         var events = [PlannedReading]()

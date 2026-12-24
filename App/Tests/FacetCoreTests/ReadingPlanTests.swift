@@ -243,8 +243,15 @@ struct ReadingPlanTests {
                                           day: preview.day, executable: root.appendingPathComponent("fake-agent"))
             let input = try String(contentsOf: root.appendingPathComponent("selection-input"), encoding: .utf8)
             #expect(input.contains("cv-crack:skeleton") && input.contains("linked"))
-            let result = preview.selection(raw, day: preview.day)
-            #expect(result.accepted.map(\.id) == [paper, "cv-crack:skeleton"] && result.skipped.count == 4)
+            let result = preview.selection(raw.picks, day: preview.day)
+            #expect(raw.skipped == ["llm/notes/资料.md"])
+            #expect(result.accepted.map(\.id) == [paper, "cv-crack:skeleton"])
+            #expect(result.skipped == ["llm:wiki/模型 A.md", "agent:wiki/工具.md", other])
+            let batch = try Learning.recommend(index, at: start, minutes: 45, day: preview.day, wish: "关联测试",
+                                               automatic: false, recent: [], using: ProcessingRun(), agent: .claude,
+                                               model: "", preset: index.workspace.preset("reading"),
+                                               executable: root.appendingPathComponent("fake-agent"))
+            #expect(batch?.skipped == 4)
             let added = try preview.add(result.accepted, day: preview.day, wish: nil, at: start + 1)
             #expect(added.count == 2)
             let box = try Learning(index, at: start + 2, preview: false)
@@ -431,7 +438,7 @@ struct ReadingPlanTests {
             var plan = preview.plan
             let reply = try preview.suggest(using: ProcessingRun(), agent: .claude, recent: [], wish: "论文",
                                             day: tomorrow, executable: root.appendingPathComponent("fake-agent"))
-            let picks = preview.selection(reply, day: tomorrow).accepted
+            let picks = preview.selection(reply.picks, day: tomorrow).accepted
             #expect(picks.map(\.id) == [paper])
             try plan.offer(#require(plan.targets[paper]), at: start + 1)
             let current = try Learning.recommendationPreview(index, at: start + 2, minutes: 45)
@@ -795,7 +802,7 @@ struct ReadingPlanTests {
             try plan.readNext(article, at: yesterday)
             try plan.save([.init(at: yesterday, path: old, day: localDay(yesterday), reason: "已读", action: .done)])
             let preview = try Learning.recommendationPreview(index, at: start, minutes: 120)
-            let picks = try preview.suggest(using: ProcessingRun(), agent: .claude, recent: [], wish: nil,
+            let reply = try preview.suggest(using: ProcessingRun(), agent: .claude, recent: [], wish: nil,
                                             day: preview.day, executable: root.appendingPathComponent("fake-agent"))
             let calls = try String(contentsOf: root.appendingPathComponent("calls"), encoding: .utf8)
             #expect(calls.contains("个人积累") && calls.contains("课题") && calls.contains("toread.md"))
@@ -803,7 +810,7 @@ struct ReadingPlanTests {
             #expect(input.contains("复习") && input.contains("下次读") && input.contains("模型 A"))
             #expect(input.contains("课题论文已标记读完：[\"\(old)\"]"))
             #expect(input.contains(" \(paper)") && !input.contains(" \(old)"))
-            let accepted = preview.selection(picks, day: preview.day).accepted
+            let accepted = preview.selection(reply.picks, day: preview.day).accepted
             #expect(accepted.map(\.area) == [.personal, .research])
             #expect(try Learning(index, at: start, preview: false).candidates.map(\.id) == ["agent:wiki/工具.md"])
             _ = try preview.add(accepted, day: preview.day, wish: nil, at: start)
@@ -842,18 +849,19 @@ struct ReadingPlanTests {
             let wish = "复习频域"
             let day = localDay(start)
             let recent = try [frequency, model].map { try #require(preview.plan.targets[$0]) }
-            let picks = try preview.suggest(using: ProcessingRun(), agent: agent, recent: recent, wish: wish, day: day, executable: fake)
-            let result = try preview.add(picks, day: day, wish: wish, at: start)
+            let reply = try preview.suggest(using: ProcessingRun(), agent: agent, recent: recent, wish: wish, day: day, executable: fake)
+            let result = try preview.add(reply.picks, day: day, wish: wish, at: start)
             var plan = try ReadingPlan(index)
             #expect(result.count == 2)
-            #expect(result.skipped == ["缺少路径", "遗漏理由.md", "../outside.md", "llm/wiki/链接.md",
-                                       "llm/wiki/缺失.md", "records/2026/12/20261215-213000-bridge.md"])
+            #expect(reply.skipped == ["缺少路径", "遗漏理由.md", "../outside.md", "llm/wiki/链接.md",
+                                      "llm/wiki/缺失.md", "records/2026/12/20261215-213000-bridge.md"])
+            #expect(result.skipped.isEmpty)
             #expect(plan.targets[frequency] == "cv-crack/wiki/frequency/频域.md")
             #expect(plan.latest[frequency]?.reason == "复习频域特征。")
             let calls = try String(contentsOf: root.appendingPathComponent("calls"), encoding: .utf8)
             #expect(agent == .codex ? calls.contains("--sandbox read-only") : !calls.contains("Write"))
             let extra = try preview.suggest(using: ProcessingRun(), agent: agent, recent: [], wish: "附加字段", day: day, executable: fake)
-            #expect(extra.map(\.path) == [model])
+            #expect(extra.picks.isEmpty && extra.skipped == [model])
             let scoped = try Index(workspace: root, scope: "cv-crack", databaseURL: db)
             #expect(try scoped.today(at: start).items.isEmpty)
             try plan.change(#require(plan.latest[frequency]), to: .today, at: start)

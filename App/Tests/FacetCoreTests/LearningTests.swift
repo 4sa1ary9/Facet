@@ -595,7 +595,7 @@ struct LearningTests {
 
     @Test func researchPaperQuestionDoesNotReserveTheWholePaper() throws {
         try withWorkspace { root, db in
-            try Data("facet: 1\nid: cv-crack\n".utf8).write(to: root.appendingPathComponent("computer-vision/facet.yaml"))
+            try Data("facet: 1\nid: cv-crack\nstudy_area: research\n".utf8).write(to: root.appendingPathComponent("computer-vision/facet.yaml"))
             let file = root.appendingPathComponent("computer-vision/notes/another/note.md")
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data("问题 ^q-other\n".utf8).write(to: file)

@@ -1,6 +1,8 @@
 facet: 1
 id: cv-crack
 description: 裂缝领域
+study_area: research
+tag: cv
 layers:
   notes: {path: notes, unit: "{slug}/note.md"}
 cards:

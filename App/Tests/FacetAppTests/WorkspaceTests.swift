@@ -231,6 +231,45 @@ struct WorkspaceTests {
         #expect(model.review?.position == 1 && model.review?.mark == nil && browser.message == nil)
     }
 
+    @Test func loggedHighlightTagsMatchLibrariesDeclaringThem() async throws {
+        let fm = FileManager.default
+        let name = UUID().uuidString
+        let base = fm.temporaryDirectory.appendingPathComponent(name)
+        let root = base.appendingPathComponent("Knowledge")
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        func write(_ path: String, _ text: String) throws {
+            let file = root.appendingPathComponent(path)
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        try write("computer-vision/facet.yaml", "facet: 1\nid: cv-crack\nstudy_area: research\ntag: cv\n")
+        try write("computer-vision/wiki/笔记.md", "正文")
+        try write("llm/facet.yaml", "facet: 1\ncolor: blue\n")
+        try write("llm/wiki/笔记.md", "正文")
+        // 依次为库的默认标签、原文件已删除、改过的旧标签，以及没有库声明的旧标签。
+        let marks = [("computer-vision/wiki/笔记.md", nil), ("computer-vision/wiki/已删除.md", nil),
+                     ("llm/wiki/笔记.md", "cv"), ("computer-vision/wiki/笔记.md", "llm"), ("llm/wiki/笔记.md", "algorithm")]
+        let ids = marks.map { _ in UUID() }
+        var log = ""
+        for (id, mark) in zip(ids, marks) {
+            log += #"{"type":"mark.add","at":1797900000000,"id":"\#(id)","path":"\#(mark.0)","offset":0,"quote":"正文","prefix":"","suffix":""}"# + "\n"
+            if let tag = mark.1 { log += #"{"type":"mark.edit","at":1797900001000,"id":"\#(id)","tag":"\#(tag)"}"# + "\n" }
+        }
+        try write(".facet/log/2026-12/旧设备.jsonl", log)
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        let study = try Learning(#require(browser.index))
+        let tags = try ids.map { StudyTag(try #require(study.marks[$0]), browser: browser) }
+        #expect(tags.map(\.name) == ["cv", "cv", "cv", "llm", "algorithm"])
+        #expect(tags.map(\.color) == [.purple, .purple, .purple, .blue, .secondary])
+        #expect(browser.highlightTags(study) == ["algorithm", "cv", "llm"])
+    }
+
     @Test func pdfHighlightRangesAndText() async throws {
         #expect(Highlight.pdfText("  A multi-\nline   example\n中文换\n行") == "A multiline example 中文换行")
         let fm = FileManager.default

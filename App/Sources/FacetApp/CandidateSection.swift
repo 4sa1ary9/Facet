@@ -100,7 +100,7 @@ struct CandidateSection: View {
                             .multilineTextAlignment(.leading).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }
                     .buttonStyle(.plain).pointerStyle(.link).help(full + "\n" + item.path).accessibilityLabel(full)
-                    StudyTag(path: item.path, point: item.point, study: study, browser: browser)
+                    StudyTag(path: item.path, point: item.point, browser: browser)
                     Spacer(minLength: 0)
                     Text("\(study.manualMinutes(for: item)) 分钟")
                         .monospacedDigit().interfaceFont(.callout).foregroundStyle(.secondary).fixedSize()

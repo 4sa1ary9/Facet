@@ -841,8 +841,8 @@ struct ReadingPlanTests {
             let fake = root.appendingPathComponent("fake-agent")
             try fm.createSymbolicLink(atPath: root.appendingPathComponent("llm/wiki/链接.md").path, withDestinationPath: "模型 A.md")
             // 两篇 wiki 按文章提供，保留合法路径和越界路径混合返回的场景。
-            for (folder, id) in [("llm", "llm"), ("computer-vision", "cv-crack")] {
-                try Data("facet: 1\nid: \(id)\ncards: []\n".utf8).write(to: root.appendingPathComponent("\(folder)/facet.yaml"))
+            for (folder, id, area) in [("llm", "llm", "personal"), ("computer-vision", "cv-crack", "research")] {
+                try Data("facet: 1\nid: \(id)\nstudy_area: \(area)\ncards: []\n".utf8).write(to: root.appendingPathComponent("\(folder)/facet.yaml"))
             }
             let index = try Index(workspace: root, databaseURL: db)
             let preview = try Learning.recommendationPreview(index, at: start, minutes: 45, searchTracks: false)

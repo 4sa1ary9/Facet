@@ -23,9 +23,6 @@ struct HighlightSidebar: View {
         func title(_ key: String) -> String {
             browser.documentTitle(key) ?? (key as NSString).lastPathComponent
         }
-        func domain(_ path: String) -> String {
-            StudyTag.resolve(path, study: study, browser: browser).0
-        }
         let tags = browser.highlightTags(study)
         let matches = study.marks.values.filter { mark in
             let path = mark.currentOrOriginalPath
@@ -33,7 +30,7 @@ struct HighlightSidebar: View {
                 $0.localizedCaseInsensitiveContains(query)
             } || mark.anchor.heading.contains { $0.localizedCaseInsensitiveContains(query) }
         }
-        let counts = Dictionary(grouping: matches) { $0.tag ?? domain($0.currentOrOriginalPath) }
+        let counts = Dictionary(grouping: matches) { StudyTag($0, browser: browser).name }
         let items = (tag.isEmpty ? matches : counts[tag] ?? []).sorted { $0.created > $1.created }
         let groups = Dictionary(grouping: items, by: group)
         let available = items.filter { !$0.paused }
@@ -99,7 +96,7 @@ struct HighlightSidebar: View {
                     HStack(spacing: 5) {
                         Text(mark.path == nil ? "文件未找到" : mark.locationText)
                             .interfaceFont(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        if let tag = mark.tag { StudyTag(path: tag, study: study, browser: browser) }
+                        if mark.tag != nil { StudyTag(mark, browser: browser) }
                     }
                 }
                 .padding(.leading, 9)
@@ -122,8 +119,7 @@ struct HighlightSidebar: View {
 
 extension BrowserModel {
     func highlightTags(_ study: Learning) -> [String] {
-        Set(libraries.map { StudyTag.resolve($0.id, study: study, browser: self).0 })
-            .union(study.marks.values.compactMap(\.tag)).sorted()
+        Set(libraries.map(\.tag)).union(study.marks.values.compactMap(\.tag)).sorted()
     }
 }
 

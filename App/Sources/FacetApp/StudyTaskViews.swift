@@ -3,40 +3,55 @@ import SwiftUI
 
 struct StudyTag: View {
     @Environment(\.colorScheme) private var scheme
-    let path: String
-    var point: StudyPoint?
-    let study: Learning
-    let browser: BrowserModel
-
-    static func resolve(_ path: String, career: Bool = false, study: Learning, browser: BrowserModel) -> (String, Color) {
-        let library = String(path.prefix { $0 != "/" })
-        let folder = browser.libraries.first { $0.id == library }?.root.lastPathComponent
-        let names = [library, folder].compactMap { $0?.lowercased() }
-        if career || names.contains("career") { return ("career", .orange) }
-        for name in names {
-            switch name {
-            case "computer-vision", "cv": return ("cv", .purple)
-            case "llm", "llms": return ("llm", .blue)
-            case "agent", "agents": return ("agent", .teal)
-            case "backend": return ("backend", .green)
-            case "algorithm", "algorithms": return ("algorithm", .indigo)
-            case "artificial-intelligence", "ai": return ("ai", .blue)
-            default: continue
-            }
-        }
-        let name = names.first { $0.allSatisfy(\.isASCII) }
-        if study.plan.area(of: path) == .research { return (name ?? "research", .purple) }
-        return (name ?? "personal", .secondary)
-    }
+    let name: String
+    let color: Color
 
     var body: some View {
-        let (name, color) = Self.resolve(path, career: point?.career == true, study: study, browser: browser)
         Text(verbatim: name)
             .interfaceFont(.callout).fontWeight(.regular)
             .foregroundStyle(color.mix(with: .primary, by: scheme == .dark ? 0.65 : 0.35))
             .padding(.horizontal, 6).padding(.vertical, 1)
             .background(color.opacity(scheme == .dark ? 0.24 : 0.10), in: RoundedRectangle(cornerRadius: 4))
             .lineLimit(1).layoutPriority(1)
+    }
+}
+
+extension StudyTag {
+    init(path: String, point: StudyPoint? = nil, browser: BrowserModel) {
+        // 原文件找不到的划线只有磁盘路径，开头不一定是库 ID。
+        let library = browser.libraries.library(for: path)
+            ?? browser.libraries.document(at: URL(fileURLWithPath: path, relativeTo: browser.root))?.library
+        // 放在其他库里的求职内容单独归为 career，见 PLAN §3.2。
+        if point?.career == true, library?.isCareer != true {
+            self.init(name: "career", color: .orange)
+        } else {
+            self.init(name: library?.tag ?? path.prefix { $0 != "/" }.lowercased(), color: library?.color.tint ?? .secondary)
+        }
+    }
+
+    // 日志只存改过的标签名，颜色取自声明了同名标签的库。
+    init(_ mark: Highlight, browser: BrowserModel) {
+        if let tag = mark.tag {
+            self.init(name: tag, color: browser.libraries.first { $0.tag == tag }?.color.tint ?? .secondary)
+        } else {
+            self.init(path: mark.currentOrOriginalPath, browser: browser)
+        }
+    }
+}
+
+private extension FacetCore.Library.Color {
+    var tint: Color {
+        switch self {
+        case .orange: .orange
+        case .green: .green
+        case .teal: .teal
+        case .blue: .blue
+        case .indigo: .indigo
+        case .purple: .purple
+        case .pink: .pink
+        case .brown: .brown
+        case .gray: .secondary
+        }
     }
 }
 
@@ -86,7 +101,7 @@ struct StudyGroups<Row: View>: View {
         for item in items {
             let peers = Set((study.relatedTasks[item.id] ?? []).map(\.id))
             let track = study.placement(of: item)?.track
-            let name = track?.uuidString ?? StudyTag.resolve(item.path, career: item.point?.career == true, study: study, browser: browser).0
+            let name = track?.uuidString ?? StudyTag(path: item.path, point: item.point, browser: browser).name
             if let i = groups.firstIndex(where: { group in
                 track == nil && group.items.contains { peers.contains($0.id) && study.placement(of: $0) == nil }
             })
@@ -175,8 +190,7 @@ struct RelatedTaskSheet: View {
                                 })) {
                                     HStack {
                                         Text(verbatim: task.title).interfaceFont(.body).lineLimit(2).help(task.path)
-                                        StudyTag(path: task.path, point: task.pointID.flatMap { study.points[$0] },
-                                                 study: study, browser: browser)
+                                        StudyTag(path: task.path, point: task.pointID.flatMap { study.points[$0] }, browser: browser)
                                         Spacer()
                                         if let status = task.status { Text(status).foregroundStyle(.secondary) }
                                     }
@@ -209,7 +223,7 @@ struct RelatedTaskSheet: View {
             } label: {
                 Text(verbatim: task.title).interfaceFont(.body).lineLimit(2).multilineTextAlignment(.leading)
             }.buttonStyle(.plain).pointerStyle(.link).help(task.path)
-            StudyTag(path: task.path, point: point, study: study, browser: browser)
+            StudyTag(path: task.path, point: point, browser: browser)
             Spacer()
             if let item = study.candidates.first(where: { $0.id == task.id }) {
                 let limit = study.limit(for: [item])

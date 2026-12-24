@@ -36,7 +36,7 @@ struct MaterialSheet: View {
                         VStack(alignment: .leading) {
                             HStack {
                                 Text(verbatim: point.title).interfaceFont(.body).lineLimit(1)
-                                StudyTag(path: point.path, point: point, study: study, browser: browser)
+                                StudyTag(path: point.path, point: point, browser: browser)
                             }
                             Text(point.path).interfaceFont(.caption).foregroundStyle(.secondary)
                         }

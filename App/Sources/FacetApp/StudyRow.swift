@@ -304,9 +304,7 @@ struct StudyRow: View {
                             .buttonStyle(.plain).foregroundStyle(.primary).pointerStyle(.link).fontWeight(.medium).lineLimit(2)
                             .multilineTextAlignment(.leading).accessibilityLabel(title)
                             .help([title, task.path, task.article?.reason].compactMap { $0 }.joined(separator: "\n"))
-                        if let study = model.learning {
-                            StudyTag(path: task.path, point: point, study: study, browser: browser)
-                        }
+                        StudyTag(path: task.path, point: point, browser: browser)
                     }
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
                         let text = detail

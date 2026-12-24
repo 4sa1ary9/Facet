@@ -339,7 +339,7 @@ struct ReviewSessionView: View {
         let math = mark.page == nil && (before + mark.anchor.text + after).contains("$")
         Text(verbatim: title).interfaceFont(.title2).fontWeight(.semibold).accessibilityAddTraits(.isHeader)
         HStack {
-            StudyTag(path: mark.tag ?? mark.currentOrOriginalPath, study: study, browser: browser)
+            StudyTag(mark, browser: browser)
             Text(mark.locationText)
                 .interfaceFont(.callout).foregroundStyle(.secondary)
         }

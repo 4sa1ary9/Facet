@@ -6,7 +6,7 @@ import MCP
 struct MCPCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(commandName: "mcp", abstract: "通过 stdio 启动只读知识库 MCP 服务。")
     @OptionGroup var location: Location
-    @Option(help: "本服务锁定的检索范围，如 computer-vision") var scope: String?
+    @Option(help: "本服务锁定的检索范围，可用库 ID、库 ID:模式、库 ID:专题，或 workspace.json 中的命名范围") var scope: String?
     @Flag(help: "检索全部知识库，包括工作区接入的外部只读资料") var all = false
 
     func validate() throws {

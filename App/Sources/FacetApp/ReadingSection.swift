@@ -158,10 +158,10 @@ struct ReadingSection: View {
             let target = model.plan?.targets[item.path]
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    if let target, let study = model.learning {
+                    if let target {
                         HStack(alignment: .firstTextBaseline, spacing: 7) {
                             articleLink(target, reason: item.reason).buttonStyle(.plain).fontWeight(.medium).lineLimit(2)
-                            StudyTag(path: target, study: study, browser: browser)
+                            StudyTag(path: target, browser: browser)
                         }
                         Text(readingDetail(item, target: target))
                             .foregroundStyle(.secondary).interfaceFont(.callout).lineLimit(1).truncationMode(.middle)

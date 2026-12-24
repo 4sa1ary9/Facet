@@ -171,6 +171,9 @@ Facet 是完全本地运行的 macOS 原生个人知识系统，面向本机单�
 facet: 1
 id: cv-crack
 description: 裂缝检测与分割论文、复现；问裂缝相关问题时用
+study_area: research
+tag: cv
+color: purple
 layers:
   raw:   {path: raw, readonly: true}
   notes: {path: notes, unit: "{slug}/note.md"}
@@ -181,6 +184,16 @@ cards:
 scopes:
   segmentation: {include: ["notes/**", "wiki/segmentation/**"]}
 ```
+
+除 `career` 的默认约定外，课题归属、领域标签和颜色只由清单声明。取值无效时中止加载，并指出是哪个清单文件。
+
+| 字段 | 取值 | 省略时 |
+|---|---|---|
+| `study_area` | `research` 为课题，`personal` 为个人积累 | 个人积累 |
+| `tag` | 领域标签上显示的名称 | 库 ID 的小写 |
+| `color` | `orange`、`green`、`teal`、`blue`、`indigo`、`purple`、`pink`、`brown`、`gray` | 课题 `purple`，求职库 `orange`，其余 `gray` |
+
+其他库 `career/` 下的题目单独归为 `career` 标签。划线改过的标签按名称写入日志，显示时取声明了同名标签的库的颜色，没有库声明时用灰色。清单里的 `tag` 改名后，日志里的旧名称保持不变。
 
 工作区配置、模式和专题的实际语法见 [MCP 与命令行](MCP.md)。没有清单的库按默认约定读取：`raw/` 只读，`notes/**/note.md` 为论文，`wiki/` 为概念页，带 `^q-` / `^p-` 的块为题目卡片。默认题库位于 `career/`，库 ID 或目录名为 `career` 时直接在库根读取 `qbank.md` 和 `pbank.md`，career 模式覆盖全库。两种布局都跳过对应的 `qbank-practice.md` 和 `pbank-practice.md` 重复卡片，练习文件照常索引。
 

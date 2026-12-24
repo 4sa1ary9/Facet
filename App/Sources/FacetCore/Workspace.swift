@@ -43,20 +43,31 @@ struct Manifest: Decodable, Sendable {
     var scopes: [String: Rule]?
     var modes: [String: Rule]?
     var study_area: String?
+    var tag: String?
+    var color: String?
 }
 
 package struct Library: Sendable {
+    // 只收在标签上看得清、彼此分得开的系统颜色。
+    package enum Color: String, CaseIterable, Sendable {
+        case orange, green, teal, blue, indigo, purple, pink, brown, gray
+    }
+
     package let id: String
     package let root: URL
     let manifest: Manifest
 
     func layer(_ name: String) -> String { manifest.layers?[name]?.path ?? name }
 
-    var careerPrefix: String { id == "career" || root.lastPathComponent == "career" ? "" : "career/" }
+    package var isCareer: Bool { id == "career" || root.lastPathComponent == "career" }
+    var careerPrefix: String { isCareer ? "" : "career/" }
 
-    package var studyArea: StudyArea {
-        if let area = manifest.study_area { return area == "research" ? .research : .personal }
-        return id == "computer-vision" || root.lastPathComponent == "computer-vision" ? .research : .personal
+    package var studyArea: StudyArea { manifest.study_area == "research" ? .research : .personal }
+
+    package var tag: String { manifest.tag ?? id.lowercased() }
+
+    package var color: Color {
+        manifest.color.flatMap(Color.init) ?? (isCareer ? .orange : studyArea == .research ? .purple : .gray)
     }
 
     var modes: [String: Rule] {
@@ -128,6 +139,13 @@ package struct Workspace: Sendable {
                 guard manifest.facet == 1 else { throw FacetError("“\(file.path)”的版本不受支持，仅支持 facet: 1。") }
                 if let area = manifest.study_area, !["research", "personal"].contains(area) {
                     throw FacetError("“\(file.path)”中的 study_area 请使用 research 或 personal。")
+                }
+                if manifest.tag?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
+                    throw FacetError("“\(file.path)”中的 tag 不能为空。")
+                }
+                if let color = manifest.color, Library.Color(rawValue: color) == nil {
+                    let names = Library.Color.allCases.map(\.rawValue).joined(separator: "、")
+                    throw FacetError("“\(file.path)”中的 color 请使用 \(names)。")
                 }
             }
             let id = source.id ?? manifest.id ?? dir.lastPathComponent

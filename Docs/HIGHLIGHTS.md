@@ -69,7 +69,7 @@
 - 正文按划线分别计算可见且未折叠的文字段，绘制与命中共用 `segmentRects`。高亮按文字高度逐行填充，圆角 3 pt，下划线约 1.5 pt。查找匹配最后绘制。不写 `NSTextStorage` 属性。
 - 正文、PDF、复习卡片、侧栏和操作条共用 `Highlight.Color.ink`。深色底色和线条透明度分别为 15% 和 75%，浅色为 20% 和 85%。复习卡片按本条颜色绘制底色和边框。
 - PDF 固定使用浅色组，高亮用 `PDFView.highlightedSelections`，下划线由 `ReadingPDFView` 按页绘制。变更样式或颜色时更新绘制数据，保留查找选区。PDF 只支持单页内连续文字，断行和连字符在 `text` 中规整。划线属于 PDF 文件，多篇论文共用时都能看到。
-- `StudyTag` 的名称与颜色规则提取为共用函数，补上 backend 的颜色。
+- `StudyTag` 的名称与颜色取自各库 `facet.yaml`，规则见 [PLAN §3.2](PLAN.md)。改过的标签按名称匹配库。
 
 ## 5. 暂不做
 

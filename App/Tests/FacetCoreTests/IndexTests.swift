@@ -31,6 +31,46 @@ struct IndexTests {
         }
     }
 
+    @Test func studyAreaTagAndColorComeFromTheManifest() throws {
+        try withWorkspace { root, _ in
+            func library(_ id: String) throws -> Library {
+                try #require(Workspace(root).libraries.first { $0.id == id })
+            }
+            func declare(_ fields: String, in folder: String) throws {
+                let file = root.appendingPathComponent(folder + "/facet.yaml")
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(("facet: 1\n" + fields + "\n").utf8).write(to: file)
+            }
+            let research = try library("cv-crack")
+            #expect(research.studyArea == .research && research.tag == "cv" && research.color == .purple)
+            let plain = try library("llm")
+            #expect(plain.studyArea == .personal && plain.tag == "llm" && plain.color == .gray)
+
+            // 目录名不再决定归属、标签和颜色。
+            try FileManager.default.removeItem(at: root.appendingPathComponent("computer-vision/facet.yaml"))
+            let undeclared = try library("computer-vision")
+            #expect(undeclared.studyArea == .personal && undeclared.tag == "computer-vision" && undeclared.color == .gray)
+
+            try declare("color: blue", in: "llm")
+            #expect(try library("llm").tag == "llm" && library("llm").color == .blue)
+            try declare("study_area: research\ntag: 视觉\ncolor: teal", in: "computer-vision")
+            #expect(try library("computer-vision").tag == "视觉" && library("computer-vision").color == .teal)
+            try declare("id: Robotics\ntag:", in: "computer-vision")
+            #expect(try library("Robotics").tag == "robotics")
+
+            // career 的默认约定可以被声明覆盖。
+            try declare("", in: "career")
+            #expect(try library("career").tag == "career" && library("career").color == .orange)
+            try declare("tag: 求职\ncolor: pink", in: "career")
+            #expect(try library("career").tag == "求职" && library("career").color == .pink)
+
+            for field in ["study_area: 课题", "tag: ' '", "color: yellow"] {
+                try declare(field, in: "llm")
+                #expect(throws: FacetError.self) { try Workspace(root) }
+            }
+        }
+    }
+
     @Test func sidebarDestinations() throws {
         try withWorkspace { root, _ in
             let workspace = try Workspace(root)

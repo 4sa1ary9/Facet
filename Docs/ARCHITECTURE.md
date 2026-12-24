@@ -35,7 +35,8 @@ flowchart LR
 | 决策 | `Workspace.review` 追加事件，`reviews` 重放，`Index.recall` 只搜范围内原记录 | DecisionView、inbox、recall | ProcessingTests |
 | 稍后读与阅读计划 | `Reading.swift` 原位勾选速记链接，`ReadingPlan` 按主笔记重放安排、读完和回访 | 控制台、today、选文 | ProcessingTests、ReadingPlanTests |
 | 知识点与预算 | Catalog 识别卡片，Learning 重放学习历史和排期间隔，StudySidebar 按间隔显示掌握度，LearningOverview 按自然日汇总完成项与到期分布，StudyCandidates 安排预算，Scheduling 为间隔预览和实际评分共用 FSRS 排期，StudyLinks 管关联任务，StudyMaterials 确认读完与参考资料，WorkspaceFiles 管专注区 | 控制台、学习建议和评分，规则见 [AGENTS.md](../AGENTS.md) §8 | LearningTests、SchedulingTests |
-| 学习主线 | Tracks.swift 保存目标与调研结果，Learning 重放归属与进度，ReadingPlan 核对选文 | TodayModel 排队调研，TrackSection 展示主线，StudyGroups 按主线归组 | TrackTests、WorkspaceTests |
+| 学习主线 | Tracks.swift 保存目标与调研结果，Learning 重放归属与进度 | TodayModel 排队调研，TrackSection 展示主线，StudyGroups 按主线归组 | TrackTests、WorkspaceTests |
+| Agent 推荐 | Recommendation.swift 从最新学习状态生成预览、检索主线方向、组装提示词、校验选文并写入候选。`Learning.recommend` 在后台取得结果，`Learning.save` 写入前重新核对 | TodayModel 决定何时推荐，处理取消、提示和额外推荐，CandidateSection 展示 | ReadingPlanTests、TrackTests、WorkspaceTests |
 | 划线与复习 | FacetCore/Highlights 保存摘录、匹配原文、重放排期并排列复习队列。FacetApp/Highlights 跟随 FloKit 的编辑事务，PDFHighlights 按页转换 PDFSelection | HighlightButton、HighlightSidebar、ReviewSession、LearningOverview | HighlightTests、WorkspaceTests |
 | 预设、进程与建议 | `AgentPreset` 读角色，RecordAgent 解释四家 CLI，AgentProcess 中的 `ProcessingRun` 持有进程和取消信号 | 投递与主动对话各持一个 ProcessingRun，复用进程实现，消费方校验结构化答复 | AgentTests、ProcessingTests、ReadingPlanTests 的 fake-agent |
 | 命令与工具 | FacetCLI 的 Facet.swift 定义命令、输出和工作区选项，MCPCommand 注册工具，Session 固定范围并串行刷新 | CLI 输出 JSON，process 逐行输出，MCP 文本携带 JSON | ToolTests、包内 facet |
@@ -92,7 +93,7 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 12. **先选择，再用最新快照确认。** `TodayModel.updateStudy` 在用户操作前读取最新学习状态，读取失败就返回错误。尝试写入后重新加载，即使阅读快照生成失败也能显示已追加的日志。`WorkspaceDocument` 保存任务 ID 和阅读行。`Learning.scheduledTask` 优先匹配指定任务，再按文件和题块范围定位。整篇确认独立匹配整页任务。确认材料或退回候选时核对原任务及其加入时间，避免操作已替换的任务。整页阅读与对应复习一起完成时只扣阅读分钟，题块按独立 ID 计时。
 13. **锁住进度文件所在目录。** 原子替换会改变文件描述符对应的对象。投递执行、重新处理、整理为笔记、人工核对与已有 .facet 的实际移动共用同一目录锁。空工作区的移动不会为取锁新建 .facet。稍后读使用文件原位追加和勾选，保留自身的文件锁。
 14. **区分执行结果和回写状态。** `DeliveryOutcome` 只表示产出链接或处理错误。回写本身失败时 `ProcessingResult.Status.check` 可同时带原链接和新错误。保留 processing.json 的可空字段和独立的 finished 标记。
-15. **传输层只收最终回复。** RecordAgent 收集各 CLI 的结果和会话，`AgentResponse.decode` 处理说明文字。ReadingPlan、RecordDelivery 和 StudyAdvice 分别解释各自的结构，不共用可选字段全集。
+15. **传输层只收最终回复。** RecordAgent 收集各 CLI 的结果和会话，`AgentResponse.decode` 处理说明文字。Recommendation、RecordDelivery 和 StudyAdvice 分别解释各自的结构，不共用可选字段全集。
 16. **由操作决定写权限。** `ProcessingRun.ask` 没有写入参数。只有 records 预设与 knowledge 投递配对才能请求写操作。Claude 使用固定白名单，其他后端传各自的只读或写入模式。各家参数见 `RecordAgent.command`，未假设它们能提供相同的文件系统隔离。
 17. **一次调用只持有一个活跃进程组。** `AgentCommand` 构造器只对 RecordAgent 所在文件开放。启动和 PID 登记在同一把锁内完成。允许顺序续接，禁止重入覆盖，异常退出也要等待输入写入结束并回收子进程。
 18. **在传输边界验证协议。** CLI 测试以只读 fixture 和库外缓存启动与实际命令相同的服务器。SDK 内存传输只替换 stdio。Core 测试不依赖 MCP、ArgumentParser 或可执行目标。
@@ -102,7 +103,7 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 22. **投递和对话独立运行。** `TodayModel.run` 管对话和学习请求，`deliveryRun` 串行处理投递。两者分别取消。处理中收到的 `facet://process` 合并为一轮，停止时清除。定时刷新按映射后的方式判断到期项，稍后读不检查 Agent，也不受自动开关影响。自由会话按请求开始时的工作区、预设、后端和模型保存，投递始终取 records 预设对应的选择。
 23. **在模型中完成状态转换。** 控制台快速操作和候选选文独立执行，只有侧栏的自由对话会续接会话。`TodayModel` 保存建议及其来源，重置会话时只清除该对话的建议。`ReminderProposal` 在主控制台和侧栏间共享勾选，确认时只写入当时勾选的项目，失败后保留选择。
 24. **系统日程以单次请求为界。** 一次 Agenda 查询固定当天和权限，视图更新时取消旧请求。提醒建议单独读取最新内容，缺少提醒权限就停止，未授权日历时只标明缺失。草稿与系统写入分离。
-25. **按当下索引核对候选。** 两处控制台共用 `TodayModel` 的每日推荐判断。`Learning` 从合并日志判断当天是否已有推荐，本机按工作区在 UserDefaults 记录尝试日。程序提供初选、可选文章和直接链接。选文先按发起时的范围校验，返回后再按最新计划、索引和进度复核。关联只接受已选条目或待办的一跳链接，追加配对事件后双方独立排期。主列表先列未完成的待办，再按推荐批次和批内顺序显示。到期复习超过 5 项时，没被推荐的复习收进「其他候选」。无有效结果时保留原候选。设备快照写物理路径和理由，对外查询只返回当前范围允许的库 ID 链接。
+25. **按当下索引核对候选。** 两处控制台共用 `TodayModel` 的每日推荐判断。`Learning` 从合并日志判断当天是否已有推荐，本机按工作区在 UserDefaults 记录尝试日。程序提供初选、可选文章和直接链接。选文先按发起时的范围校验，返回后再按最新计划、索引和进度复核。第二次只核对首次通过的条目，并保留 Agent 指定的方向，超量项不会补进来。`ReadingPlan` 只重放和写入安排，不依赖 `Learning`。关联只接受已选条目或待办的一跳链接，追加配对事件后双方独立排期。主列表先列未完成的待办，再按推荐批次和批内顺序显示。到期复习超过 5 项时，没被推荐的复习收进「其他候选」。无有效结果时保留原候选。设备快照写物理路径和理由，对外查询只返回当前范围允许的库 ID 链接。
 26. **检索随共享缓存更新。** 已打开的 Index 可搜到同一库、同一路径的最新片段。返回的标题必须和命中行属于同一版文档。库集合与权限仍取打开时的范围，目录和链接表随 refresh 更新。
 27. **保留一个评分枚举。** `Scheduling.swift` 是生产代码唯一导入 FSRS 的位置，以 `Learning.Grade` 命名已有的 Rating，保持日志的 1 到 4。App 只决定中文标签，不根据按钮位置推断分数。
 28. **打开时通过只代表当时可编辑。** 保存从磁盘重读清单，用 `Workspace.saveNote` 核对库 ID 与根、权限、内容，再更新文件。`Library.allowsTextEditing` 额外允许年月目录下的记录正文，保存时按字节核对头部，附件仍只读。新建、移动、知识产出和学习推荐沿用原范围。App 仅在成功后替换缓冲基准。这里没有对其他编辑器加锁。

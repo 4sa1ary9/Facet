@@ -170,8 +170,8 @@ struct LearningTests {
             let index = try Index(workspace: root, databaseURL: db)
             try Learning(index, at: start).learn([model], at: start)
             let date = start + 86400
-            var plan = try ReadingPlan(index)
-            _ = try plan.add([.init(path: "llm/wiki/模型 A.md", reason: "重读")], day: localDay(date), wish: nil, at: date)
+            let preview = try Learning.recommendationPreview(index, at: date, minutes: 45)
+            _ = try preview.add([.init(path: "llm/wiki/模型 A.md", reason: "重读")], day: preview.day, wish: nil, at: date)
             try Learning(index, at: date).generate([model], at: date + 1)
             let ready = try Learning(index, at: date + 1)
             try ready.rate(model, grade: .good, at: date + 2)
@@ -461,10 +461,10 @@ struct LearningTests {
     @Test func readingAndReviewShareOneSlot() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)
-            var plan = try ReadingPlan(index)
             try Learning(index, at: start).learn([model], at: start)
             let date = start + 86400
-            _ = try plan.add([.init(path: "llm/wiki/模型 A.md", reason: "重读")], day: localDay(date), wish: nil, at: date)
+            let preview = try Learning.recommendationPreview(index, at: date, minutes: 45)
+            _ = try preview.add([.init(path: "llm/wiki/模型 A.md", reason: "重读")], day: preview.day, wish: nil, at: date)
             try Learning(index, at: date, minutes: 8).generate([model], at: date)
             let study = try Learning(index, at: date, minutes: 8)
             #expect(study.reading.isEmpty)
@@ -483,8 +483,8 @@ struct LearningTests {
     @Test func confirmingMaterialsChecksAllChoicesBeforeAppending() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)
-            var plan = try ReadingPlan(index)
-            _ = try plan.add([.init(path: note, reason: "重读")], day: localDay(start), wish: nil, at: start)
+            let preview = try Learning.recommendationPreview(index, at: start, minutes: 45)
+            _ = try preview.add([.init(path: note, reason: "重读")], day: preview.day, wish: nil, at: start)
             try Learning(index, at: start).generate(["agent:wiki/工具.md"], at: start)
             let first = try Learning(index, at: start)
             let pin = try first.material(note, finish: false)
@@ -521,18 +521,16 @@ struct LearningTests {
             try Data("附页的问题 ^q-extra\n".utf8).write(to: root.appendingPathComponent(companion))
             let index = try Index(workspace: root, scope: "llm", databaseURL: db)
             let preview = try Learning(index, at: start, minutes: 120)
-            var plan = preview.plan
             let question = try #require(preview.candidates.first { $0.path == main })
             let extra = try #require(preview.candidates.first { $0.path == companion })
-            let picks = [ReadingPlan.Pick(path: companion, reason: "附页自测", candidateID: extra.id)]
-            let accepted = plan.selection(picks, day: preview.day, preview: preview).accepted
+            let picks = [Learning.Pick(path: companion, reason: "附页自测", candidateID: extra.id)]
+            let accepted = preview.selection(picks, day: preview.day).accepted
             #expect(accepted.map(\.path) == [companion])
-            #expect(try plan.add(accepted, day: preview.day, wish: nil, at: start, preview: preview).count == 1)
+            #expect(try preview.add(accepted, day: preview.day, wish: nil, at: start).count == 1)
             try Learning(index, at: start + 1, minutes: 120).generate([question.id], at: start + 1)
             let pending = try Learning(index, at: start + 2)
-            var updated = pending.plan
-            let paper = [ReadingPlan.Pick(path: main, reason: "阅读全文")]
-            #expect(try updated.add(paper, day: pending.day, wish: "精读", at: start + 2, preview: pending).count == 1)
+            let paper = [Learning.Pick(path: main, reason: "阅读全文")]
+            #expect(try pending.add(paper, day: pending.day, wish: "精读", at: start + 2).count == 1)
             let box = try Learning(index, at: start + 3)
             let article = try #require(box.candidates.first { $0.article?.path == main })
             try box.generate([article.id], at: start + 3)

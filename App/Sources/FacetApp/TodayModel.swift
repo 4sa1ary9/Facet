@@ -515,6 +515,16 @@ extension TodayModel {
         }
         if role.output == .records { process(.due, executable: executable); return }
         guard !busy else { return }
+        let (instruction, context, next) = switch input {
+        case .quick, .automatic: ("", "", false)
+        case .draft(let attachment): (draft, role.output == .text ? attachment : "", false)
+        case .topic(let topic, let tomorrow): (topic, "", tomorrow)
+        }
+        let date = next ? localDay(Calendar.current.date(byAdding: .day, value: 1, to: .now)!) : localDay(.now)
+        if role.output == .picks {
+            recommend(role, browser: browser, input: input, instruction: instruction, date: date, executable: executable)
+            return
+        }
         if role.output == .study { refreshStudy(browser) }
         let index = browser.index
         let learning = self.learning
@@ -524,106 +534,104 @@ extension TodayModel {
         }
         let (agent, model) = agentPreferences.choice(role)
         let current = ProcessingRun()
-        let (instruction, context, next) = switch input {
-        case .quick, .automatic: ("", "", false)
-        case .draft(let attachment): (draft, role.output == .text ? attachment : "", false)
-        case .topic(let topic, let tomorrow): (topic, "", tomorrow)
-        }
-        let date = next ? localDay(Calendar.current.date(byAdding: .day, value: 1, to: .now)!) : localDay(.now)
         let text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         let request = (text.isEmpty ? role.name : text) + context
         let origin = browser.isNote ? browser.path : nil
-        let recent = browser.recent
         // 只有侧栏对话续接会话。控制台的快捷操作独立发起，不切换预设。
         let key = input.inChat && role.output == .text ? sessionKey : nil
         let previous = key == nil ? nil : session
         run = current
-        recommending = role.output == .picks
-        if recommending {
-            candidateNotice = nil
-            if index != nil { defaults.set(localDay(.now), forKey: attemptKey) }
-        } else { selectionMessage = "\(agent.name) · \(role.name)…" }
+        selectionMessage = "\(agent.name) · \(role.name)…"
+        Task {
+            defer { run = nil }
+            do {
+                var prompt = request
+                if role.output == .reminders {
+                    prompt += "\n" + (try await agendaContext())
+                    for track in try Workspace(root).tracks() where track.ended == nil {
+                        prompt += "\n进行中的主线：\(track.title)，目标：\(track.goal)，方向：\(track.topics.map(\.title))"
+                    }
+                    prompt += "\n" + ReminderAdvice.instruction
+                }
+                let response = try await Task.detached(priority: .userInitiated) { [prompt, root] in
+                    var prompt = prompt
+                    if role.output == .study, let learning, let index { prompt += "\n" + (try index.studyPrompt(learning)) }
+                    return try current.ask(agent, workspace: root, preset: role, prompt: prompt, model: model,
+                                           session: previous, executable: executable)
+                }.value
+                guard !current.cancelled else { throw CancellationError() }
+                selectionMessage = nil
+                switch role.output {
+                case .study:
+                    let advice = try response.decode(StudyAdvice.self)
+                    guard let learning else { throw FacetError("学习计划不可用。") }
+                    try advice.validate(learning)
+                    proposal = (.study(advice, date), input.inChat)
+                case .reminders:
+                    try proposeReminders(response.decode(ReminderAdvice.self), day: date, inChat: input.inChat)
+                case .text:
+                    let turn = Turn(prompt: request, reply: response.text, origin: origin, links: index?.citations(response.text, from: origin) ?? [])
+                    if let key {
+                        session = response.session
+                        defaults.set(session, forKey: key)
+                        if session == nil { selectionMessage = "没有收到会话 ID，下次将新开会话。" }
+                        conversation.append(turn)
+                    } else {
+                        quickReply = turn
+                    }
+                case .picks, .records, .track: break
+                }
+                if role.output != .text || input.inChat { quickReply = nil }
+                if input.inChat, draft == instruction { draft = "" }
+            } catch {
+                selectionMessage = current.cancelled ? "已取消调用。" : error.localizedDescription
+            }
+        }
+    }
+
+    private func recommend(_ role: AgentPreset, browser: BrowserModel, input: Input, instruction: String,
+                           date: String, executable: URL?) {
+        let index = browser.index
+        let recent = browser.recent
+        let (agent, model) = agentPreferences.choice(role)
+        let current = ProcessingRun()
+        run = current
+        recommending = true
+        candidateNotice = nil
+        if index != nil { defaults.set(localDay(.now), forKey: attemptKey) }
         Task {
             defer { run = nil; recommending = false }
             do {
-                if role.output == .picks {
-                    guard let index else { throw FacetError("正在准备索引，请稍后重试。") }
-                    let budget = minutes
-                    let wish = text.isEmpty ? nil : text
-                    let automatic = if case .automatic = input { true } else { false }
-                    let selection = try await Task.detached(priority: .userInitiated) { () -> (accepted: [ReadingPlan.Pick], skipped: [String])? in
-                        let preview = try Learning.recommendationPreview(index, minutes: budget, searchTracks: wish == nil)
-                        if automatic && preview.recommendedToday { return nil }
-                        let plan = preview.plan
-                        let picks = try plan.suggest(using: current, agent: agent, recent: recent, wish: wish, day: date,
-                                                     preview: preview, model: model, preset: role, executable: executable)
-                        return plan.selection(picks, day: date, preview: preview, wish: wish)
-                    }.value
-                    guard !current.cancelled else { throw CancellationError() }
-                    guard let (picks, skipped) = selection else { refreshStudy(browser); return }
-                    guard !picks.isEmpty else { throw FacetError("本次没有合适的推荐，已保留原候选。") }
-                    guard date >= localDay(.now), let latest = browser.index else {
-                        throw FacetError("日期或索引已变化，请重新推荐。")
-                    }
-                    // 等待 Agent 时可以继续学习。写入前再按当前路径和进度校验一次。
-                    let preview = try Learning.recommendationPreview(latest, minutes: minutes,
-                                                                     including: Set(picks.compactMap(\.candidateID)), searchTracks: false)
-                    if automatic && preview.recommendedToday { refreshStudy(browser); return }
-                    var plan = preview.plan
-                    let result = try plan.add(picks, day: date, wish: wish, preview: preview)
-                    guard result.count > 0 else { throw FacetError("推荐已过期或重复，已保留原候选。") }
-                    if case .topic = input, wish == self.wish.trimmingCharacters(in: .whitespacesAndNewlines) { self.wish = "" }
-                    refreshStudy(browser)
-                    let missing = picks.count + skipped.count - result.count
-                    var notice = date > preview.day ? "已安排 \(result.count) 项，明天进入候选区。" : ""
-                    if missing > 0 { notice += "已跳过 \(missing) 项重复、无效或超量的推荐。" }
-                    candidateNotice = notice.isEmpty ? nil : notice
-                } else {
-                    var prompt = request
-                    if role.output == .reminders {
-                        prompt += "\n" + (try await agendaContext())
-                        for track in try Workspace(root).tracks() where track.ended == nil {
-                            prompt += "\n进行中的主线：\(track.title)，目标：\(track.goal)，方向：\(track.topics.map(\.title))"
-                        }
-                        prompt += "\n" + ReminderAdvice.instruction
-                    }
-                    let response = try await Task.detached(priority: .userInitiated) { [prompt, root] in
-                        var prompt = prompt
-                        if role.output == .study, let learning, let index { prompt += "\n" + (try index.studyPrompt(learning)) }
-                        return try current.ask(agent, workspace: root, preset: role, prompt: prompt, model: model,
-                                               session: previous, executable: executable)
-                    }.value
-                    guard !current.cancelled else { throw CancellationError() }
-                    selectionMessage = nil
-                    switch role.output {
-                    case .study:
-                        let advice = try response.decode(StudyAdvice.self)
-                        guard let learning else { throw FacetError("学习计划不可用。") }
-                        try advice.validate(learning)
-                        proposal = (.study(advice, date), input.inChat)
-                    case .reminders:
-                        try proposeReminders(response.decode(ReminderAdvice.self), day: date, inChat: input.inChat)
-                    case .text:
-                        let turn = Turn(prompt: request, reply: response.text, origin: origin, links: index?.citations(response.text, from: origin) ?? [])
-                        if let key {
-                            session = response.session
-                            defaults.set(session, forKey: key)
-                            if session == nil { selectionMessage = "没有收到会话 ID，下次将新开会话。" }
-                            conversation.append(turn)
-                        } else {
-                            quickReply = turn
-                        }
-                    case .picks, .records, .track: break
-                    }
+                guard let index else { throw FacetError("正在准备索引，请稍后重试。") }
+                let budget = minutes
+                let text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+                let wish = text.isEmpty ? nil : text
+                let automatic = if case .automatic = input { true } else { false }
+                let recommendation = try await Task.detached(priority: .userInitiated) {
+                    try Learning.recommend(index, minutes: budget, day: date, wish: wish, automatic: automatic,
+                                           recent: recent, using: current, agent: agent, model: model,
+                                           preset: role, executable: executable)
+                }.value
+                guard !current.cancelled else { throw CancellationError() }
+                guard let recommendation else { refreshStudy(browser); return }
+                guard !recommendation.isEmpty else { throw FacetError("本次没有合适的推荐，已保留原候选。") }
+                let now = Date()
+                guard date >= localDay(now), let latest = browser.index else {
+                    throw FacetError("日期或索引已变化，请重新推荐。")
                 }
-                if role.output != .picks && (role.output != .text || input.inChat) { quickReply = nil }
+                guard let result = try Learning.save(recommendation, in: latest, at: now, minutes: minutes) else {
+                    refreshStudy(browser)
+                    return
+                }
+                guard result.count > 0 else { throw FacetError("推荐已过期或重复，已保留原候选。") }
+                if case .topic = input, wish == self.wish.trimmingCharacters(in: .whitespacesAndNewlines) { self.wish = "" }
+                refreshStudy(browser)
+                var notice = date > localDay(now) ? "已安排 \(result.count) 项，明天进入候选区。" : ""
+                if result.missing > 0 { notice += "已跳过 \(result.missing) 项重复、无效或超量的推荐。" }
+                candidateNotice = notice.isEmpty ? nil : notice
                 if input.inChat, draft == instruction { draft = "" }
             } catch {
-                if recommending {
-                    candidateNotice = current.cancelled ? "已取消推荐，原候选已保留。" : error.localizedDescription
-                } else {
-                    selectionMessage = current.cancelled ? "已取消调用。" : error.localizedDescription
-                }
+                candidateNotice = current.cancelled ? "已取消推荐，原候选已保留。" : error.localizedDescription
             }
         }
     }

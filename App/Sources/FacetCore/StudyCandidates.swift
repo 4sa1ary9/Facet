@@ -21,7 +21,7 @@ package struct StudyTask: Identifiable, Sendable {
         article?.action == .today || article?.action == .unread || point?.task?.type == .today
     }
     package var removable: Bool { article == nil && point?.task != nil && point?.due == nil }
-    fileprivate var suggestedAt: Date? { article?.suggested == true ? article?.at : point?.suggestion?.at }
+    var suggestedAt: Date? { article?.suggested == true ? article?.at : point?.suggestion?.at }
     private var rank: Int { article?.rank ?? point?.suggestion?.rank ?? .max }
     fileprivate static func priority(_ lhs: Self, _ rhs: Self) -> Bool {
         let a = lhs.suggestedAt, b = rhs.suggestedAt
@@ -65,31 +65,10 @@ extension Learning {
         } + suggestions
     }
 
-    // 遗留条目可能占满预算。两块都要给出可选的新知识，Agent 才能决定延续还是换新。
-    // `ids` 是 Agent 已选的条目，等待期间学习记录变化也不能让它们失效。
-    package static func recommendationPreview(_ index: Index, at: Date = .now, minutes: Int,
-                                              including ids: Set<String> = [], searchTracks: Bool = true) throws -> Learning {
-        var preview = try Learning(index, at: at, minutes: minutes)
-        let plan = preview.plan
-        let listed = Set(preview.candidates.map(\.id))
-        let fresh = preview.freshPoints.filter { $0.suggestion == nil && $0.task == nil && !listed.contains($0.id) }
-        for area in StudyArea.allCases {
-            let options = fresh.filter { plan.area(of: $0.path) == area }
-            let count = preview.candidates.count { $0.reason == Self.freshReason && $0.suggestion == nil && plan.area(of: $0.path) == area }
-            let shown = Set(options.prefix(max(0, ReadingPlan.pickLimit - count)).map(\.id)).union(ids)
-            for point in options where shown.contains(point.id) {
-                let cost = point.block == nil ? preview.readingMinutes(point.path) : 5
-                preview.candidates.append(.init(path: point.path, point: point, minutes: cost, reason: Self.freshReason))
-            }
-        }
-        if searchTracks { try preview.includeTracks() }
-        return preview
-    }
-
-    private static let freshReason = "新知识"
+    static let freshReason = "新知识"
 
     // 按最近实际学习的七天在库和主题之间轮换，空过的日子不改变顺序。
-    private var freshPoints: [StudyPoint] {
+    var freshPoints: [StudyPoint] {
         let blocked = Set(plan.items.compactMap { plan.targets[$0.path] })
         let fresh = points.values.filter { $0.due == nil && !$0.ignored && ($0.block != nil || !blocked.contains($0.path)) }
         var groups = Dictionary(grouping: fresh.sorted { $0.id > $1.id }, by: \.topic)
@@ -116,72 +95,6 @@ extension Learning {
             result.append(point)
         }
         return result
-    }
-
-    func recommendationContext(articles: [String], for date: String) throws -> String {
-        struct Link: Encodable {
-            let id, path: String?
-            let title: String
-        }
-        struct Option: Encodable {
-            let id, path: String?
-            let area, title, source: String
-            let since: String?
-            let minutes: Int
-            let pins: [String]
-            let linked: [Link]
-        }
-        func links(_ source: StudyLink) -> [Link] {
-            guard date == day else { return [] }
-            return suggestedLinks(source).map { item in
-                let file = item.id == plan.files[item.task.path]
-                return Link(id: file ? nil : item.id, path: file ? item.id : nil, title: item.task.title)
-            }
-        }
-        var options = (date == day ? candidates : []).map { item in
-            let point = item.point
-            let task = link(item.path, point: point)
-            var source = [item.reason]
-            var since = item.article?.day ?? point?.task.map { localDay($0.at) } ?? point?.due
-            if item.unfinished || item.article?.action == .progress {
-                let reason = item.article?.originalReason ?? item.article?.reason ?? point?.task?.reason ?? ""
-                source = ["已加入待办但未完成，计划日 \(since ?? "")，原理由：\(reason)"]
-            }
-            if let reason = item.suggestion, let at = item.suggestedAt {
-                let date = localDay(at)
-                if !item.unfinished { since = date }
-                source.append("已推荐但未读，推荐日 \(date)，原理由：\(reason)")
-            }
-            if item.article != nil, plan.inProgress(item.path) {
-                source.append(plan.lastSession(item.path).map { "上次读了 \($0) 分钟" } ?? "已读一部分")
-            }
-            return Option(id: item.id, path: nil, area: plan.area(of: item.path).rawValue, title: task.title,
-                          source: source.joined(separator: "；"), since: since,
-                          minutes: item.minutes, pins: point?.pins.sorted() ?? [], linked: links(task))
-        }
-        for file in articles {
-            guard let path = plan.targets[file] else { continue }
-            let task = link(path)
-            options.append(Option(id: nil, path: file, area: plan.area(of: path).rawValue, title: task.title,
-                                  source: plan.isResearchPaper(path) ? "课题论文" : "文章", since: nil,
-                                  minutes: readingMinutes(path), pins: [], linked: links(task)))
-        }
-        let assigned = (date == day ? assignedTasks : []).map {
-            Option(id: $0.id, path: nil, area: plan.area(of: $0.path).rawValue, title: $0.title,
-                   source: "已在待办，只能补充关联项", since: nil, minutes: 0, pins: [], linked: links($0))
-        }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
-        let recent = history.keys.sorted(by: >).prefix(7).map { date in
-            date + " " + (history[date] ?? []).sorted().compactMap { points[$0]?.title }.joined(separator: "、")
-        }
-        return """
-        最近七个实际学习日：\(recent)
-        \(date) 的预算 \(budget) 分钟，已用 \(date == day ? spent : 0)，已安排 \(date == day ? planned : 0)。已占用的课题论文名额：\(plan.paper(on: date) ?? "无")。
-        已在待办：\(String(decoding: try encoder.encode(assigned), as: UTF8.self))
-        待下次学同库时读：\(plan.items.filter { $0.action == .next }.map(\.path))
-        本地初选（含到期复习、遗留、新知识与补充文章）：\(String(decoding: try encoder.encode(options), as: UTF8.self))
-        """
     }
 
     private struct StudyBudget {

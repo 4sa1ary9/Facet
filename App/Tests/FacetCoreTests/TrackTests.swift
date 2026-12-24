@@ -79,13 +79,12 @@ struct TrackTests {
             let options = try #require(preview.trackOptions.first?.topics.first)
             #expect(options.ids.contains(model) && options.ids.contains { $0.hasSuffix("#^q-cache") })
             #expect(options.paths.contains(file) && !options.paths.contains { $0.hasSuffix("qbank.md") })
-            var plan = preview.plan
-            let picks = try plan.suggest(using: ProcessingRun(), agent: .claude, recent: [], wish: nil,
-                                         day: preview.day, preview: preview, executable: root.appendingPathComponent("fake-agent"))
-            let result = plan.selection(picks, day: preview.day, preview: preview)
+            let picks = try preview.suggest(using: ProcessingRun(), agent: .claude, recent: [], wish: nil,
+                                            day: preview.day, executable: root.appendingPathComponent("fake-agent"))
+            let result = preview.selection(picks, day: preview.day)
             #expect(result.accepted.map(\.id) == [model, file, "cv-crack:skeleton"])
             #expect(result.skipped == ["agent:wiki/工具.md"])
-            let added = try plan.add(result.accepted, day: preview.day, wish: nil, at: now, preview: preview)
+            let added = try preview.add(result.accepted, day: preview.day, wish: nil, at: now)
             #expect(added.count == 3)
             let log = try WorkspaceLog(index.workspace, for: .study)
             #expect(log.points.filter { $0.type == .candidate }.allSatisfy { $0.track == track.id && $0.topic == "推理" })
@@ -113,22 +112,21 @@ struct TrackTests {
             let id = "agent:wiki/工具.md"
             try index.workspace.appendLog([PointEvent(type: .today, at: now - 86400, id: id)])
             let preview = try Learning.recommendationPreview(index, at: now, minutes: 120)
-            let plan = preview.plan
             let fake = root.appendingPathComponent("fake-agent")
             let model = "llm:wiki/模型 A.md"
             let options = try #require(preview.trackOptions.first?.topics.first)
             #expect(!options.ids.contains(model))
-            let raw = try plan.suggest(using: ProcessingRun(), agent: .claude, recent: [], wish: nil,
-                                       day: preview.day, preview: preview, executable: fake)
-            let choices = plan.selection(raw, day: preview.day, preview: preview).accepted
+            let raw = try preview.suggest(using: ProcessingRun(), agent: .claude, recent: [], wish: nil,
+                                          day: preview.day, executable: fake)
+            let choices = preview.selection(raw, day: preview.day).accepted
             #expect(choices.map(\.id) == [model, id])
             #expect(choices.first?.placement?.track == track.id && choices.last?.placement == nil)
             let wish = try Learning.recommendationPreview(index, at: now, minutes: 120, searchTracks: false)
-            let picks = try plan.suggest(using: ProcessingRun(), agent: .claude, recent: [], wish: "模型",
-                                         day: wish.day, preview: wish, executable: fake)
+            let picks = try wish.suggest(using: ProcessingRun(), agent: .claude, recent: [], wish: "模型",
+                                         day: wish.day, executable: fake)
             let input = try String(contentsOf: root.appendingPathComponent("selection-input"), encoding: .utf8)
             #expect(!input.contains("进行中的主线"))
-            let themed = plan.selection(picks, day: wish.day, preview: wish, wish: "模型").accepted
+            let themed = wish.selection(picks, day: wish.day, wish: "模型").accepted
             #expect(themed.contains { $0.id == model } && themed.allSatisfy { $0.placement == nil })
         }
     }
@@ -139,7 +137,7 @@ struct TrackTests {
             let now = Date(), day = localDay(now)
             let track = Track(goal: "模型")
             let id = "llm:wiki/模型 A.md", path = "llm/wiki/模型 A.md", article = "llm/notes/资料.md"
-            let picks = [ReadingPlan.Pick(path: path, reason: "模型", candidateID: id),
+            let picks = [Learning.Pick(path: path, reason: "模型", candidateID: id),
                          .init(path: article, reason: "资料", candidateID: StudyTask.readingID(article))]
             func suggest(_ owner: UUID?, at: Date) throws {
                 try index.workspace.appendLog([
@@ -152,20 +150,20 @@ struct TrackTests {
             try index.workspace.saveTracks([track])
             let old = try Learning.recommendationPreview(index, at: now, minutes: 45)
             #expect(old.candidates.filter { $0.suggestion != nil }.count == 2)
-            #expect(old.plan.selection(picks, day: day, preview: old).skipped == picks.map(\.id))
+            #expect(old.selection(picks, day: day).skipped == picks.map(\.id))
             try suggest(track.id, at: now - 2)
             let owned = try Learning.recommendationPreview(index, at: now, minutes: 45)
-            let accepted = owned.plan.selection(picks, day: day, preview: owned).accepted
+            let accepted = owned.selection(picks, day: day).accepted
             #expect(accepted.compactMap { $0.placement?.track } == [track.id, track.id])
             try index.workspace.appendLog([
                 PointEvent(type: .backlog, at: now - 1, id: id),
                 PlannedReading(at: now - 1, path: article, day: day, reason: "手动选读", action: .add)
             ])
             let manual = try Learning.recommendationPreview(index, at: now, minutes: 45)
-            let choices = manual.plan.selection(picks, day: day, preview: manual).accepted
+            let choices = manual.selection(picks, day: day).accepted
             #expect(choices.count == 2)
             let remaining = [Track(goal: "其他")]
-            let updated = manual.plan.selection(choices, day: day, preview: manual, tracks: remaining)
+            let updated = manual.selection(choices, day: day, tracks: remaining)
             #expect(updated.accepted.count == 2 && updated.accepted.allSatisfy { $0.placement == nil })
         }
     }
@@ -183,15 +181,14 @@ struct TrackTests {
                 PointEvent(type: .today, at: now - 86400, id: id)
             ])
             let preview = try Learning.recommendationPreview(index, at: now, minutes: 45)
-            let picks = [ReadingPlan.Pick(path: path, reason: "未完成", candidateID: id),
+            let picks = [Learning.Pick(path: path, reason: "未完成", candidateID: id),
                          .init(path: article, reason: "一起学", candidateID: peer, relatedTo: id)]
-            let accepted = preview.plan.selection(picks, day: preview.day, preview: preview).accepted
+            let accepted = preview.selection(picks, day: preview.day).accepted
             #expect(accepted.compactMap { $0.placement?.track } == [track.id, track.id])
             track.ended = now
             try index.workspace.saveTracks([track, other])
             let latest = try Learning.recommendationPreview(index, at: now, minutes: 45, searchTracks: false)
-            var plan = latest.plan
-            let added = try plan.add(accepted, day: latest.day, wish: nil, at: now, preview: latest)
+            let added = try latest.add(accepted, day: latest.day, wish: nil, at: now)
             #expect(added.count == 2)
             let box = try Learning(index, at: now + 1, preview: false)
             #expect(box.candidates.count == 2 && box.candidates.allSatisfy { box.placement(of: $0) == nil })
@@ -201,7 +198,7 @@ struct TrackTests {
             let assigned = try Learning.recommendationPreview(index, at: now + 3, minutes: 45)
             let source = try #require(assigned.today.first)
             #expect(assigned.placement(of: source)?.track == track.id)
-            let related = assigned.plan.selection([picks[1]], day: assigned.day, preview: assigned).accepted
+            let related = assigned.selection([picks[1]], day: assigned.day).accepted
             #expect(related.count == 1 && related.first?.placement == nil)
         }
     }
@@ -242,8 +239,8 @@ struct TrackTests {
             let preview = try Learning.recommendationPreview(index, minutes: 10)
             #expect(preview.learnedCount(track.id) == 0)
             #expect(preview.trackOptions.first?.topics.first?.learned.contains("模型 A") == true)
-            let review = ReadingPlan.Pick(path: path, reason: "到期", candidateID: id)
-            #expect(preview.plan.selection([review], day: preview.day, preview: preview).accepted.count == 1)
+            let review = Learning.Pick(path: path, reason: "到期", candidateID: id)
+            #expect(preview.selection([review], day: preview.day).accepted.count == 1)
             try workspace.appendLog([PointEvent(type: .review, at: now + 2, id: id, rating: .good),
                                      PlannedReading(at: now + 2, path: path, day: localDay(now), reason: "读完", action: .done)])
             _ = try index.move([(path, "llm/wiki/移动.md")], apply: true)

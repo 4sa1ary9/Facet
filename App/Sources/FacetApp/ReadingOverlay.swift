@@ -221,7 +221,7 @@ struct HighlightButton: View {
             }
             Divider().frame(height: 18).padding(.horizontal, 3)
             icon("复制文字", "doc.on.doc") {
-                BrowserModel.copyHighlightText(mark.anchor.text)
+                NSPasteboard.general.copyText(mark.anchor.text)
                 tab.dismissHighlight()
             }
             Menu {
@@ -233,9 +233,7 @@ struct HighlightButton: View {
             }
             .menuStyle(.button).menuIndicator(.hidden).fixedSize()
             .highlightAction("更多", hovered: $hovered)
-            icon("移除划线", "trash") {
-                today.changeHighlight(browser, "移除划线") { try $0.removeHighlight(mark.id) }
-            }
+            icon("移除划线", "trash") { today.removeHighlight(mark.id, browser: browser) }
         }
     }
 

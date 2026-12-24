@@ -88,7 +88,7 @@ extension Workspace {
         return lock
     }
 
-    fileprivate func method(_ slot: String) -> DeliveryMethod? { DeliveryMethod(rawValue: slots[slot] ?? slot) }
+    package func method(_ slot: String) -> DeliveryMethod? { DeliveryMethod(rawValue: slots[slot] ?? slot) }
 
     fileprivate func entries() throws -> [ProgressEntry] {
         let url = try file(ProgressEntry.path)

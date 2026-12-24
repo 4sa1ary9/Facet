@@ -244,7 +244,7 @@ package struct ReadingPlan: Sendable {
 
     mutating func readNext(_ path: String, at: Date = .now) throws {
         let physical = try file(for: path)
-        let day = localDay(Calendar.current.date(byAdding: .day, value: 1, to: at)!)
+        let day = localDay(at, addingDays: 1)
         try save([PlannedReading(at: at, path: physical, day: day, reason: "下次学习时再读", action: .next)])
     }
 
@@ -276,14 +276,14 @@ package struct ReadingPlan: Sendable {
             guard item.action == .today, item.day == localDay(at) else {
                 throw FacetError("阅读安排已变化，请刷新后记录进度。")
             }
-            event.day = localDay(Calendar.current.date(byAdding: .day, value: 1, to: at)!)
+            event.day = localDay(at, addingDays: 1)
             if action == .progress, let minutes {
                 guard (1...1440).contains(minutes) else { throw FacetError("请填写实际阅读分钟数。") }
                 event.minutes = minutes
             }
-        case .next, .tomorrow: event.day = localDay(Calendar.current.date(byAdding: .day, value: 1, to: at)!)
+        case .next, .tomorrow: event.day = localDay(at, addingDays: 1)
         case .revisit:
-            event.day = localDay(Calendar.current.date(byAdding: .day, value: Int.random(in: 3...7), to: at)!)
+            event.day = localDay(at, addingDays: Int.random(in: 3...7))
             event.reason = "有价值，再读一次"
         case .similar: event.siblings = siblings(of: item.path)
         case .done:

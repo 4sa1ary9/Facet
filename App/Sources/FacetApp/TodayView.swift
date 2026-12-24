@@ -144,12 +144,14 @@ struct TodayView: View {
         .padding(.horizontal, 18)
     }
 
-    private func cards(_ sections: [(String, [Row])]) -> some View {
-        ForEach(sections, id: \.0) { title, items in
+    private typealias Card = (title: String, items: [Row], run: ProcessingRun?)
+
+    private func cards(_ sections: [Card]) -> some View {
+        ForEach(sections, id: \.title) { title, items, run in
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(title).interfaceFont(.headline)
-                    if title == Copy.pending, let run = model.deliveryRun {
+                    if let run {
                         Spacer()
                         Text(Copy.working).foregroundStyle(.secondary)
                         Text(run.startedAt, style: .timer).monospacedDigit().foregroundStyle(.secondary)
@@ -179,7 +181,7 @@ struct TodayView: View {
         }
     }
 
-    @ViewBuilder private func sidebar(_ sections: [(String, [Row])]) -> some View {
+    @ViewBuilder private func sidebar(_ sections: [Card]) -> some View {
         if showAgenda { AgendaView(now: now).dashboardCard() }
         cards(sections)
         let recent = browser.recent.compactMap { browser.notes[$0] }.prefix(max(0, recentCount))
@@ -205,7 +207,7 @@ struct TodayView: View {
         }
     }
 
-    private func groups() -> (urgent: [(String, [Row])], other: [(String, [Row])]) {
+    private func groups() -> (urgent: [Card], other: [Card]) {
         let inbox = model.inbox
         func open(_ path: String) -> Action { Action(Copy.record, "doc") { model.open(path) } }
         func symbol(_ item: Record) -> String {
@@ -227,7 +229,8 @@ struct TodayView: View {
         let pending = inbox.pending.map { item in
             let slot = item["slot"] ?? ""
             let time = model.active == item.path ? Copy.working : item.scheduled.map(relative) ?? ""
-            return Row(id: item.path, title: item.title, subtitle: "\(model.names[slot] ?? Copy.slotName(slot)) · \(time)",
+            let name = model.names[slot] ?? DeliveryMethod(rawValue: slot).map(Copy.slotName) ?? slot
+            return Row(id: item.path, title: item.title, subtitle: "\(name) · \(time)",
                        symbol: symbol(item), busy: model.active == item.path, actions: [open(item.path)])
         }
         let failed = inbox.failed.map { item in
@@ -268,10 +271,11 @@ struct TodayView: View {
             Row(id: "hint/\(i)", title: text, subtitle: "", symbol: "info.circle",
                 actions: i < inbox.hints.count ? [] : [Action("关闭提示", "xmark", model.clearHints)])
         }
-        let urgent = [(Copy.due, due), (Copy.failed, failed), (Copy.check, check)].filter { !$0.1.isEmpty }
-        let other = [(Copy.pending, pending), (Copy.integrated, recent), (Copy.reading, reading), (Copy.hints, hints)]
-            .filter { !$0.1.isEmpty || ($0.0 == Copy.pending && model.deliveryRun != nil) }
-        return (urgent, other)
+        let urgent: [Card] = [(Copy.due, due, nil), (Copy.failed, failed, nil), (Copy.check, check, nil)]
+        let other: [Card] = [(Copy.pending, pending, model.deliveryRun), (Copy.integrated, recent, nil),
+                             (Copy.reading, reading, nil), (Copy.hints, hints, nil)]
+        func visible(_ card: Card) -> Bool { !card.items.isEmpty || card.run != nil }
+        return (urgent.filter(visible), other.filter(visible))
     }
 
     private func relative(_ date: Date) -> String {

@@ -154,10 +154,8 @@ struct AgentResult: View {
         VStack(alignment: .leading, spacing: 8) {
             StudyPreview(text: turn.reply, path: turn.origin, browser: browser)
                 .id(turn.id).fixedSize(horizontal: false, vertical: true)
-            Button("复制", systemImage: "doc.on.doc") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(turn.reply, forType: .string)
-            }.help("复制 Markdown 原文")
+            Button("复制", systemImage: "doc.on.doc") { NSPasteboard.general.copyText(turn.reply) }
+                .help("复制 Markdown 原文")
             ForEach(Array(turn.links.enumerated()), id: \.offset) { _, link in
                 if let path = link.path {
                     Button(path, systemImage: "doc.text") { browser.open(path, line: link.line) }

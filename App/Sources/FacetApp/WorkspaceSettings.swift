@@ -150,12 +150,12 @@ struct DeliverySettings: View {
             if let message = model.message { Text(message).textSelection(.enabled) }
         }
         SettingsGroup("队列与处理方式") {
-            let slots = browser.index?.workspace.slots ?? [:]
-            let keys = Set(model.names.keys).union(slots.keys)
+            let workspace = browser.index?.workspace
+            let keys = Set(model.names.keys).union((workspace?.slots ?? [:]).keys)
             ForEach(keys.isEmpty ? ["knowledge", "memory", "later"] : keys.sorted(), id: \.self) { id in
-                let method = slots[id] ?? id
+                let method = if let workspace { workspace.method(id) } else { DeliveryMethod(rawValue: id) }
                 LabeledContent(model.names[id] ?? id) {
-                    Text(DeliveryMethod(rawValue: method) == nil ? "未映射" : Copy.slotName(method)).foregroundStyle(.secondary)
+                    Text(method.map(Copy.slotName) ?? "未映射").foregroundStyle(.secondary)
                 }
             }
             Text("自定义队列在工作区清单的 slots 中配置。未映射的投递会保留在待处理列表。")
@@ -212,10 +212,7 @@ struct MCPSettings: View {
                     if let data = try? JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .withoutEscapingSlashes]),
                        let json = String(data: data, encoding: .utf8) {
                         Text(verbatim: json).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
-                        Button("复制服务配置") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(json, forType: .string)
-                        }
+                        Button("复制服务配置") { NSPasteboard.general.copyText(json) }
                     }
                 } else { Text("打包后的 Facet.app 中包含命令行工具。") }
                 Text("全部知识库包括工作区接入的外部只读资料。切换范围只更新上方配置示例。")

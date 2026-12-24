@@ -519,7 +519,7 @@ extension TodayModel {
         case .draft(let attachment): (draft, role.output == .text ? attachment : "", false)
         case .topic(let topic, let tomorrow): (topic, "", tomorrow)
         }
-        let date = next ? localDay(Calendar.current.date(byAdding: .day, value: 1, to: .now)!) : localDay(.now)
+        let date = localDay(.now, addingDays: next ? 1 : 0)
         if role.output == .picks {
             recommend(role, browser: browser, input: input, instruction: instruction, date: date, executable: executable)
             return
@@ -666,18 +666,19 @@ extension TodayModel {
 }
 
 extension TodayModel {
-    @discardableResult
-    private func changeTracks(_ browser: BrowserModel, _ change: (inout [Track]) throws -> Void) -> Bool {
-        guard let index = browser.index else { browser.message = "正在准备索引，请稍后重试。"; return false }
-        defer { refreshLearning(index) }
+    private func changeTracks(_ browser: BrowserModel, _ change: (inout [Track]) throws -> Void) -> String? {
+        let index = browser.index
+        defer { if let index { refreshLearning(index) } }
         do {
+            guard let index else { throw FacetError("正在准备索引，请稍后重试。") }
             var tracks = try index.workspace.tracks()
             try change(&tracks)
             try index.workspace.saveTracks(tracks)
-            return true
+            return nil
         } catch {
-            browser.message = error.localizedDescription
-            return false
+            let message = error.localizedDescription
+            browser.message = message
+            return message
         }
     }
 
@@ -686,38 +687,38 @@ extension TodayModel {
         let goal = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !goal.isEmpty else { return false }
         let track = Track(goal: goal)
-        guard changeTracks(browser, { $0.append(track) }) else { return false }
+        guard changeTracks(browser, { $0.append(track) }) == nil else { return false }
         startResearch(track.id, browser: browser, executable: executable)
         return true
     }
 
     @discardableResult
     private func updateTrack(_ id: UUID, browser: BrowserModel, undo: String? = nil,
-                             _ change: (inout Track) throws -> Void) -> Bool {
+                             _ change: (inout Track) throws -> Void) -> String? {
         var previous: Track?
-        guard changeTracks(browser, { tracks in
+        if let error = changeTracks(browser, { tracks in
             guard let i = tracks.firstIndex(where: { $0.id == id }) else { throw FacetError("找不到这条主线。") }
             previous = tracks[i]
             try change(&tracks[i])
-        }) else { return false }
+        }) { return error }
         if let undo, let previous {
             browser.notice = .init(text: undo, action: ("撤销", { [weak self, weak browser] in
                 guard let self, let browser else { return }
-                if updateTrack(id, browser: browser, { $0 = previous }) { browser.message = "已撤销" }
+                if updateTrack(id, browser: browser, { $0 = previous }) == nil { browser.message = "已撤销" }
             }))
         }
-        return true
+        return nil
     }
 
     func editTrack(_ id: UUID, title: String, goal: String, browser: BrowserModel) -> Bool {
         updateTrack(id, browser: browser) {
             $0.title = title
             $0.goal = goal
-        }
+        } == nil
     }
 
     func endTrack(_ id: UUID, browser: BrowserModel) {
-        if updateTrack(id, browser: browser, undo: "已结束主线", { $0.ended = .now }) {
+        if updateTrack(id, browser: browser, undo: "已结束主线", { $0.ended = .now }) == nil {
             stopResearch(id)
         }
     }
@@ -768,7 +769,7 @@ extension TodayModel {
                                                  model: model, executable: executable)
                 }.value
                 guard !run.cancelled else { return }
-                saved = updateTrack(id, browser: browser) { current in
+                let error = updateTrack(id, browser: browser) { current in
                     guard current.ended == nil else { throw FacetError("主线已结束。") }
                     if current.title == track.title && track.hasDefaultTitle { current.title = result.title }
                     current.summary = result.summary
@@ -776,7 +777,8 @@ extension TodayModel {
                     current.sources = result.sources
                     current.researched = result.researched
                 }
-                if !saved { researchErrors[id] = browser.message }
+                if let error { researchErrors[id] = error }
+                else { saved = true }
             } catch {
                 if !run.cancelled { researchErrors[id] = error.localizedDescription }
                 if let index = browser.index { refreshLearning(index) }

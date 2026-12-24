@@ -5,7 +5,6 @@ struct CandidateSection: View {
     let study: Learning
     @Bindable var model: TodayModel
     let browser: BrowserModel
-    let change: (PlannedReading, PlannedReading.Action) -> Void
     @FocusState private var enteringTopic: Bool
 
     var body: some View {
@@ -85,9 +84,8 @@ struct CandidateSection: View {
 
     private func row(_ item: StudyTask) -> some View {
         let note = browser.notes[item.path]
-        let paper = browser.papers.first { $0.path == item.path }
         let full = browser.taskTitle(item)
-        let title = item.point?.block == nil ? paper?.shortTitle ?? full : full
+        let title = item.point?.block == nil ? browser.papersByPath[item.path]?.shortTitle ?? full : full
         let library = note?.library ?? String(item.path.prefix { $0 != "/" })
         return HStack(alignment: .firstTextBaseline, spacing: 9) {
             Button("加入今日待办", systemImage: "plus.circle") { addToToday([item.id]) }
@@ -155,9 +153,9 @@ struct CandidateSection: View {
                 }
             }
             if let article = item.article, study.plan.items.contains(where: { $0.path == article.path }) {
-                Button("下次学 \(library) 时读") { change(article, .next) }
-                Button("明天再推荐") { change(article, .tomorrow) }
-                if article.automatic != true { Button("移除阅读安排") { change(article, .dismiss) } }
+                Button("下次学 \(library) 时读") { model.change(article, to: .next, browser: browser) }
+                Button("明天再推荐") { model.change(article, to: .tomorrow, browser: browser) }
+                if article.automatic != true { Button("移除阅读安排") { model.change(article, to: .dismiss, browser: browser) } }
             }
         }
         .menuStyle(.borderlessButton).labelStyle(.iconOnly).menuIndicator(.hidden)

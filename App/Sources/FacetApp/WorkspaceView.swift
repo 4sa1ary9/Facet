@@ -419,16 +419,16 @@ private struct NoteList: View {
             Button("设为参考资料…", systemImage: "pin") {
                 today.presentMaterial(path, browser: model)
             }
-            Button("复制内部链接", systemImage: "link") { copy("[[@" + path.dropLast(3) + "]]") }
+            Button("复制内部链接", systemImage: "link") { NSPasteboard.general.copyText("[[@" + path.dropLast(3) + "]]") }
         } else if !note {
             Button("在右侧分屏打开", systemImage: "rectangle.split.2x1") { model.openBeside(url) }
             Button("快速查看", systemImage: "eye") { model.editor.previewPDF(url) }
             Button("用默认应用打开", systemImage: "arrow.up.forward.app") { model.openWithDefaultApp(url) }
         }
         if let relative = url.path(relativeTo: root) {
-            Button("复制库内路径", systemImage: "doc.on.doc") { copy(relative) }
+            Button("复制库内路径", systemImage: "doc.on.doc") { NSPasteboard.general.copyText(relative) }
         }
-        Button("复制完整路径") { copy(url.path) }
+        Button("复制完整路径") { NSPasteboard.general.copyText(url.path) }
         Button("在访达中显示", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         if library.allowsOrganizing(url, workspace: model.root) {
             Divider()
@@ -440,11 +440,6 @@ private struct NoteList: View {
             Divider()
             Button("移到废纸篓…", systemImage: "trash", role: .destructive) { model.manage(.trash, url, in: library) }
         }
-    }
-
-    private func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
     }
 
     @ViewBuilder private func row(_ url: URL) -> some View {

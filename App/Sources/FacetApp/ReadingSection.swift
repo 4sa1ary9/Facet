@@ -27,7 +27,7 @@ struct ReadingSection: View {
                         }
                     }.dashboardCard()
                 }
-                CandidateSection(study: study, model: model, browser: browser, change: change)
+                CandidateSection(study: study, model: model, browser: browser)
                     .id(study.day).dashboardCard()
                 let later = study.later
                 if !later.isEmpty {
@@ -145,9 +145,8 @@ struct ReadingSection: View {
     }
 
     private func articleLink(_ path: String, reason: String? = nil) -> some View {
-        let paper = browser.papers.first { $0.path == path }
-        let title = paper?.title ?? browser.notes[path]?.title ?? path
-        return Button(paper?.shortTitle ?? title) { browser.resume(path) }
+        let title = browser.documentTitle(path) ?? path
+        return Button(browser.papersByPath[path]?.shortTitle ?? title) { browser.resume(path) }
             .pointerStyle(.link).help([title, path, reason].compactMap { $0 }.joined(separator: "\n"))
             .accessibilityLabel(title).accessibilityHint(reason ?? "")
     }
@@ -172,7 +171,7 @@ struct ReadingSection: View {
                 } else { Text("文件已移走").foregroundStyle(.secondary) }
                 Menu("阅读安排", systemImage: "ellipsis.circle") {
                     if let target { Button("设为参考资料…") { model.presentMaterial(target, browser: browser) } }
-                    Button("放入候选区") { change(item, .add) }
+                    Button("放入候选区") { model.change(item, to: .add, browser: browser) }
                     LaterReadingOptions(item: item, model: model, browser: browser)
                 }.labelStyle(.iconOnly).menuIndicator(.hidden).pointerStyle(.link).help("阅读安排")
             }.padding(.vertical, 5).buttonStyle(.borderless)
@@ -186,10 +185,6 @@ struct ReadingSection: View {
         if let position = browser.readingPosition(path) { details.append(position) }
         if details.isEmpty { details.append(item.reason) }
         return details.joined(separator: " · ")
-    }
-
-    private func change(_ item: PlannedReading, _ action: PlannedReading.Action) {
-        model.change(item, to: action, browser: browser)
     }
 }
 

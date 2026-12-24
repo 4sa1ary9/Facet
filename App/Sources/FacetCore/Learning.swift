@@ -177,7 +177,7 @@ package struct Learning: Sendable {
         var samples = [String: (path: String, at: Date, minutes: Int)]()
         var last = [String: Date]()
         var charged = [String: Int]()
-        let since = localDay(Calendar.current.date(byAdding: .day, value: -6, to: at)!)
+        let since = localDay(at, addingDays: -6)
         for event in log {
             let id = event.id
             let date = localDay(event.at)

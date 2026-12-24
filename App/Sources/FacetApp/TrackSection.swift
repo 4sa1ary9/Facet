@@ -144,8 +144,7 @@ private struct TrackRow: View {
                         Text("缺少笔记").foregroundStyle(.secondary).fixedSize().help(gap)
                         Button("复制补充需求", systemImage: "doc.on.doc") {
                             let text = ([topic.title, gap] + track.sources.map(\.url)).joined(separator: "\n")
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(text, forType: .string)
+                            NSPasteboard.general.copyText(text)
                             browser.message = "已复制补充需求"
                         }.labelStyle(.iconOnly).buttonStyle(.borderless).help("复制补充需求")
                     } else {

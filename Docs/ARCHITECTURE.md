@@ -40,9 +40,9 @@ flowchart LR
 | 划线与复习 | FacetCore/Highlights 保存摘录、匹配原文、重放排期并排列复习队列。FacetApp/Highlights 跟随 FloKit 的编辑事务，PDFHighlights 按页转换 PDFSelection | HighlightButton、HighlightSidebar、ReviewSession、LearningOverview | HighlightTests、WorkspaceTests |
 | 预设、进程与建议 | `AgentPreset` 读角色，RecordAgent 解释四家 CLI，AgentProcess 中的 `ProcessingRun` 持有进程和取消信号 | 投递与主动对话各持一个 ProcessingRun，复用进程实现，消费方校验结构化答复 | AgentTests、ProcessingTests、ReadingPlanTests 的 fake-agent |
 | 命令与工具 | FacetCLI 的 Facet.swift 定义命令、输出和工作区选项，MCPCommand 注册工具，Session 固定范围并串行刷新 | CLI 输出 JSON，process 逐行输出，MCP 文本携带 JSON | ToolTests、包内 facet |
-| 窗口与编辑器 | FacetApp 管窗口与命令，WorkspaceView 组合侧栏与编辑器，BrowserModel 管标签、分屏、导航、未保存内容和刷新，WorkspaceDocument 保存每份文档的大纲缓存和阅读状态，ReadingOverlay 绘制进度与大纲，PaperView 管论文占位、PDFKit 分页与异步查找 | SidebarTree 按库枚举，LinkPicker 调用 LinkDestination.quickOpen 排序，双链补全保留 matchScore，WorkspaceWatcher 接收文件通知，写入交给 Workspace | WorkspaceTests、IndexTests、打包与本机交互 |
+| 窗口与编辑器 | FacetApp 管窗口与命令，WorkspaceView 组合侧栏与编辑器，BrowserModel 管标签、分屏、导航、文档标题、未保存内容和刷新，WorkspaceDocument 保存每份文档的大纲缓存和阅读状态，ReadingOverlay 绘制进度与大纲，PaperView 管论文占位、PDFKit 分页与异步查找 | SidebarTree 按库枚举，LinkPicker 调用 LinkDestination.quickOpen 排序，双链补全保留 matchScore，WorkspaceWatcher 接收文件通知，写入交给 Workspace | WorkspaceTests、IndexTests、打包与本机交互 |
 | Agent 侧栏 | AgentView 展示示例、预设和回复，AgentComposer 处理组字、选区和发送，StudyPreview 复用 FloKit 渲染 Markdown | TodayModel 保存草稿与对话，回复按发起时的文档解析链接 | WorkspaceTests、输入法与滚动实测 |
-| 控制台与偏好 | TodayModel 持有收件箱、学习状态、复习会话、Agent 请求与待确认建议。TodayView 切换控制台和 ReviewSessionView，ReadingSection 组合 LearningOverview、StudyRow 与 CandidateSection，MaterialSheet 确认学习内容和参考资料 | PaneFocus 处理活动窗格的复习按键，AgentResult 和 DecisionView 展示建议与决策，Copy 提供文案，NoteTheme 管配色，App 的 Reading.swift 管排版与侧栏偏好 | WorkspaceTests、系统外观与键盘操作 |
+| 控制台与偏好 | TodayModel 持有收件箱、学习状态、复习会话、Agent 请求与待确认建议。TodayView 切换控制台和 ReviewSessionView，ReadingSection 组合 LearningOverview、StudyRow 与 CandidateSection，MaterialSheet 确认学习内容和参考资料 | PaneFocus 处理活动窗格的复习按键，AgentResult 和 DecisionView 展示建议与决策，Copy 提供文案和剪贴板写入，NoteTheme 管配色，App 的 Reading.swift 管排版与侧栏偏好 | WorkspaceTests、系统外观与键盘操作 |
 | 系统日程 | Agenda 按时间区间与权限读取 EventKit，AgendaView 请求授权、展示和完成待办 | 主动规划才给 Agent 日程与待办，确认建议才写入新提醒，授权说明在 Info.plist | LearningTests 的建议校验、需授权的本机验收 |
 
 标题栏左侧依次放置导航、常驻控制台和文档标签。右侧依次是文档模式、Agent、右侧控制台和更多操作。控制台固定为首个标签，不参与关闭和重排。文档模式以图标表示当前标签的模式，点按展开「阅读」「实时」「源码」菜单。分屏可从「更多」打开，也可拖动标签到正文左右两侧。
@@ -106,11 +106,11 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 25. **按当下索引核对候选。** 两处控制台共用 `TodayModel` 的每日推荐判断。`Learning` 从合并日志判断当天是否已有推荐，本机按工作区在 UserDefaults 记录尝试日。程序提供初选、可选文章和直接链接。选文先按发起时的范围校验，返回后再按最新计划、索引和进度复核。第二次只核对首次通过的条目，并保留 Agent 指定的方向，超量项不会补进来。`ReadingPlan` 只重放和写入安排，不依赖 `Learning`。关联只接受已选条目或待办的一跳链接，追加配对事件后双方独立排期。主列表先列未完成的待办，再按推荐批次和批内顺序显示。到期复习超过 5 项时，没被推荐的复习收进「其他候选」。无有效结果时保留原候选。设备快照写物理路径和理由，对外查询只返回当前范围允许的库 ID 链接。
 26. **检索随共享缓存更新。** 已打开的 Index 可搜到同一库、同一路径的最新片段。返回的标题必须和命中行属于同一版文档。库集合与权限仍取打开时的范围，目录和链接表随 refresh 更新。
 27. **保留一个评分枚举。** `Scheduling.swift` 是生产代码唯一导入 FSRS 的位置，以 `Learning.Grade` 命名已有的 Rating，保持日志的 1 到 4。App 只决定中文标签，不根据按钮位置推断分数。
-28. **打开时通过只代表当时可编辑。** 保存从磁盘重读清单，用 `Workspace.saveNote` 核对库 ID 与根、权限、内容，再更新文件。`Library.allowsTextEditing` 额外允许年月目录下的记录正文，保存时按字节核对头部，附件仍只读。`WorkspaceDocument` 合并编辑资格和当前模式，决定编辑器能否输入。新建、移动、知识产出和学习推荐沿用原范围。App 仅在成功后替换缓冲基准。这里没有对其他编辑器加锁。
+28. **打开时通过只代表当时可编辑。** 保存从磁盘重读清单，用 `Workspace.saveNote` 核对库 ID 与根、权限、内容，再更新文件。`Library.allowsTextEditing` 额外允许年月目录下的记录正文，保存时按字节核对头部，改动头部抛出 `RecordHeaderError`，不当作磁盘冲突，附件仍只读。`WorkspaceDocument` 合并编辑资格和当前模式，决定编辑器能否输入。新建、移动、知识产出和学习推荐沿用原范围。App 仅在成功后替换缓冲基准。这里没有对其他编辑器加锁。
 29. **监听范围随工作区刷新。** `Workspace.WatchScope` 只判断监听目录和可见路径。记录变化直接刷新收件箱。没有决策时跳过复查日志。最近融入和打开产出复用 BrowserModel 的索引。WorkspaceWatcher 区分笔记变更与需要重载附件的变更。注册时保存系统路径和物理路径，删除通知也能匹配。BrowserModel 合并刷新，窗口停止时释放监听。
 30. **先解析根目录，再固定访问目标。** 打开工作区时解析显式配置的路径。旧实例再次枚举或访问时，若已解析的根被符号链接替换则拒绝访问。新文件路径继续逐级检查，文件名的大小写和相对路径规则保持原有语义。
 31. **会话由生效的选择决定。** TodayModel 统一比较变更前后的选择。实际对话后端或模型改变才重置会话，投递后端改变才需要刷新可用性。多个窗口或面板不各自处理同一次偏好更改。
-32. **外部显示配置不控制写入。** Clewline 负责创建和维护 slots.json，App 只读队列名。投递方式始终由 Workspace 的 slots 映射和内置方式决定，时间安排以 records 原记录为准。
+32. **外部显示配置不控制写入。** Clewline 负责创建和维护 slots.json，App 只读队列名。投递方式始终由 `Workspace.method` 按 slots 映射和内置方式决定，时间安排以 records 原记录为准。
 33. **撤销只追加事件。** 多设备共享日志不能就地删行。WorkspaceLog 按设备文件名与原始时间精确匹配，截止时间之后的撤销不影响历史查询。撤销后据此重建阅读快照。
 34. **每份文档独立自动保存。** 分屏和同一论文的多个草稿可以交替编辑。各自取消并重排延时任务，组字和冲突期间不写盘，索引读回本次保存时保留现有编辑器。
 35. **复习会话自己管进度。** `TodayModel` 持有 `ReviewSession`，查看笔记再返回时保留题目和已显示的学习重点。开局固定队列。会话负责记分、暂停、跳过失效项和按时间撤销，`TodayModel` 写日志、弹提示和跳转。评分前，知识点复核任务和文件，划线复核日志里的摘录、暂停状态与最近评分。

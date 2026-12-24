@@ -177,7 +177,7 @@ private struct NoteButton: View {
         let current = browser.path == note.path || browser.paper(for: browser.active)?.path == note.path
         Button { browser.resume(note.path, taskID: taskID) } label: {
             let pinned = browser.focusOnly && browser.favorites.contains(note.path)
-            Label(browser.papers.first(where: { $0.path == note.path })?.title ?? note.title,
+            Label(browser.documentTitle(note.path) ?? note.title,
                   systemImage: pinned ? "star.fill" : "doc.text").interfaceFont(.body).lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(5).contentShape(Rectangle())
         }.buttonStyle(.plain).help(note.path)

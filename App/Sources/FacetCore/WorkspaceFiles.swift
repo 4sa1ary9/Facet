@@ -161,7 +161,7 @@ extension Workspace {
             guard let disk = String(data: current, encoding: .utf8), let draft = String(data: data, encoding: .utf8),
                   let header = try? Record(path: url.path, source: disk).header,
                   header == (try? Record(path: url.path, source: draft).header) else {
-                throw FacetError.recordHeader
+                throw RecordHeaderError()
             }
         }
         try data.write(to: url, options: .atomic)

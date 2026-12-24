@@ -36,6 +36,7 @@ package struct Highlight: Identifiable, Sendable {
     }
 
     package struct Anchor: Equatable, Sendable {
+        package static let contextLength = 120
         package var offset: Int
         package var quote, text, prefix, suffix: String
         package var heading: [String]
@@ -47,8 +48,8 @@ package struct Highlight: Identifiable, Sendable {
             offset = range.location
             quote = String(source[span])
             self.text = text
-            prefix = String(source[..<span.lowerBound].suffix(120))
-            suffix = String(source[span.upperBound...].prefix(120))
+            prefix = String(source[..<span.lowerBound].suffix(Self.contextLength))
+            suffix = String(source[span.upperBound...].prefix(Self.contextLength))
             self.heading = heading
         }
 

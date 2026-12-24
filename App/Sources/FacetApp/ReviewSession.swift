@@ -332,14 +332,14 @@ struct ReviewSessionView: View {
 
     @ViewBuilder private func highlightCard(_ mark: Highlight, study: Learning) -> some View {
         let path = study.highlightGroup(mark)
-        let title = browser.papers.first { $0.path == path }?.title ?? browser.notes[path]?.title ?? (path as NSString).lastPathComponent
+        let title = browser.documentTitle(path) ?? (path as NSString).lastPathComponent
         let before = mark.context(before: true)
         let after = mark.context(before: false)
         let math = mark.page == nil && (before + mark.anchor.text + after).contains("$")
         Text(verbatim: title).interfaceFont(.title2).fontWeight(.semibold).accessibilityAddTraits(.isHeader)
         HStack {
-            StudyTag(path: mark.tag ?? mark.path ?? mark.file, study: study, browser: browser)
-            Text(mark.page.map { "PDF · 第 \($0) 页" } ?? mark.anchor.heading.last ?? "正文")
+            StudyTag(path: mark.tag ?? mark.currentOrOriginalPath, study: study, browser: browser)
+            Text(mark.locationText)
                 .interfaceFont(.callout).foregroundStyle(.secondary)
         }
         Divider()

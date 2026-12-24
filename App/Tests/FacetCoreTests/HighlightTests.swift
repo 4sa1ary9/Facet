@@ -61,6 +61,9 @@ struct HighlightTests {
         let icon = try Highlight.Anchor(source: source, range: emoji, text: "👩‍💻", heading: [])
         #expect(icon.locate(in: "👩‍💻") == NSRange(location: 0, length: emoji.length))
         let limit = String(repeating: "👩‍💻", count: 2000)
+        let middle = try Highlight.Anchor(source: limit + "中" + limit, range: NSRange(location: limit.utf16.count, length: 1),
+                                          text: "中", heading: [])
+        #expect(middle.prefix.count == 120 && middle.suffix.count == 120)
         let full = NSRange(location: 0, length: limit.utf16.count)
         let long = try Highlight.Anchor(source: limit, range: full, text: limit, heading: [])
         #expect(long.locate(in: limit) == full)

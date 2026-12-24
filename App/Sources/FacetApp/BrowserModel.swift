@@ -23,6 +23,7 @@ final class BrowserModel {
     private(set) var studyRevision = 0
     @ObservationIgnored weak var studyModel: TodayModel?
     private(set) var papers = [Paper]()
+    private(set) var papersByPath = [String: Paper]()
     private(set) var destinations = [LinkDestination]()
     private(set) var backlinks = [FacetCore.Index.Reference]()
 
@@ -282,6 +283,7 @@ final class BrowserModel {
                 index = updated
                 destinations = items
                 self.papers = papers
+                papersByPath = Dictionary(uniqueKeysWithValues: papers.map { ($0.path, $0) })
                 libraries = updated.libraries
                 updateWatcher()
                 revision += 1
@@ -471,7 +473,7 @@ final class BrowserModel {
             if !automatic { editor.refreshViewport() }
         } catch {
             // 误改记录属性不是磁盘冲突，改回后应继续自动保存。
-            tab.conflict = error.localizedDescription != FacetError.recordHeader.localizedDescription
+            tab.conflict = !(error is RecordHeaderError)
             message = error.localizedDescription
         }
     }

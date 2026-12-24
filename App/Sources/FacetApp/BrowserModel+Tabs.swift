@@ -77,13 +77,17 @@ extension BrowserModel {
         if active.mode == mode { defaults.set(mode.rawValue, forKey: DefaultsKey.noteMode) }
     }
 
+    func documentTitle(_ path: String) -> String? {
+        papersByPath[path]?.title ?? notes[path]?.title
+    }
+
     func title(of tab: WorkspaceDocument) -> String {
         guard let path = tab.path else { return "控制台" }
         if let paper = paper(for: tab) { return paper.title }
         // 新建的文件要等索引更新后才会出现在论文目录中。
-        if refreshing, let source = tab.paperPath, let paper = papers.first(where: { $0.path == source }) { return paper.title }
+        if refreshing, let source = tab.paperPath, let paper = papersByPath[source] { return paper.title }
         if tab.pdf != nil { return tab.file?.lastPathComponent ?? path }
-        return notes[path]?.title ?? tab.file?.deletingPathExtension().lastPathComponent ?? path
+        return documentTitle(path) ?? tab.file?.deletingPathExtension().lastPathComponent ?? path
     }
     var title: String { title(of: active) }
 

@@ -19,7 +19,7 @@ extension Workspace {
     package func review(_ record: Record, conclusion: String? = nil, reason: String? = nil,
                         next: Date? = nil, at: Date = .now) throws {
         guard record["type"] == "decision", records != nil else { throw FacetError.denied }
-        let event = ReviewEvent(at: at, path: record.path, next: next.map(localDay), conclusion: conclusion, reason: reason)
+        let event = ReviewEvent(at: at, path: record.path, next: next.map { localDay($0) }, conclusion: conclusion, reason: reason)
         try appendLog([event])
     }
 

@@ -4,8 +4,11 @@ import Yams
 public struct FacetError: LocalizedError {
     public let errorDescription: String?
     public init(_ message: String) { errorDescription = message }
-    package static let recordHeader = FacetError("记录的属性由 Clewline 和 Facet 维护，只能修改正文。")
     static let denied = FacetError("路径不存在，或超出当前服务的允许范围。请用 list 或 search 确认库 ID 和路径。")
+}
+
+package struct RecordHeaderError: LocalizedError {
+    package var errorDescription: String? { "记录的属性由 Clewline 和 Facet 维护，只能修改正文。" }
 }
 
 struct Rule: Decodable, Sendable, Equatable {

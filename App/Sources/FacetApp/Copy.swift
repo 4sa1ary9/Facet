@@ -1,4 +1,12 @@
+import AppKit
 import FacetCore
+
+extension NSPasteboard {
+    func copyText(_ text: String) {
+        clearContents()
+        setString(text, forType: .string)
+    }
+}
 
 enum Copy {
     static let today = "今天", automatic = "自动处理到期投递"
@@ -14,12 +22,11 @@ enum Copy {
     static let tomorrow = "明天", week = "1 周后", month = "1 个月后", date = "选择日期…", tonight = "今晚"
     static let save = "保存", cancel = "取消", close = "关闭", working = "处理中"
 
-    static func slotName(_ id: String) -> String {
-        switch DeliveryMethod(rawValue: id) {
+    static func slotName(_ method: DeliveryMethod) -> String {
+        switch method {
         case .knowledge: "融入知识库"
         case .memory: "存入全局记忆"
         case .later: "稍后读"
-        case nil: id
         }
     }
 }

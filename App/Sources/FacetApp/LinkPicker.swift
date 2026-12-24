@@ -3,13 +3,12 @@ import FloKit
 import SwiftUI
 
 extension BrowserModel {
-    nonisolated static func matches(_ query: String, in destinations: [LinkDestination], library: String? = nil, limit: Int) -> [LinkDestination] {
+    var pickerModes: [PickerMode] { isNote ? PickerMode.allCases : [.notes, .fullText] }
+
+    nonisolated static func matches(_ query: String, in destinations: [LinkDestination], library: String, limit: Int) -> [LinkDestination] {
         let matcher = FuzzyMatcher(query)
         var results = [(item: LinkDestination, score: Int)]()
-        for item in destinations {
-            if let library {
-                guard item.library == library else { continue }
-            } else if !item.isNote { continue }
+        for item in destinations where item.library == library {
             if query.isEmpty {
                 results.append((item, 0))
                 if results.count == limit { break }
@@ -125,10 +124,8 @@ struct LinkPicker: View {
             }
             .padding(16)
             Picker("搜索范围", selection: Binding(get: { mode }, set: { if $0 != mode { model.present($0) } })) {
-                ForEach(PickerMode.allCases, id: \.self) { option in
-                    if model.isNote || option == .notes || option == .fullText {
-                        Text(option == .backlinks ? "反向链接 (\(model.backlinks.count))" : option.rawValue).tag(option)
-                    }
+                ForEach(model.pickerModes, id: \.self) { option in
+                    Text(option == .backlinks ? "反向链接 (\(model.backlinks.count))" : option.rawValue).tag(option)
                 }
             }
             .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 14).padding(.bottom, 10)

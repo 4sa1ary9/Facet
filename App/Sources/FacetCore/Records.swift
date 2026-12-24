@@ -10,8 +10,9 @@ func instant(_ value: String) -> Date? {
         (try? Date(value, strategy: .iso8601.time(includingFractionalSeconds: true)))
 }
 
-package func localDay(_ date: Date) -> String {
-    String(timestamp(date).prefix(10))
+package func localDay(_ date: Date, addingDays days: Int = 0) -> String {
+    let target = days == 0 ? date : Calendar.current.date(byAdding: .day, value: days, to: date)!
+    return String(timestamp(target).prefix(10))
 }
 
 func quoted(_ value: String) throws -> String {

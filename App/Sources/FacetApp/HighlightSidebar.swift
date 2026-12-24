@@ -19,22 +19,21 @@ struct HighlightSidebar: View {
     }
 
     private func results(_ study: Learning) -> some View {
-        let papers = Dictionary(uniqueKeysWithValues: browser.papers.map { ($0.path, $0.title) })
         let group = study.highlightGroup
         func title(_ key: String) -> String {
-            papers[key] ?? browser.notes[key]?.title ?? (key as NSString).lastPathComponent
+            browser.documentTitle(key) ?? (key as NSString).lastPathComponent
         }
         func domain(_ path: String) -> String {
             StudyTag.resolve(path, study: study, browser: browser).0
         }
         let tags = browser.highlightTags(study)
         let matches = study.marks.values.filter { mark in
-            let path = mark.path ?? mark.file
+            let path = mark.currentOrOriginalPath
             return query.isEmpty || [mark.anchor.text, path, mark.file, title(path), title(group(mark))].contains {
                 $0.localizedCaseInsensitiveContains(query)
             } || mark.anchor.heading.contains { $0.localizedCaseInsensitiveContains(query) }
         }
-        let counts = Dictionary(grouping: matches) { $0.tag ?? domain($0.path ?? $0.file) }
+        let counts = Dictionary(grouping: matches) { $0.tag ?? domain($0.currentOrOriginalPath) }
         let items = (tag.isEmpty ? matches : counts[tag] ?? []).sorted { $0.created > $1.created }
         let groups = Dictionary(grouping: items, by: group)
         let available = items.filter { !$0.paused }
@@ -86,10 +85,9 @@ struct HighlightSidebar: View {
     }
 
     private func row(_ mark: Highlight, study: Learning, tags: [String]) -> some View {
-        let path = mark.path ?? mark.file
+        let path = mark.currentOrOriginalPath
         let due = mark.isDue(on: study.day)
         let icon = mark.paused ? "pause.circle" : Learning.isMastered(intervalDays: mark.intervalDays) ? "circle.fill" : "circle.lefthalf.filled"
-        let detail = mark.page.map { "PDF · 第 \($0) 页" } ?? mark.anchor.heading.last ?? "正文"
         let current = browser.path == mark.path && browser.active.selectedHighlight == mark.id
         return Button { browser.openHighlight(mark) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -99,7 +97,7 @@ struct HighlightSidebar: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: mark.anchor.text).interfaceFont(.body).lineLimit(3).multilineTextAlignment(.leading)
                     HStack(spacing: 5) {
-                        Text(mark.path == nil ? "文件未找到" : detail)
+                        Text(mark.path == nil ? "文件未找到" : mark.locationText)
                             .interfaceFont(.caption).foregroundStyle(.secondary).lineLimit(1)
                         if let tag = mark.tag { StudyTag(path: tag, study: study, browser: browser) }
                     }
@@ -117,9 +115,7 @@ struct HighlightSidebar: View {
             Button("打开原文") { browser.openHighlight(mark) }.disabled(mark.path == nil)
             HighlightMenu(browser: browser, today: today, mark: mark, tags: tags)
             Divider()
-            Button("移除划线") {
-                today.changeHighlight(browser, "移除划线") { try $0.removeHighlight(mark.id) }
-            }
+            Button("移除划线") { today.removeHighlight(mark.id, browser: browser) }
         }
     }
 }
@@ -138,12 +134,12 @@ struct HighlightMenu: View {
     let tags: [String]
 
     var body: some View {
-        let path = mark.path ?? mark.file
+        let path = mark.currentOrOriginalPath
         Button("复制引用") {
             let target = path.lowercased().hasSuffix(".md") ? String(path.dropLast(3)) : path
             let anchor = mark.page.map { "#page=\($0)" } ?? mark.anchor.heading.last.map { "#" + $0 } ?? ""
             let quote = mark.anchor.text.replacingOccurrences(of: "\n", with: "\n> ")
-            BrowserModel.copyHighlightText("> \(quote)\n[[@\(target)\(anchor)]]")
+            NSPasteboard.general.copyText("> \(quote)\n[[@\(target)\(anchor)]]")
             browser.active.dismissHighlight()
         }
         Menu("更改标签") {

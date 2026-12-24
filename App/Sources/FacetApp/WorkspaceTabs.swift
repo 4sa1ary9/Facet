@@ -96,7 +96,7 @@ extension WorkspaceView {
         let tab = group.current
         let paper = model.paper(for: tab)
         let active = tab === model.active
-        let title = paper?.title ?? model.title(of: tab)
+        let title = model.title(of: tab)
         let part: String? = if let missing = tab.missingPart { missing.rawValue }
         else if let paper, model.tabs.contains(where: {
             $0 !== group && model.paper(for: $0.current)?.path == paper.path
@@ -335,7 +335,7 @@ private struct PaneFocus: NSViewRepresentable {
                       !model.composingText else { return event }
                 let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
                 if event.keyCode == 48, flags.isEmpty || flags == .shift, let mode = model.picker {
-                    let modes = PickerMode.allCases.filter { model.isNote || $0 == .notes || $0 == .fullText }
+                    let modes = model.pickerModes
                     if let index = modes.firstIndex(of: mode) {
                         let step = flags == .shift ? -1 : 1
                         model.present(modes[(index + step + modes.count) % modes.count])

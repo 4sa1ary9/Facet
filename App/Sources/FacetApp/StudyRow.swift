@@ -87,7 +87,7 @@ extension BrowserModel {
     }
 
     func taskTitle(_ task: StudyTask) -> String {
-        task.point?.title ?? papers.first { $0.path == task.path }?.title ?? notes[task.path]?.title ?? task.path
+        task.point?.title ?? documentTitle(task.path) ?? task.path
     }
 }
 
@@ -292,15 +292,15 @@ struct StudyRow: View {
 
     var body: some View {
         let point = task.point
-        let paper = point == nil ? browser.papers.first { $0.path == task.path } : nil
-        let title = point?.title ?? paper?.title ?? browser.notes[task.path]?.title ?? task.path
+        let shortTitle = point == nil ? browser.papersByPath[task.path]?.shortTitle : nil
+        let title = browser.taskTitle(task)
         let advice = point?.advice
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
                         if let plan = model.plan { StageIcon(stage: task.stage(in: plan)) }
-                        Button(action: open) { Text(verbatim: paper?.shortTitle ?? title) }
+                        Button(action: open) { Text(verbatim: shortTitle ?? title) }
                             .buttonStyle(.plain).foregroundStyle(.primary).pointerStyle(.link).fontWeight(.medium).lineLimit(2)
                             .multilineTextAlignment(.leading).accessibilityLabel(title)
                             .help([title, task.path, task.article?.reason].compactMap { $0 }.joined(separator: "\n"))

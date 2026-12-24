@@ -124,6 +124,12 @@ extension WorkspaceDocument {
         highlightButton = nil
     }
 
+    // PDFKit 拖选时可能在内部处理 mouseUp，等松手再计时。
+    static func waitAfterMouseUp(_ delay: Duration) async throws {
+        while NSEvent.pressedMouseButtons & 1 != 0 { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: delay)
+    }
+
     func showHighlight(_ id: UUID, line: CGRect, rightClick: Bool) {
         dismissHighlight()
         guard pdf != nil || (mode != .source && !composing && !editor.editingTableCell) else { return }
@@ -133,12 +139,8 @@ extension WorkspaceDocument {
             return
         }
         highlightDelay = Task { [weak self] in
-            do {
-                // PDFKit 在内部拖选循环里消费 mouseUp，等松手再计时。等满系统双击间隔（约半秒）会显得迟钝，
-                // 更慢的第二击由 PaneFocus 收起操作条。
-                while NSEvent.pressedMouseButtons & 1 != 0 { try await Task.sleep(for: .milliseconds(20)) }
-                try await Task.sleep(for: .milliseconds(220))
-            } catch { return }
+            // 不等满系统双击间隔，更慢的第二击由 PaneFocus 收起操作条。
+            do { try await Self.waitAfterMouseUp(.milliseconds(220)) } catch { return }
             guard let self, highlightRanges[id] != nil, pdfSelection == nil,
                   (pdfView ?? editor.textView).window?.isKeyWindow == true else { return }
             if pdf != nil { pdfCaret = id }
@@ -280,8 +282,8 @@ extension BrowserModel {
                 menu.addItem(ClosureItem("打开链接") { tab.editor.onLinkClick?(link) })
                 menu.addItem(ClosureItem("复制链接") {
                     switch link {
-                    case .href(let url): Self.copyHighlightText(url)
-                    case .wiki(let target): Self.copyHighlightText("[[" + target + "]]")
+                    case .href(let url): NSPasteboard.general.copyText(url)
+                    case .wiki(let target): NSPasteboard.general.copyText("[[" + target + "]]")
                     }
                 })
                 menu.addItem(.separator())
@@ -299,11 +301,6 @@ extension BrowserModel {
                 toggleHighlight(tab, range: range)
             })
         }
-    }
-
-    static func copyHighlightText(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
     }
 
     func readingMenu(_ tab: WorkspaceDocument, text: String, range: NSRange = NSRange(), point: NSPoint? = nil) -> NSMenu {
@@ -390,7 +387,7 @@ extension BrowserModel {
         guard active === tab, isNote, let path, let studyModel, !tab.composing,
               !editor.editingTableCell, editor.textView.selectedRanges.count == 1 else { return }
         if let id = tab.highlight(at: range) {
-            studyModel.changeHighlight(self, "移除划线") { try $0.removeHighlight(id) }
+            studyModel.removeHighlight(id, browser: self)
             return
         }
         guard range.length > 0, range == editor.textView.selectedRange() else { return }
@@ -422,6 +419,10 @@ extension BrowserModel {
 }
 
 extension TodayModel {
+    func removeHighlight(_ id: UUID, browser: BrowserModel) {
+        changeHighlight(browser, "移除划线") { try $0.removeHighlight(id) }
+    }
+
     func changeHighlight(_ browser: BrowserModel, _ name: String, _ change: (Learning) throws -> Void) {
         browser.active.dismissHighlight()
         updateStudy(browser, name, change)
@@ -430,9 +431,12 @@ extension TodayModel {
 }
 
 extension Highlight {
+    var currentOrOriginalPath: String { path ?? file }
+    var locationText: String { page.map { "PDF · 第 \($0) 页" } ?? anchor.heading.last ?? "正文" }
+
     func context(before: Bool) -> String {
         let raw = before ? anchor.prefix : anchor.suffix
-        let cut = before ? anchor.offset > raw.utf16.count : raw.count == 120
+        let cut = before ? anchor.offset > raw.utf16.count : raw.count == Anchor.contextLength
         if page != nil {
             let text = Self.pdfText(raw)
             guard cut, !text.isEmpty else { return text }

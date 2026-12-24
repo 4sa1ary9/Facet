@@ -70,11 +70,7 @@ extension WorkspaceDocument {
         dismissHighlight()
         guard let view = pdfView, let selection = view.currentSelection, let page = selection.pages.first else { return }
         highlightDelay = Task { [weak self, weak view] in
-            do {
-                // PDFKit 拖选时可能在内部处理 mouseUp。
-                while NSEvent.pressedMouseButtons & 1 != 0 { try await Task.sleep(for: .milliseconds(20)) }
-                try await Task.sleep(for: .milliseconds(120))
-            } catch { return }
+            do { try await Self.waitAfterMouseUp(.milliseconds(120)) } catch { return }
             guard let self, let view, view.window?.isKeyWindow == true, view.currentSelection === selection else { return }
             // 点按表格单元格等也会产生选区，但没有可定位的文字。
             guard let bounds = selection.selectionsByLine().map({ $0.bounds(for: page) }).first(where: { !$0.isEmpty }) else { return }
@@ -103,7 +99,7 @@ extension BrowserModel {
     func togglePDFHighlight(_ tab: WorkspaceDocument) {
         guard active === tab, let pdf = tab.pdf, let path, let studyModel else { return }
         if let id = tab.selectedHighlight {
-            studyModel.changeHighlight(self, "移除划线") { try $0.removeHighlight(id) }
+            studyModel.removeHighlight(id, browser: self)
             return
         }
         guard let selection = tab.pdfSelection else { return }

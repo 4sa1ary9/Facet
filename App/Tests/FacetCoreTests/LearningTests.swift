@@ -444,6 +444,24 @@ struct LearningTests {
         }
     }
 
+    @Test func unfinishedReviewStaysListedWhenOthersFold() throws {
+        try withWorkspace { root, db in
+            let names = (1...6).map { "复习\($0)" }
+            for name in names {
+                try Data("# \(name)\n正文".utf8).write(to: root.appendingPathComponent("llm/wiki/\(name).md"))
+            }
+            let index = try Index(workspace: root, databaseURL: db)
+            func study(_ date: Date) throws -> Learning { try Learning(index, at: date, preview: false) }
+            let ids = names.map { "llm:wiki/\($0).md" }
+            try study(start).learn(Set(ids), at: start)
+            let next = start + 86400
+            try study(next).generate([ids[0]], at: next)
+            let current = try study(next + 86400)
+            #expect(current.candidates.count(where: \.needsGrade) == 6)
+            #expect(current.mainCandidates.map(\.id) == [ids[0]])
+        }
+    }
+
     @Test func budgetAndCarry() throws {
         try withWorkspace { root, db in
             for i in 0..<8 {

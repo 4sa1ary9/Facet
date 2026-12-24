@@ -133,7 +133,8 @@ struct TodayView: View {
                 .labelStyle(.iconOnly).accessibilityLabel("Agent 与模型")
                 .pointerStyle(model.busy ? .default : .link)
             Menu("快速操作") {
-                ForEach(model.presets.filter { $0.quick && $0.output != .records }) { role in
+                // 投递有单独的入口，主线要先填目标，都不能在这里直接运行。
+                ForEach(model.presets.filter { $0.quick && $0.output != .records && $0.output != .track }) { role in
                     Button(role.name, systemImage: role.icon) { model.send(role, browser: browser) }
                         .help(role.body)
                 }

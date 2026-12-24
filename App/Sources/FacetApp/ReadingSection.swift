@@ -61,9 +61,10 @@ struct ReadingSection: View {
                     Text("今日待办已全部完成")
                 } else if let study = model.learning {
                     let minutes = study.planned + markMinutes
-                    if study.spent + study.planned > study.budget {
-                        let excess = study.spent + minutes - study.budget
+                    let excess = study.spent + study.planned - study.budget
+                    if excess > 0 {
                         Text("预计学习 \(minutes) 分钟，合计超出 \(excess) 分钟").foregroundStyle(.orange)
+                            .help("按已学和待办合计，划线复习不计入预算")
                     } else {
                         Text("预计学习 \(minutes) 分钟")
                     }

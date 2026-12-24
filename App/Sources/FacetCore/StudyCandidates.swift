@@ -58,12 +58,13 @@ extension Learning {
 
     package var mainCandidates: [StudyTask] {
         let foldReviews = candidates.count(where: \.needsGrade) > 5
-        let options = candidates.filter { $0.suggestion == nil && (!foldReviews || !$0.needsGrade) }
+        let options = candidates.filter { $0.suggestion == nil }
         let suggestions = candidates.filter { $0.suggestion != nil }.sorted(by: StudyTask.priority)
-        // 没完成的待办由用户选定，Agent 没选中也留在主列表，当天忽略的除外。
+        // 没完成的待办由用户选定，Agent 没选中、到期复习太多时也留在主列表，当天忽略的除外。
         return options.filter { item in
             if item.point?.ignored == true || item.article?.ignored(on: day) == true { return false }
-            return item.unfinished || item.article?.action == .progress || (suggestions.isEmpty && item.recommended)
+            return item.unfinished || item.article?.action == .progress
+                || (suggestions.isEmpty && item.recommended && !(foldReviews && item.needsGrade))
         } + suggestions
     }
 

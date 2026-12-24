@@ -213,7 +213,7 @@ private struct CardButton: View {
         case .learning: ("circle.lefthalf.filled", "学习中")
         case .mastered: ("circle.fill", "已掌握")
         }
-        let due = point.due.map { $0 <= (today.learning?.day ?? "") } == true
+        let due = point.isDue(on: today.learning?.day ?? "")
         let hint = state + (due ? " · 今日待复习" : "")
         Button { showing.toggle() } label: {
             HStack(spacing: 7) {
@@ -241,7 +241,7 @@ private struct CardButton: View {
                     Text(point.path).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                     Spacer()
                     if selected != nil { Text("今日待办").foregroundStyle(.tint) }
-                    else if let due = point.due, due > (today.learning?.day ?? "") { Text("下次复习 " + due) }
+                    else if !due, let date = point.due { Text("下次复习 " + date) }
                     else {
                         Button("加入今日待办") {
                             today.updateStudy(browser, "加入今日待办") { try $0.addToToday(point.id) }

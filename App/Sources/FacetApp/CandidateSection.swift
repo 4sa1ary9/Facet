@@ -125,7 +125,7 @@ struct CandidateSection: View {
         let status = stage == .ongoing ? browser.continuationDetail(item.path, plan: study.plan)
             : item.point?.forgot == true ? "上次忘记" : item.unfinished ? "上次未完成" : nil
         let reason = item.suggestion ?? item.article?.reason ?? item.reason
-        guard let status else { return reason == "复习" ? "已到期" : reason }
+        guard let status else { return item.isLocalCandidate && item.needsGrade ? "已到期" : reason }
         guard item.suggestion != nil, !status.contains(reason) else { return status }
         return reason.contains(status) ? reason : status + " · " + reason
     }

@@ -294,6 +294,8 @@ struct ReadingPlanTests {
             try returned.separate(peer, from: returned.link(path), at: start + 6)
             let unlinked = try Learning(index, at: start + 7, preview: false)
             #expect(unlinked.choices(for: source.id).map(\.id) == [id] && unlinked.candidates.count == 2)
+            try unlinked.offerRelated([id], to: source.id, at: start + 7)
+            #expect(try WorkspaceLog(index.workspace, for: .study).points.filter { $0.at == start + 7 }.map(\.type) == [.relate])
             try unlinked.removeCandidate(id, at: start + 8)
             #expect(try Learning(index, at: start + 9, preview: false).candidates.map(\.id) == [source.id])
         }
@@ -722,6 +724,9 @@ struct ReadingPlanTests {
 
     @Test func carriedCandidatesStillLeaveNewMaterialToChooseFrom() throws {
         try withWorkspace { root, db in
+            for i in 1...6 {
+                try Data("# 概念".utf8).write(to: root.appendingPathComponent("llm/wiki/概念\(i).md"))
+            }
             let index = try Index(workspace: root, databaseURL: db)
             let first = try Learning.recommendationPreview(index, at: start, minutes: 120)
             let carried = StudyArea.allCases.compactMap { area in
@@ -738,6 +743,14 @@ struct ReadingPlanTests {
             let points = next.points.values.filter { $0.due == nil && $0.suggestion == nil }.map(\.id)
             let kept = try Learning.recommendationPreview(index, at: start + 86401, minutes: 5, including: Set(points))
             #expect(Set(points).isSubset(of: kept.candidates.map(\.id)))
+            let id = try #require(fresh(next).first { $0.hasPrefix("llm:") })
+            let point = try #require(next.points[id])
+            try index.workspace.appendLog([PointEvent(type: .candidate, at: start + 86402, id: id),
+                                           PlannedReading(at: start + 86402, path: point.path, day: localDay(start + 172800),
+                                                          reason: "明天读", action: .add)])
+            let legacy = try Learning.recommendationPreview(index, at: start + 86403, minutes: 0)
+            let personal = legacy.candidates.filter { legacy.plan.area(of: $0.path) == .personal && $0.suggestion == nil }
+            #expect(personal.contains { $0.id == id } && personal.count == 5)
         }
     }
 
@@ -833,9 +846,8 @@ struct ReadingPlanTests {
             let result = try preview.add(picks, day: day, wish: wish, at: start)
             var plan = try ReadingPlan(index)
             #expect(result.count == 2)
-            for skipped in ["缺少路径", "遗漏理由.md", "../outside.md", "链接.md", "缺失.md", "records/"] {
-                #expect(result.message.contains(skipped))
-            }
+            #expect(result.skipped == ["缺少路径", "遗漏理由.md", "../outside.md", "llm/wiki/链接.md",
+                                       "llm/wiki/缺失.md", "records/2026/12/20261215-213000-bridge.md"])
             #expect(plan.targets[frequency] == "cv-crack/wiki/frequency/频域.md")
             #expect(plan.latest[frequency]?.reason == "复习频域特征。")
             let calls = try String(contentsOf: root.appendingPathComponent("calls"), encoding: .utf8)
@@ -873,7 +885,7 @@ struct ReadingPlanTests {
             try FileManager.default.removeItem(at: root.appendingPathComponent(model))
             let result = try study.add(preview, day: day, wish: nil, at: start)
             var plan = try ReadingPlan(index)
-            #expect(result.count == 1 && result.message.contains(model))
+            #expect(result.count == 1 && result.skipped == [model])
             #expect(plan.latest[frequency]?.reason == preview.first?.reason)
             #expect(try index.today(at: start).items.isEmpty)
             try plan.change(#require(plan.latest[frequency]), to: .today, at: start)

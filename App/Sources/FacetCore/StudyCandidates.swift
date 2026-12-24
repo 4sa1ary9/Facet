@@ -20,7 +20,9 @@ package struct StudyTask: Identifiable, Sendable {
     package var unfinished: Bool {
         article?.action == .today || article?.action == .unread || point?.task?.type == .today
     }
-    package var removable: Bool { article == nil && point?.task != nil && point?.due == nil }
+    package var needsGrade: Bool { point?.due != nil }
+    package var isLocalCandidate: Bool { suggestion == nil && article == nil && point?.task == nil }
+    package var removable: Bool { article == nil && point?.task != nil && !needsGrade }
     var suggestedAt: Date? { article?.suggested == true ? article?.at : point?.suggestion?.at }
     private var rank: Int { article?.rank ?? point?.suggestion?.rank ?? .max }
     fileprivate static func priority(_ lhs: Self, _ rhs: Self) -> Bool {
@@ -36,7 +38,7 @@ package struct StudyTask: Identifiable, Sendable {
     }
 
     package func stage(in plan: ReadingPlan) -> Stage {
-        if point?.due != nil { return .review }
+        if needsGrade { return .review }
         if article != nil && plan.inProgress(path) { return .ongoing }
         return point?.block == nil && plan.hasRead(path) ? .review : .fresh
     }
@@ -55,8 +57,8 @@ extension Learning {
     }
 
     package var mainCandidates: [StudyTask] {
-        let foldReviews = candidates.count(where: { $0.point?.due != nil }) > 5
-        let options = candidates.filter { $0.suggestion == nil && (!foldReviews || $0.point?.due == nil) }
+        let foldReviews = candidates.count(where: \.needsGrade) > 5
+        let options = candidates.filter { $0.suggestion == nil && (!foldReviews || !$0.needsGrade) }
         let suggestions = candidates.filter { $0.suggestion != nil }.sorted(by: StudyTask.priority)
         // 没完成的待办由用户选定，Agent 没选中也留在主列表，当天忽略的除外。
         return options.filter { item in
@@ -98,27 +100,27 @@ extension Learning {
     }
 
     private struct StudyBudget {
-        let allowance: Int
-        var reserved = 0
-        var remaining: Int { allowance - reserved }
+        var remaining: Int
         var occupied: Set<String>
         let large: Set<String>
         var paper: String?
 
-        mutating func reserve(_ minutes: Int, for path: String, paper isPaper: Bool) -> String? {
+        mutating func reserve(_ item: StudyTask, in plan: ReadingPlan) -> String? {
+            let path = item.path
+            let isPaper = item.point?.block == nil && plan.isResearchPaper(path)
             if isPaper, let paper, paper != path { return ReadingPlan.paperLimit }
             if large.contains(path) && !occupied.contains(path) {
                 guard occupied.count < 5 else { return "每天最多安排 5 份大文档。" }
                 occupied.insert(path)
             }
-            reserved += minutes
+            remaining -= item.minutes
             if isPaper { paper = path }
             return nil
         }
     }
 
     private var available: StudyBudget {
-        StudyBudget(allowance: remainingMinutes, occupied: usedLarge, large: large, paper: plan.paper(on: day))
+        StudyBudget(remaining: remainingMinutes, occupied: usedLarge, large: large, paper: plan.paper(on: day))
     }
 
     mutating func schedule(preview: Bool) {
@@ -154,13 +156,13 @@ extension Learning {
                 default: "选文"
                 }
                 let candidate = StudyTask(path: path, point: page, article: item, minutes: cost, reason: reason)
-                if item.action == .next && page?.due == nil { next.append(candidate) }
+                if item.action == .next && !candidate.needsGrade { next.append(candidate) }
                 else { backlog.append((item.at, candidate)) }
             }
         }
         for var point in points.values where !reserved.contains(point.id) {
             guard let task = point.task ?? (point.due == nil ? point.suggestion : nil) else { continue }
-            point.minutes = task.minutes ?? 5
+            point.minutes = task.minutes ?? Self.defaultPointMinutes
             reserved.insert(point.id)
             if task.type == .today && localDay(task.at) == day {
                 selected.append(point)
@@ -173,23 +175,23 @@ extension Learning {
         let paths = selected.map(\.path) + reading.compactMap { plan.targets[$0.path] }
         usedLarge.formUnion(large.intersection(paths))
         var capacity = available
-        func reserve(_ path: String, _ minutes: Int, block: Bool = false) -> Bool {
-            minutes <= capacity.remaining && capacity.reserve(minutes, for: path, paper: !block && plan.isResearchPaper(path)) == nil
+        func reserve(_ item: StudyTask) -> Bool {
+            item.minutes <= capacity.remaining && capacity.reserve(item, in: plan) == nil
         }
 
-        let due = points.values.filter { !reserved.contains($0.id) && ($0.due.map { $0 <= day } ?? false) }.sorted {
+        let due = points.values.filter { !reserved.contains($0.id) && $0.isDue(on: day) }.sorted {
             ($0.forgot ? 0 : 1, $0.due!, $0.id) < ($1.forgot ? 0 : 1, $1.due!, $1.id)
         }
         var waiting = backlog.sorted { ($0.at, $0.item.id) < ($1.at, $1.item.id) }.map(\.item)
         waiting += due.map {
-            .init(path: $0.path, point: $0, minutes: 5, reason: $0.forgot ? "上次忘记" : "复习")
+            .init(path: $0.path, point: $0, minutes: automaticMinutes(for: $0), reason: $0.forgot ? "上次忘记" : "复习")
         }
         if !preview { waiting.sort(by: StudyTask.priority) }
         let compressed = waiting.reduce(0) { $0 + $1.minutes } > capacity.remaining
         func priority(_ item: StudyTask) -> Int {
             if item.article != nil && plan.inProgress(item.path) { return 0 }
             if item.unfinished { return 1 }
-            if compressed && item.point?.due != nil { return 2 }
+            if compressed && item.needsGrade { return 2 }
             if item.point?.task != nil { return 3 }
             return 4
         }
@@ -198,12 +200,12 @@ extension Learning {
         var hasSuggestion = false
         for var item in waiting {
             if compressed && !plan.isResearchPaper(item.path) {
-                if item.point?.due != nil { item.minutes = min(item.minutes, 2) }
+                if item.needsGrade { item.minutes = min(item.minutes, 2) }
                 else if item.article != nil && item.point == nil { item.minutes = min(item.minutes, 5) }
             }
             let eligible = preview || item.suggestion != nil || !hasSuggestion || priority(item) <= 2
             item.recommended = eligible && item.point?.ignored != true &&
-                item.article?.ignored(on: day) != true && reserve(item.path, item.minutes, block: item.point?.block != nil)
+                item.article?.ignored(on: day) != true && reserve(item)
             if item.recommended && item.suggestion != nil { hasSuggestion = true }
             if !item.recommended { deferred += 1 }
             candidates.append(item)
@@ -213,7 +215,7 @@ extension Learning {
             for i in waiting.indices where candidates[i].recommended && capacity.remaining > 0 {
                 let extra = min(capacity.remaining, waiting[i].minutes - candidates[i].minutes)
                 candidates[i].minutes += extra
-                capacity.reserved += extra
+                capacity.remaining -= extra
             }
         }
 
@@ -222,7 +224,7 @@ extension Learning {
                 guard item.path.hasPrefix(point.library + "/") else { return false }
                 var candidate = item
                 candidate.recommended = (preview || item.suggestion != nil) &&
-                    item.article?.ignored(on: day) != true && reserve(item.path, item.minutes)
+                    item.article?.ignored(on: day) != true && reserve(item)
                 candidates.append(candidate)
                 return true
             }
@@ -235,9 +237,10 @@ extension Learning {
         if preview && deferred == 0 && overdue.count < 5 {
             for point in freshPoints where !reserved.contains(point.id) {
                 guard capacity.remaining >= 5 else { break }
-                let cost = min(budget, point.block != nil ? 5 : readingMinutes(point.path))
-                guard reserve(point.path, cost, block: point.block != nil) else { continue }
-                candidates.append(.init(path: point.path, point: point, minutes: cost, reason: Self.freshReason, recommended: true))
+                let item = StudyTask(path: point.path, point: point, minutes: min(budget, automaticMinutes(for: point)),
+                                     reason: Self.freshReason, recommended: true)
+                guard reserve(item) else { continue }
+                candidates.append(item)
                 if !next.isEmpty { includeNext(for: point) }
             }
         }
@@ -246,7 +249,7 @@ extension Learning {
     }
 
     package var recommendedReviews: [StudyTask] {
-        candidates.filter { $0.recommended && $0.point?.due != nil }
+        candidates.filter { $0.recommended && $0.needsGrade }
     }
 
     package func generate(_ ids: Set<String>, at: Date = .now) throws {
@@ -261,9 +264,7 @@ extension Learning {
     package func manualMinutes(for item: StudyTask) -> Int {
         if let article = item.article {
             if article.action != .progress && article.action != .today, let minutes = article.minutes { return minutes }
-            return estimatedMinutes(item.path)
-        }
-        if item.point?.due != nil || item.point?.block != nil { return 5 }
+        } else if item.needsGrade || item.point?.block != nil { return Self.defaultPointMinutes }
         return estimatedMinutes(item.path)
     }
 
@@ -278,15 +279,15 @@ extension Learning {
               !plan.items.contains(where: { plan.targets[$0.path] == point.path && point.block == nil }) else {
             throw FacetError("该知识点已有安排，请在控制台查看。")
         }
-        let cost = point.block == nil ? estimatedMinutes(point.path) : 5
-        try schedule([.init(path: point.path, point: point, minutes: cost, reason: "手动选择")], at: at)
+        var item = StudyTask(path: point.path, point: point, minutes: point.minutes, reason: "手动选择")
+        item.minutes = manualMinutes(for: item)
+        try schedule([item], at: at)
     }
 
     package func limit(for chosen: [StudyTask]) -> String? {
         var capacity = available
         for item in chosen {
-            let paper = item.point?.block == nil && plan.isResearchPaper(item.path)
-            if let message = capacity.reserve(item.minutes, for: item.path, paper: paper) { return message }
+            if let message = capacity.reserve(item, in: plan) { return message }
         }
         return nil
     }

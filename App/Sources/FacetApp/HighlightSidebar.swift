@@ -38,7 +38,7 @@ struct HighlightSidebar: View {
         let items = (tag.isEmpty ? matches : counts[tag] ?? []).sorted { $0.created > $1.created }
         let groups = Dictionary(grouping: items, by: group)
         let available = items.filter { !$0.paused }
-        let due = available.filter { $0.due <= study.day }
+        let due = items.filter { $0.isDue(on: study.day) }
         var seen = Set<String>()
         let keys = items.map(group).filter { seen.insert($0).inserted }
         return VStack(alignment: .leading, spacing: 0) {
@@ -87,8 +87,8 @@ struct HighlightSidebar: View {
 
     private func row(_ mark: Highlight, study: Learning, tags: [String]) -> some View {
         let path = mark.path ?? mark.file
-        let due = !mark.paused && mark.due <= study.day
-        let icon = mark.paused ? "pause.circle" : (mark.intervalDays ?? 0) >= 21 ? "circle.fill" : "circle.lefthalf.filled"
+        let due = mark.isDue(on: study.day)
+        let icon = mark.paused ? "pause.circle" : Learning.isMastered(intervalDays: mark.intervalDays) ? "circle.fill" : "circle.lefthalf.filled"
         let detail = mark.page.map { "PDF · 第 \($0) 页" } ?? mark.anchor.heading.last ?? "正文"
         let current = browser.path == mark.path && browser.active.selectedHighlight == mark.id
         return Button { browser.openHighlight(mark) } label: {

@@ -24,7 +24,7 @@ struct TodayTaskOptions: View {
     let browser: BrowserModel
 
     var body: some View {
-        if task.point?.due == nil && task.point?.block == nil {
+        if !task.needsGrade && task.point?.block == nil {
             Button("完成并记录用时…", systemImage: "clock") {
                 model.presentMaterial(task.path, browser: browser, finish: true, pointID: task.point?.id)
             }
@@ -131,7 +131,7 @@ struct TaskCompletion: View {
             }
             HStack(spacing: 0) {
                 Button(title, systemImage: "checkmark.circle") {
-                    if task.point?.due != nil { toggle(.grades) }
+                    if task.needsGrade { toggle(.grades) }
                     else { model.complete(task, browser: browser, fromDocument: true) }
                 }
                 .help(browser.taskTitle(task)).padding(.horizontal, 12)
@@ -326,7 +326,7 @@ struct StudyRow: View {
                     .labelStyle(.iconOnly).menuIndicator(.hidden).pointerStyle(.link).help("学习操作")
             }
             Group {
-                if task.article != nil, point?.due != nil {
+                if task.article != nil, task.needsGrade {
                     Text("评分后同时完成阅读安排").interfaceFont(.caption).foregroundStyle(.secondary)
                 }
                 if let advice { Text(verbatim: advice.question) }
@@ -334,7 +334,7 @@ struct StudyRow: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Label("学习重点", systemImage: "text.book.closed").interfaceFont(.headline)
                         StudyAnswer(answer: answer, advice: advice, browser: browser, taskID: task.id)
-                        if let point, point.due != nil, scheduled {
+                        if task.needsGrade && scheduled {
                             HStack(spacing: 6) {
                                 GradeButtons(task: task, model: model, browser: browser)
                             }.buttonStyle(.bordered)

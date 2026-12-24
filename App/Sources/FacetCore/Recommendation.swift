@@ -30,7 +30,7 @@ extension Learning {
                                                 including: Set(picks.compactMap(\.candidateID)), searchTracks: false)
         if recommendation.automatic && preview.recommendedToday { return nil }
         let result = try preview.add(picks, day: recommendation.day, wish: recommendation.wish, at: at)
-        return (result.count, picks.count + recommendation.skipped - result.count)
+        return (result.count, recommendation.skipped + result.skipped.count)
     }
 
     struct Pick: Identifiable, Sendable {
@@ -46,8 +46,7 @@ extension Learning {
             guard let candidateID else { return nil }
             if let candidate = preview.candidates.first(where: { $0.id == candidateID }) { return candidate }
             guard relatedTo != nil, let point = preview.points[candidateID] else { return nil }
-            return StudyTask(path: point.path, point: point,
-                             minutes: point.block == nil ? preview.readingMinutes(point.path) : 5, reason: "关联学习")
+            return StudyTask(path: point.path, point: point, minutes: preview.automaticMinutes(for: point), reason: "关联学习")
         }
     }
 
@@ -67,11 +66,11 @@ extension Learning {
         let fresh = preview.freshPoints.filter { $0.suggestion == nil && $0.task == nil && !listed.contains($0.id) }
         for area in StudyArea.allCases {
             let options = fresh.filter { plan.area(of: $0.path) == area }
-            let count = preview.candidates.count { $0.reason == Self.freshReason && $0.suggestion == nil && plan.area(of: $0.path) == area }
+            let count = preview.candidates.count { $0.isLocalCandidate && !$0.needsGrade && plan.area(of: $0.path) == area }
             let shown = Set(options.prefix(max(0, Self.pickLimit - count)).map(\.id)).union(ids)
             for point in options where shown.contains(point.id) {
-                let cost = point.block == nil ? preview.readingMinutes(point.path) : 5
-                preview.candidates.append(.init(path: point.path, point: point, minutes: cost, reason: Self.freshReason))
+                preview.candidates.append(.init(path: point.path, point: point, minutes: preview.automaticMinutes(for: point),
+                                                reason: Self.freshReason))
             }
         }
         if searchTracks { try preview.includeTracks() }
@@ -280,9 +279,8 @@ extension Learning {
             } else if wish == nil, !active.isEmpty {
                 // 旧推荐本身不算已安排。第二次校验重新取归属，避免把沿用的方向当成本次指定。
                 placement = ongoing(target.flatMap { placements[isQuestion ? pick.id : $0] })
-                let manual = candidate?.point?.task != nil ||
-                    (candidate?.article?.pending == true && candidate?.article?.automatic != true)
-                let learned = candidate?.point?.due != nil || (!isQuestion && target.map { plan.hasRead($0) || plan.inProgress($0) } == true)
+                let manual = candidate?.point?.task != nil || candidate?.article?.isUserPlanned == true
+                let learned = candidate?.needsGrade == true || (!isQuestion && target.map { plan.hasRead($0) || plan.inProgress($0) } == true)
                 guard placement != nil || manual || learned || candidate?.unfinished == true else {
                     skipped.append(pick.id)
                     continue
@@ -308,7 +306,7 @@ extension Learning {
         return (accepted, skipped)
     }
 
-    func add(_ picks: [Pick], day: String, wish: String?, at: Date = .now) throws -> (count: Int, message: String) {
+    func add(_ picks: [Pick], day: String, wish: String?, at: Date = .now) throws -> (count: Int, skipped: [String]) {
         guard day >= localDay(at), self.day == localDay(at) else {
             throw FacetError("日期已变更，请重新选文。")
         }
@@ -333,7 +331,7 @@ extension Learning {
                                          reason: pick.reason, rank: rank, wish: wish ?? candidate.point?.suggestion?.wish,
                                          track: pick.placement?.track, topic: pick.placement?.topic))
             } else {
-                let old = plan.latest[pick.path].flatMap { $0.pending && $0.automatic != true ? $0 : nil }
+                let old = plan.latest[pick.path].flatMap { $0.isUserPlanned ? $0 : nil }
                 events.append(PlannedReading(at: at, path: pick.path, day: old?.day ?? day, reason: pick.reason,
                                              action: old?.action ?? .add,
                                              siblings: old?.siblings, wish: wish ?? old?.wish,
@@ -357,9 +355,7 @@ extension Learning {
         }
         var plan = plan
         try plan.save(events, points: points)
-        var message = ""
-        if !skipped.isEmpty { message += "已跳过无效、重复或超量的推荐：\(skipped.joined(separator: "、"))" }
-        return (accepted.count, message)
+        return (accepted.count, skipped)
     }
 }
 
@@ -426,7 +422,7 @@ private extension Learning {
                         if let point {
                             direction.ids.append(id)
                             if listed.insert(id).inserted {
-                                candidates.append(.init(path: path, point: point, minutes: page ? readingMinutes(path) : 5,
+                                candidates.append(.init(path: path, point: point, minutes: automaticMinutes(for: point),
                                                         reason: Self.freshReason))
                             }
                         } else {

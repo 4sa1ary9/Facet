@@ -395,6 +395,31 @@ struct LearningTests {
         }
     }
 
+    @Test func dueReviewKeepsItsSourceWhenSuggestedOrReturned() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            func study(_ offset: TimeInterval) throws -> Learning {
+                try Learning(index, at: start + offset, preview: false)
+            }
+            try study(-86400).learn([model], at: start - 86400)
+            let due = try study(0)
+            let review = try #require(due.candidates.first)
+            #expect(review.reason == "复习" && review.suggestion == nil && review.point?.task == nil)
+            #expect(review.isLocalCandidate && review.needsGrade)
+            let pick = Learning.Pick(path: review.path, reason: "复习", candidateID: model)
+            _ = try due.add([pick], day: due.day, wish: nil, at: start + 1)
+            let suggested = try study(2)
+            #expect(suggested.candidates.first?.suggestion == "复习")
+            #expect(suggested.candidates.first?.isLocalCandidate == false)
+            try suggested.generate([model], at: start + 2)
+            let today = try study(3)
+            try today.returnToCandidates(#require(today.today.first), at: start + 3)
+            let returned = try #require(study(4).candidates.first)
+            #expect(returned.reason == "手动选择" && returned.point?.task?.type == .backlog && !returned.removable)
+            #expect(!returned.isLocalCandidate && returned.needsGrade)
+        }
+    }
+
     @Test func unfinishedTasksStayListedUntilRemoved() throws {
         try withWorkspace { root, db in
             for name in ["甲", "乙"] {
@@ -547,6 +572,28 @@ struct LearningTests {
             let items = try index.today(at: start + 5).items
             #expect(items.map(\.text) == ["[[\(main)]]", "[[\(main)#^q-main]]"])
             #expect(items.map(\.done) == [false, true])
+        }
+    }
+
+    @Test func researchPaperQuestionDoesNotReserveTheWholePaper() throws {
+        try withWorkspace { root, db in
+            try Data("facet: 1\nid: cv-crack\n".utf8).write(to: root.appendingPathComponent("computer-vision/facet.yaml"))
+            let file = root.appendingPathComponent("computer-vision/notes/another/note.md")
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("问题 ^q-other\n".utf8).write(to: file)
+            let index = try Index(workspace: root, databaseURL: db)
+            let first = "cv-crack/notes/thin/note.md", second = "cv-crack/notes/another/note.md"
+            var plan = try ReadingPlan(index)
+            try plan.offer(first, at: start)
+            try plan.offer(second, at: start + 1)
+            let question = "cv-crack:notes/another/note.md#^q-other"
+            try index.workspace.appendLog([PointEvent(type: .backlog, at: start + 2, id: question)])
+            let box = try Learning(index, at: start + 3, minutes: 60, preview: false)
+            let chosen: Set = [StudyTask.readingID(first), question]
+            #expect(Set(box.candidates.filter(\.recommended).map(\.id)) == chosen)
+            try box.generate(chosen, at: start + 3)
+            let today = try Learning(index, at: start + 4, preview: false)
+            #expect(today.planned == 30 && today.limit(for: today.candidates) == ReadingPlan.paperLimit)
         }
     }
 

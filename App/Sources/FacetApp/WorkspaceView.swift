@@ -304,7 +304,7 @@ struct WorkspaceView: View {
                             today.offerReading(path, browser: model, next: true)
                         }
                     }
-                    if let assignment, assignment.point?.due != nil {
+                    if let assignment, assignment.needsGrade {
                         Menu(assignment.point?.block == nil ? "完成" : "完成本题", systemImage: "checkmark.circle") {
                             Text("本次复习自评")
                             GradeButtons(task: assignment, model: today, browser: model, fromDocument: true)

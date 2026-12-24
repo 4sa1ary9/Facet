@@ -398,7 +398,7 @@ extension TodayModel {
                 try current.rate(task.id, grade: grade)
             } else {
                 guard let latest = current.today.first(where: { $0.matchesAssignment(task) }),
-                      latest.point?.due == nil else { throw FacetError("待办已变化，请重新确认。") }
+                      !latest.needsGrade else { throw FacetError("待办已变化，请重新确认。") }
                 let request = try current.material(task.path, finish: true, pointID: task.point?.id)
                 try current.confirm(request, chosen: request.preselected)
             }

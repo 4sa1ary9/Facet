@@ -47,7 +47,7 @@ extension Learning {
         guard let file = plan.files[target] else { return nil }
         // 同页的题块各自完成，不能用整篇读完代替。
         if let task = assignment(for: target) {
-            return task.point?.due == nil ? .assigned(pointID: task.point?.id) : .review(task.id)
+            return task.needsGrade ? .review(task.id) : .assigned(pointID: task.point?.id)
         }
         if history[day]?.contains(where: { points[$0]?.block == nil && points[$0]?.path == target }) == true {
             return .completed
@@ -106,7 +106,7 @@ extension Learning {
         guard paths.contains(path) else { throw FacetError("请先打开已索引的工作区笔记。") }
         let target = plan.canonical(path)
         let task = finish ? assignment(for: target, pointID: pointID) : nil
-        if task?.article != nil, task?.point?.due != nil {
+        if let task, task.article != nil, task.needsGrade {
             throw FacetError("这篇阅读已和复习合并。请点右下角的完成按钮并自评，评分会同时记录读完。")
         }
         let initial: Set<String>
@@ -180,7 +180,7 @@ extension Learning {
         guard ids.allSatisfy({ points[$0] != nil }) else { throw FacetError("知识点已变更，请重新选择。") }
         let item = request?.task?.article
         let events = ids.filter { points[$0]?.due == nil }.sorted().map { id in
-            let cost = selected.first { $0.id == id }?.minutes ?? 5
+            let cost = selected.first { $0.id == id }?.minutes ?? Self.defaultPointMinutes
             // 一次确认只记一份用时，顺带勾选的知识点不重复扣时。
             return PointEvent(type: .learn, at: at, id: id, minutes: item == nil && actualMinutes == nil ? cost : 0,
                               actualMinutes: item == nil && id == request?.pointID ? actualMinutes : nil)

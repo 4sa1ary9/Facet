@@ -118,6 +118,7 @@ package struct Highlight: Identifiable, Sendable {
     package var tag: String?
     package var paused = false
     package var due = ""
+    package func isDue(on day: String) -> Bool { !paused && due <= day }
     package var intervalDays: Int?
     var ratings = [(Date, Learning.Grade)]()
 }
@@ -236,15 +237,15 @@ extension Learning {
     package var remainingHighlights: Int { max(0, 10 - (markHistory[day] ?? 0)) }
 
     package var dailyHighlightCount: Int {
-        marks.values.lazy.filter { !$0.paused && $0.due <= day }.prefix(remainingHighlights).count
+        marks.values.lazy.filter { $0.isDue(on: day) }.prefix(remainingHighlights).count
     }
 
     // 侧栏传入的筛选结果可包含未到期划线，也不受今日名额限制。
     package func highlightQueue(_ selection: [Highlight]? = nil) -> [Highlight] {
         let limit = selection?.count ?? remainingHighlights
         guard limit > 0 else { return [] }
-        let items = selection ?? marks.values.filter { $0.due <= day }
-        let ordered = items.filter { !$0.paused }.sorted {
+        let items = selection?.filter { !$0.paused } ?? marks.values.filter { $0.isDue(on: day) }
+        let ordered = items.sorted {
             ($0.due, $0.created, $0.id.uuidString) < ($1.due, $1.created, $1.id.uuidString)
         }
         var pending = ordered[...]
@@ -268,9 +269,7 @@ extension Learning {
     }
 
     package func nextReview(_ mark: Highlight, grade: Grade, at: Date) -> (due: String, days: Int) {
-        var grades = mark.ratings
-        Self.recordGrade(grade, at: at, in: &grades)
-        return Self.schedule(after: at, grades: grades)
+        Self.nextReview(mark.ratings, grade: grade, at: at)
     }
 
     package func rate(_ mark: Highlight, grade: Grade, at: Date = .now) throws {

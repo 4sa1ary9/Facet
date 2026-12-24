@@ -43,11 +43,12 @@ package struct StudyPoint: Identifiable, Sendable {
     package var career = false
     package var related = Set<String>()
     package var due: String?
+    package func isDue(on day: String) -> Bool { due.map { $0 <= day } == true }
     package var intervalDays: Int?
     package enum Mastery { case new, learning, mastered }
     package var mastery: Mastery {
         guard due != nil else { return .new }
-        return (intervalDays ?? 0) >= 21 ? .mastered : .learning
+        return Learning.isMastered(intervalDays: intervalDays) ? .mastered : .learning
     }
     package var forgot = false
     package var pins = Set<String>()
@@ -274,6 +275,12 @@ package struct Learning: Sendable {
         return kind == .paper ? min(kind.rawValue, max(5, budget)) : kind.rawValue
     }
 
+    static let defaultPointMinutes = 5
+
+    func automaticMinutes(for point: StudyPoint) -> Int {
+        point.block == nil && point.due == nil ? readingMinutes(point.path) : Self.defaultPointMinutes
+    }
+
     package func containsReview(_ point: StudyPoint) -> Bool {
         reviews.contains {
             $0.title == point.title && $0.due == point.due &&
@@ -282,9 +289,7 @@ package struct Learning: Sendable {
     }
 
     package func nextReview(_ id: String, grade: Grade, at: Date) -> (due: String, days: Int) {
-        var grades = ratings[id] ?? []
-        Self.recordGrade(grade, at: at, in: &grades)
-        return Self.schedule(after: at, grades: grades)
+        Self.nextReview(ratings[id] ?? [], grade: grade, at: at)
     }
 
     package func rate(_ id: String, grade: Grade, at: Date = .now) throws {

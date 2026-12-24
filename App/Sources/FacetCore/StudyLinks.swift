@@ -124,19 +124,19 @@ extension Learning {
     }
 
     package func offerRelated(_ ids: Set<String>, to source: String, at: Date = .now) throws {
+        let active = activeTasks
         let chosen = choices(for: source).filter { ids.contains($0.id) }
         guard day == localDay(at), !chosen.isEmpty, chosen.count == ids.count,
-              let task = activeTasks.first(where: { $0.id == source }) else {
+              let task = active.first(where: { $0.id == source }) else {
             throw FacetError("关联内容已变化，请重新选择。")
         }
         var articles = [PlannedReading]()
         var events = [PointEvent]()
         for item in chosen {
             events.append(.init(type: .relate, at: at, id: item.key, material: task.key))
-            if item.status != nil { continue }
+            if active.contains(where: { $0.key == item.key }) { continue }
             if let point = item.pointID.flatMap({ points[$0] }) {
-                let minutes = point.block == nil ? readingMinutes(item.path) : 5
-                events.append(.init(type: .backlog, at: at, id: point.id, minutes: minutes))
+                events.append(.init(type: .backlog, at: at, id: point.id, minutes: automaticMinutes(for: point)))
             } else if let file = plan.files[item.path] {
                 articles.append(.init(at: at, path: file, day: day, reason: "手动选读", action: .add))
             }

@@ -34,7 +34,7 @@ flowchart LR
 | Clewline 跳转与催处理 | Info.plist 注册 `facet`，AppDelegate 暂存启动链接，`TodayModel.handleLink` 解析 | `open` 显示主窗口并沿用 `Workspace.file` 校验，`process` 在后台处理投递 | WorkspaceTests.clewlineLinks |
 | 决策 | `Workspace.review` 追加事件，`reviews` 重放，`Index.recall` 只搜范围内原记录 | DecisionView、inbox、recall | ProcessingTests |
 | 稍后读与阅读计划 | `Reading.swift` 原位勾选速记链接，`ReadingPlan` 按主笔记重放安排、读完和回访 | 控制台、today、选文 | ProcessingTests、ReadingPlanTests |
-| 知识点与预算 | Catalog 识别卡片，Learning 重放学习历史和排期间隔，StudySidebar 按间隔显示掌握度，LearningOverview 按自然日汇总完成项与到期分布，StudyCandidates 安排预算，Scheduling 为间隔预览和实际评分共用 FSRS 排期，StudyLinks 管关联任务，StudyMaterials 确认读完与参考资料，WorkspaceFiles 管专注区 | 控制台、学习建议和评分，规则见 [AGENTS.md](../AGENTS.md) §8 | LearningTests、SchedulingTests |
+| 知识点与预算 | Catalog 识别卡片，Learning 重放学习历史，按知识点给出自动估时，LearningOverview 按自然日汇总完成项与到期分布，StudyCandidates 安排预算，Scheduling 计算下次复习日期并判断是否已掌握，知识点和划线共用，StudyLinks 管关联任务，StudyMaterials 确认读完与参考资料，WorkspaceFiles 管专注区 | 控制台、学习建议和评分，规则见 [AGENTS.md](../AGENTS.md) §8 | LearningTests、SchedulingTests |
 | 学习主线 | Tracks.swift 保存目标与调研结果，Learning 重放归属与进度 | TodayModel 排队调研，TrackSection 展示主线，StudyGroups 按主线归组 | TrackTests、WorkspaceTests |
 | Agent 推荐 | Recommendation.swift 从最新学习状态生成预览、检索主线方向、组装提示词、校验选文并写入候选。`Learning.recommend` 在后台取得结果，`Learning.save` 写入前重新核对 | TodayModel 决定何时推荐，处理取消、提示和额外推荐，CandidateSection 展示 | ReadingPlanTests、TrackTests、WorkspaceTests |
 | 划线与复习 | FacetCore/Highlights 保存摘录、匹配原文、重放排期并排列复习队列。FacetApp/Highlights 跟随 FloKit 的编辑事务，PDFHighlights 按页转换 PDFSelection | HighlightButton、HighlightSidebar、ReviewSession、LearningOverview | HighlightTests、WorkspaceTests |
@@ -89,8 +89,8 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 8. **列表协议只在输出时构造。** `Document.cards` 解释库规则，`Document.cardID` 同时接受当前或投影路径。`Entry` 保持 CLI/MCP 字段和省略规则，不承载学习状态。
 9. **预演与执行共享计划。** 路径投影、链接目标与 UTF-16 原文区间分开处理。`MovePlan` 只有验证通过才可构造，`apply` 成功后才标记 applied。保留逐文件原子替换与原有 CLI 统计。
 10. **日志按用途读取。** `LogEvent.Kind` 声明磁盘上的 type，`WorkspaceLog` 把阅读、知识点和移动放在同一条时间线上，同一毫秒内按月份、设备文件名和行序重放。移动只改写先前事件的路径，磁盘路径和知识点 ID 分别映射。`today` 扫描一次日志，只有当天存在知识点待办才解码学习进度，再从当前范围内的唯一卡片生成链接并附上手写计划。读完和知识点事件同批追加。控制台刷新在内存预览候选和同目录配对。手动或每日推荐成功时追加候选事件，用户加入待办时再写任务事件。
-11. **历史与预算分开计算。** `ReadingPlan` 按日期和论文主笔记重放预留、实际阅读与读完记录，合并日志时保留已发生的阅读。`Learning` 计算已用分钟和复习到期日。本地初选和批量复习按剩余时间分配，手动加入按正常估时。两者共用 `StudyBudget` 检查论文和大文档名额。同一文件的题块共用大文档名额。FSRS 的移植差异只在 `Scheduling.swift` 校正。
-12. **先选择，再用最新快照确认。** `TodayModel.updateStudy` 在用户操作前读取最新学习状态，读取失败就返回错误。尝试写入后重新加载，即使阅读快照生成失败也能显示已追加的日志。`WorkspaceDocument` 保存手动选中的任务、来源任务和阅读行。`Learning.scheduledTask` 依次按这三项匹配，都没有时取本页第一项。整篇确认独立匹配整页任务。确认材料或退回候选时核对原任务及其加入时间，避免操作已替换的任务。整页阅读与对应复习一起完成时只扣阅读分钟，题块按独立 ID 计时。
+11. **历史与预算分开计算。** `ReadingPlan` 按日期和论文主笔记重放预留、实际阅读与读完记录，合并日志时保留已发生的阅读。`Learning` 计算已用分钟和复习到期日。本地初选和批量复习按剩余时间分配，手动加入按正常估时。两者共用 `StudyBudget` 按条目检查论文和大文档名额。同一文件的题块共用大文档名额，论文里的题块不占论文名额。FSRS 的移植差异只在 `Scheduling.swift` 校正。
+12. **先选择，再用最新快照确认。** `TodayModel.updateStudy` 在用户操作前读取最新学习状态，读取失败就返回错误。尝试写入后重新加载，即使阅读快照生成失败也能显示已追加的日志。`WorkspaceDocument` 保存手动选中的任务、来源任务和阅读行。`Learning.scheduledTask` 依次按这三项匹配，都没有时取本页第一项。整篇确认独立匹配整页任务。`StudyTask.needsGrade` 标明知识点已学过、完成时要自评。确认材料或退回候选时核对原任务及其加入时间，避免操作已替换的任务。整页阅读与对应复习一起完成时只扣阅读分钟，题块按独立 ID 计时。
 13. **锁住进度文件所在目录。** 原子替换会改变文件描述符对应的对象。投递执行、重新处理、整理为笔记、人工核对与已有 .facet 的实际移动共用同一目录锁。空工作区的移动不会为取锁新建 .facet。稍后读使用文件原位追加和勾选，保留自身的文件锁。
 14. **区分执行结果和回写状态。** `DeliveryOutcome` 只表示产出链接或处理错误。回写本身失败时 `ProcessingResult.Status.check` 可同时带原链接和新错误。保留 processing.json 的可空字段和独立的 finished 标记。
 15. **传输层只收最终回复。** RecordAgent 收集各 CLI 的结果和会话，`AgentResponse.decode` 处理说明文字。Recommendation、RecordDelivery 和 StudyAdvice 分别解释各自的结构，不共用可选字段全集。

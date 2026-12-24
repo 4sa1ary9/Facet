@@ -29,6 +29,8 @@ package struct PlannedReading: LogEvent, Sendable, Identifiable {
     var confirmed: Bool { action == .today || (action == .done && direct != true) }
     package var pending: Bool { action != .done && action != .dismiss && action != .similar }
 
+    var isUserPlanned: Bool { pending && automatic != true }
+
     func excludesRecommendation(on day: String) -> Bool {
         pending || action == .similar || (localDay(at) == day && automatic != true)
     }

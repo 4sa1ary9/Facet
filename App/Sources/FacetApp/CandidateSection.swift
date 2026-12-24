@@ -25,10 +25,10 @@ struct CandidateSection: View {
                 Text("可以让 Agent 推荐，或从笔记中加入阅读候选。")
                     .interfaceFont(.callout).foregroundStyle(.secondary)
             }
-            StudyGroups(items: main, study: study, browser: browser) { row($0) }
+            groups(main)
             if !others.isEmpty {
                 DisclosureGroup("其他候选 · \(others.count) 项") {
-                    StudyGroups(items: others, study: study, browser: browser) { row($0) }
+                    groups(others)
                 }
             }
         }
@@ -82,11 +82,16 @@ struct CandidateSection: View {
         }
     }
 
+    private func groups(_ items: [StudyTask]) -> some View {
+        StudyGroups(items: items, study: study, browser: browser, addAll: { addToToday(Set($0.map(\.id))) }) { row($0) }
+    }
+
     private func row(_ item: StudyTask) -> some View {
         let note = browser.notes[item.path]
         let full = browser.taskTitle(item)
         let title = item.point?.block == nil ? browser.papersByPath[item.path]?.shortTitle ?? full : full
         let library = note?.library ?? String(item.path.prefix { $0 != "/" })
+        let stage = item.stage(in: study.plan)
         return HStack(alignment: .firstTextBaseline, spacing: 9) {
             Button("加入今日待办", systemImage: "plus.circle") { addToToday([item.id]) }
                 .labelStyle(.iconOnly).buttonStyle(.borderless).interfaceFont(.title3)
@@ -96,7 +101,7 @@ struct CandidateSection: View {
                     Button {
                         browser.resume(item.path, line: item.point?.line, taskID: item.id)
                     } label: {
-                        Text(verbatim: title).fontWeight(.semibold).foregroundStyle(.primary)
+                        StudyTitle(title: title, stage: stage).fontWeight(.semibold).foregroundStyle(.primary)
                             .multilineTextAlignment(.leading).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }
                     .buttonStyle(.plain).pointerStyle(.link).help(full + "\n" + item.path).accessibilityLabel(full)
@@ -108,7 +113,7 @@ struct CandidateSection: View {
                 }
                 let detail = detail(item)
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    StageTag(stage: item.stage(in: study.plan))
+                    StageTag(stage: stage)
                     Text(verbatim: detail).interfaceFont(.callout).foregroundStyle(.secondary)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true).help(detail)
                 }

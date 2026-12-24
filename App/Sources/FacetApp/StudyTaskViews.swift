@@ -72,19 +72,16 @@ struct StageTag: View {
     }
 }
 
-// 只标明状态，不可点击，半圆与侧栏的「学习中」一致。读屏由同行的 StageTag 说明。
-struct StageIcon: View {
-    let stage: StudyTask.Stage
+// 学过的内容在标题前加重复图标，其余不加。读屏由同行的 StageTag 说明。
+struct StudyTitle: View {
+    let title: String
+    let stage: StudyTask.Stage?
 
     var body: some View {
-        let name = switch stage {
-        case .fresh: "circle"
-        case .ongoing: "circle.lefthalf.filled"
-        case .review: "arrow.clockwise"
-        }
-        // 各图标宽度不同，统一占一个圆的宽度，标题才能对齐。
-        Image(systemName: "circle").hidden().overlay { Image(systemName: name) }
-            .foregroundStyle(.secondary).accessibilityHidden(true)
+        let title = Text(verbatim: title)
+        if stage == .review {
+            Text("\(Text(Image(systemName: "arrow.clockwise")).foregroundStyle(.secondary)) \(title)")
+        } else { title }
     }
 }
 
@@ -94,6 +91,7 @@ struct StudyGroups<Row: View>: View {
     let study: Learning
     let browser: BrowserModel
     var dividerInset: CGFloat = 30
+    var addAll: (([StudyTask]) -> Void)?
     @ViewBuilder let row: (StudyTask) -> Row
 
     private var groups: [[StudyTask]] {
@@ -125,8 +123,31 @@ struct StudyGroups<Row: View>: View {
                     if let topic = study.placement(of: item)?.topic { row(item).help(topic) }
                     else { row(item) }
                 }
+                if let addAll, group.count > 1 {
+                    Divider().padding(.leading, dividerInset)
+                    total(group, addAll: addAll)
+                }
             }
         }
+    }
+
+    // 加号、文字和时长与上面各行对齐，右侧让出行内菜单的宽度。
+    private func total(_ group: [StudyTask], addAll: @escaping ([StudyTask]) -> Void) -> some View {
+        let limit = study.limit(for: group)
+        return HStack {
+            Button { addAll(group) } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: "plus.circle").interfaceFont(.title3)
+                    Text("整组加入")
+                }
+            }
+            .buttonStyle(.borderless).pointerStyle(.link)
+            .disabled(limit != nil).help(limit ?? "将这 \(group.count) 项加入今日待办")
+            Spacer()
+            Text("共 \(group.reduce(0) { $0 + study.manualMinutes(for: $1) }) 分钟")
+                .monospacedDigit().foregroundStyle(.secondary).padding(.trailing, 28)
+        }
+        .interfaceFont(.callout).padding(.vertical, 4)
     }
 }
 

@@ -295,12 +295,12 @@ struct StudyRow: View {
         let shortTitle = point == nil ? browser.papersByPath[task.path]?.shortTitle : nil
         let title = browser.taskTitle(task)
         let advice = point?.advice
+        let stage = model.plan.map(task.stage)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
-                        if let plan = model.plan { StageIcon(stage: task.stage(in: plan)) }
-                        Button(action: open) { Text(verbatim: shortTitle ?? title) }
+                        Button(action: open) { StudyTitle(title: shortTitle ?? title, stage: stage) }
                             .buttonStyle(.plain).foregroundStyle(.primary).pointerStyle(.link).fontWeight(.medium).lineLimit(2)
                             .multilineTextAlignment(.leading).accessibilityLabel(title)
                             .help([title, task.path, task.article?.reason].compactMap { $0 }.joined(separator: "\n"))
@@ -308,7 +308,7 @@ struct StudyRow: View {
                     }
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
                         let text = detail
-                        if let plan = model.plan { StageTag(stage: task.stage(in: plan)) }
+                        if let stage { StageTag(stage: stage) }
                         if !text.isEmpty { Text(text).lineLimit(1).truncationMode(.middle) }
                     }.interfaceFont(.callout).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)

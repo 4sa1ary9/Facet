@@ -1,5 +1,6 @@
 import SwiftUI
 
+// 名称和数值与 Clewline 的 ControlStyles.swift 一致，改动时两边同步。
 // 图标和操作用墨灰，进度、开关、新内容和笔记链接用低饱和的灰蓝。
 extension ShapeStyle where Self == Color {
     static var ink: Color { Color(light: "#4A4D54", dark: "#B9BDC6") }
@@ -180,15 +181,11 @@ struct OptionSegments<Value: Hashable>: View {
                             }
                         }
                         .contentShape([.interaction, .focusEffect], thumb)
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
         .modifier(ControlSurface(inset: 3))
-        .accessibilityRepresentation {
-            Picker(label, selection: $selection) {
-                ForEach(options, id: \.value) { Text(verbatim: $0.title).tag($0.value) }
-            }.pickerStyle(.segmented)
-        }
+        .accessibilityElement(children: .contain).accessibilityLabel(label)
     }
 }
 

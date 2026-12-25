@@ -5,14 +5,12 @@ import FloKit
 struct StudyRowBackground: ViewModifier {
     let selected: Bool
     @State private var hovering = false
-    @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
         content
             .background {
                 RoundedRectangle(cornerRadius: 7)
-                    .fill(selected ? AnyShapeStyle(.tint.opacity(scheme == .dark ? 0.22 : 0.10)) :
-                          AnyShapeStyle(.primary.opacity(hovering ? 0.065 : 0)))
+                    .fill(.primary.opacity(selected ? 0.085 : hovering ? 0.045 : 0))
             }
             .onHover { hovering = $0 }
     }

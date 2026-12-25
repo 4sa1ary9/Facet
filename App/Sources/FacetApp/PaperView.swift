@@ -271,7 +271,7 @@ struct PDFPageControl: View {
     var body: some View {
         HStack(spacing: 4) {
             TextField("页码", text: $input)
-                .multilineTextAlignment(.trailing).frame(width: 50)
+                .multilineTextAlignment(.trailing).inputField().frame(width: 56)
                 .accessibilityLabel("页码").focused($editing)
                 .onSubmit {
                     if let page = Int(input), (1...count).contains(page) { tab.page = page }
@@ -281,8 +281,19 @@ struct PDFPageControl: View {
                 .onChange(of: editing) { if !editing { input = String(tab.page) } }
                 .onChange(of: tab.page, initial: true) { input = String(tab.page) }
             Text("/ \(count)").monospacedDigit()
-            Stepper("翻页", value: Binding(get: { tab.page }, set: { tab.page = $0 }), in: 1...count).labelsHidden()
+            HStack(spacing: 0) {
+                turn("上一页", "chevron.up", by: -1)
+                turn("下一页", "chevron.down", by: 1)
+            }
         }.fixedSize().controlSize(.small)
+    }
+
+    private func turn(_ title: String, _ symbol: String, by step: Int) -> some View {
+        Button { tab.page += step } label: {
+            Image(systemName: symbol).frame(width: 22, height: 22).contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless).buttonRepeatBehavior(.enabled)
+        .disabled(!(1...count).contains(tab.page + step)).help(title).accessibilityLabel(title)
     }
 }
 

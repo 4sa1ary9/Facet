@@ -135,7 +135,8 @@ struct WorkspaceView: View {
     }
 
     var body: some View {
-        workspace
+        // 只作用于窗口内容，工具栏保持系统样式。
+        workspace.controlStyles()
         .navigationTitle(model.title)
         .navigationSubtitle(model.file == nil ? "" : subtitle)
         .toolbar(removing: .title)
@@ -547,7 +548,7 @@ private struct WorkspaceNotice: View {
             Text(verbatim: notice.text).lineLimit(notice.action == nil ? nil : 3)
                 .allowsHitTesting(false)
             if let action = notice.action {
-                Button(action.title, action: action.perform).fixedSize()
+                Button(action.title, action: action.perform).buttonStyle(.control).fixedSize()
             }
             Button("关闭提示", systemImage: "xmark", action: dismiss)
                 .buttonStyle(.plain).labelStyle(.iconOnly)

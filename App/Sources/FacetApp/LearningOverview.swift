@@ -210,6 +210,6 @@ private struct HistorySheet: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-        }.padding(20).frame(width: 520, height: 480)
+        }.padding(20).frame(width: 520, height: 480).controlStyles()
     }
 }

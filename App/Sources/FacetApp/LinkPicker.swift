@@ -123,12 +123,9 @@ struct LinkPicker: View {
                     .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary).help("关闭 (Esc)")
             }
             .padding(16)
-            Picker("搜索范围", selection: Binding(get: { mode }, set: { if $0 != mode { model.present($0) } })) {
-                ForEach(model.pickerModes, id: \.self) { option in
-                    Text(option == .backlinks ? "反向链接 (\(model.backlinks.count))" : option.rawValue).tag(option)
-                }
-            }
-            .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 14).padding(.bottom, 10)
+            OptionSegments("搜索范围", selection: Binding(get: { mode }, set: { if $0 != mode { model.present($0) } }),
+                           options: model.pickerModes.map { ($0, $0 == .backlinks ? "反向链接 (\(model.backlinks.count))" : $0.rawValue) })
+            .padding(.horizontal, 14).padding(.bottom, 10)
             Divider()
             results.disabled(loading)
             Divider()

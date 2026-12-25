@@ -69,12 +69,9 @@ struct CandidateSection: View {
             }
             HStack {
                 TextField("想读什么？", text: $model.wish)
-                    .textFieldStyle(.roundedBorder).focused($enteringTopic)
+                    .inputField().focused($enteringTopic)
                     .onSubmit(recommend)
-                Picker("安排到", selection: $model.tomorrow) {
-                    Text("今天").tag(false)
-                    Text("明天").tag(true)
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 102)
+                OptionSegments("安排到", selection: $model.tomorrow, options: [(false, "今天"), (true, "明天")]).fixedSize()
                 Button("推荐", action: recommend).disabled(model.busy || topic.isEmpty)
                 Button("关闭", systemImage: "xmark") { model.choosingTopic = false }
                     .labelStyle(.iconOnly).buttonStyle(.plain).help("关闭")

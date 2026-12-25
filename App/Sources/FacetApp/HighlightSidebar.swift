@@ -10,7 +10,7 @@ struct HighlightSidebar: View {
 
     var body: some View {
         TextField("搜索划线", text: $query)
-            .textFieldStyle(.roundedBorder).padding(.horizontal, 12).padding(.top, 8)
+            .inputField().padding(.horizontal, 12).padding(.top, 8)
         if let study = today.learning {
             results(study)
         } else if let error = today.studyError {

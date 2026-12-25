@@ -22,10 +22,8 @@ struct AgentForm: View {
         let selected = options.first { $0.id == choice.model }
         let efforts = selected?.efforts ?? []
         LabeledContent("调用方式") {
-            Picker("调用方式", selection: $preferences.useAPI) {
-                Text("本机 Agent").tag(false)
-                Text("API").tag(true)
-            }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: Self.width)
+            OptionSegments("调用方式", selection: $preferences.useAPI, options: [(false, "本机 Agent"), (true, "API")])
+                .frame(maxWidth: Self.width)
         }
         .task(id: agent) { await model.refreshModels(agent) }
         if preferences.useAPI {
@@ -115,7 +113,7 @@ private struct KeyField: View {
         LabeledContent("API Key") {
             HStack {
                 SecureField("API Key", text: $input, prompt: Text(saved ? "已保存，可输入新 Key" : "粘贴 API Key").foregroundStyle(.secondary))
-                    .textFieldStyle(.plain).optionField().onSubmit(save)
+                    .inputField().onSubmit(save)
                 if !input.isEmpty {
                     Button("保存", action: save)
                 } else if saved {

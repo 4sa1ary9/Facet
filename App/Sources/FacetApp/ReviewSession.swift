@@ -327,7 +327,7 @@ struct ReviewSessionView: View {
             grades { study.nextReview(point.id, grade: $0, at: .now).days }
         } else {
             Button("显示学习重点  空格") { model.revealReview(browser) }
-                .buttonStyle(.borderedProminent).controlSize(.large)
+                .buttonStyle(.primaryControl).controlSize(.large)
         }
     }
 
@@ -393,7 +393,7 @@ struct ReviewSessionView: View {
                     }.frame(maxWidth: .infinity).padding(.vertical, 4)
                 }
             }
-        }.buttonStyle(.bordered)
+        }.buttonStyle(.control)
     }
 
     static func interval(_ days: Int) -> String {
@@ -426,7 +426,7 @@ struct ReviewSessionView: View {
             HStack {
                 Button("结束复习") { model.review = nil }
                 if model.canContinueReview {
-                    Button("继续下一批  ↩") { model.startReview(browser, continuing: true) }.buttonStyle(.borderedProminent)
+                    Button("继续下一批  ↩") { model.startReview(browser, continuing: true) }.buttonStyle(.primaryControl)
                 } else if session.marks.isEmpty && model.learning?.remainingMinutes == 0 {
                     Text("今日预算已排满").interfaceFont(.callout).foregroundStyle(.secondary)
                 }

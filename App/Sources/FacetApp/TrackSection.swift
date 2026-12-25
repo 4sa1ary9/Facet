@@ -33,7 +33,7 @@ struct TrackSection: View {
             if creating {
                 HStack {
                     TextField("例如：两个月内找到 Agent 应用开发岗", text: $goal)
-                        .textFieldStyle(.roundedBorder).focused($enteringGoal).onSubmit(create)
+                        .inputField().focused($enteringGoal).onSubmit(create)
                     Button("开始", action: create).fixedSize()
                         .disabled(goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Button("关闭", systemImage: "xmark") { creating = false }
@@ -159,7 +159,7 @@ private struct TrackRow: View {
             ForEach(track.sources.indices, id: \.self) { i in
                 let source = track.sources[i]
                 if let link = source.link {
-                    Link(destination: link) { Text(verbatim: source.title).multilineTextAlignment(.leading) }.help(source.url)
+                    Link(destination: link) { Text(verbatim: source.title).multilineTextAlignment(.leading) }.buttonStyle(.link).help(source.url)
                 }
             }
         }
@@ -193,8 +193,8 @@ private struct TrackEditor: View {
         }
         return VStack(alignment: .leading, spacing: 10) {
             Text("编辑主线").interfaceFont(.headline)
-            LabeledContent("名称") { TextField("名称", text: $title) }
-            LabeledContent("目标") { TextField("目标", text: $goal, axis: .vertical).lineLimit(2...6) }
+            LabeledContent("名称") { TextField("名称", text: $title).inputField() }
+            LabeledContent("目标") { TextField("目标", text: $goal, axis: .vertical).lineLimit(2...6).inputField() }
             HStack {
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
@@ -203,6 +203,6 @@ private struct TrackEditor: View {
                     Button("保存并重新调研") { save(research: true) }
                 }.disabled(name.isEmpty || target.isEmpty)
             }
-        }.textFieldStyle(.roundedBorder).padding(16).frame(width: 320)
+        }.padding(16).frame(width: 320).controlStyles()
     }
 }

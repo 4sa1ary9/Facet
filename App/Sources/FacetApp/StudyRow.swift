@@ -164,7 +164,7 @@ struct TaskCompletion: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("本次复习自评").foregroundStyle(.secondary)
             HStack(spacing: 6) { GradeButtons(task: task, model: model, browser: browser, fromDocument: true) }
-                .buttonStyle(.bordered)
+                .buttonStyle(.control)
         }
         .padding(12)
     }
@@ -215,14 +215,14 @@ struct DocumentCompletion: View {
                     try current.finishDocument(path, status: status)
                 }
             }
-            .buttonStyle(.bordered).pointerStyle(.link).fixedSize().help("只记录这篇文档的阅读")
+            .buttonStyle(.control).pointerStyle(.link).fixedSize().help("只记录这篇文档的阅读")
         } else if status == .read || status == .completed {
             Label(status == .read ? "已读完" : "已完成", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.secondary).frame(width: 280)
                 .overlay(alignment: .trailing) {
                     if let next = study.nextDocument(after: path) {
                         Button("下一篇", systemImage: "arrow.right") { browser.resume(next.path, taskID: next.id) }
-                            .buttonStyle(.bordered).pointerStyle(.link)
+                            .buttonStyle(.control).pointerStyle(.link)
                             .help([next.status, next.title, next.path].compactMap { $0 }.joined(separator: "\n"))
                             .accessibilityHint(next.title)
                     }
@@ -335,7 +335,7 @@ struct StudyRow: View {
                         if task.needsGrade && scheduled {
                             HStack(spacing: 6) {
                                 GradeButtons(task: task, model: model, browser: browser)
-                            }.buttonStyle(.bordered)
+                            }.buttonStyle(.control)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

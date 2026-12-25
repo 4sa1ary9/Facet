@@ -82,7 +82,7 @@ struct FontPicker: View {
         Button { showing = true } label: {
             Text(verbatim: title(family))
         }
-        .buttonStyle(OptionButtonStyle()).frame(width: 210)
+        .buttonStyle(ControlButtonStyle(menu: true)).frame(width: 210)
         .accessibilityLabel(label).accessibilityValue(title(family))
         .popover(isPresented: $showing) {
             let choices = monospaced ? Self.families.filter(Self.fixedPitch.contains) : Self.families

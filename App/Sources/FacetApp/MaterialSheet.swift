@@ -21,7 +21,7 @@ struct MaterialSheet: View {
                 Text("学到所选知识点时，可从「参考资料」打开这篇笔记。不会加入候选或待办。")
                     .interfaceFont(.callout).foregroundStyle(.secondary)
             }
-            TextField("在全部知识点中搜索标题、库或路径", text: $search).textFieldStyle(.roundedBorder)
+            TextField("在全部知识点中搜索标题、库或路径", text: $search).inputField()
             if let study = model.learning {
                 let points = study.points.values.filter { point in
                     if request.finish && (point.due != nil || request.separate.contains(point.id)) { return false }
@@ -51,7 +51,7 @@ struct MaterialSheet: View {
             if request.canRecordTime {
                 HStack {
                     Text("本次用时")
-                    TextField("选填", text: $duration).frame(width: 56)
+                    TextField("选填", text: $duration).inputField().frame(width: 64)
                         .accessibilityLabel("本次用时，分钟，选填")
                     Text("分钟")
                     Text("用于估算以后同类任务的时间").interfaceFont(.callout).foregroundStyle(.secondary)
@@ -66,7 +66,7 @@ struct MaterialSheet: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 480, height: 480).padding()
+        .frame(width: 480, height: 480).padding().controlStyles()
         .onAppear { chosen = request.preselected }
     }
 

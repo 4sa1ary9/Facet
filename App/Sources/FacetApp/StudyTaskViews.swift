@@ -215,7 +215,7 @@ struct RelatedTaskSheet: View {
                                         Spacer()
                                         if let status = task.status { Text(status).foregroundStyle(.secondary) }
                                     }
-                                }.toggleStyle(.checkbox)
+                                }
                             }
                         }
                     }
@@ -232,7 +232,7 @@ struct RelatedTaskSheet: View {
                     }.keyboardShortcut(.defaultAction).disabled(chosen.isEmpty)
                 }
             }
-        }.frame(width: 460, height: 380).padding(20)
+        }.frame(width: 460, height: 380).padding(20).controlStyles()
     }
 
     private func peer(_ task: StudyLink, study: Learning) -> some View {

@@ -205,10 +205,7 @@ struct FontPreferences: View {
     }
 
     private func sizeControl(_ label: String, _ size: Binding<Int>, in range: ClosedRange<Int>) -> some View {
-        HStack(spacing: 8) {
-            Text("\(size.wrappedValue) 磅").monospacedDigit()
-            Stepper(label, value: size, in: range).labelsHidden()
-        }.frame(width: 104, alignment: .trailing)
+        OptionStepper(label, value: size, in: range) { "\($0) 磅" }.frame(width: 104, alignment: .trailing)
     }
 }
 
@@ -249,10 +246,7 @@ struct ReadingPreferences: View {
                     .frame(width: 170)
             }
             LabeledContent("段间距") {
-                HStack(spacing: 8) {
-                    Text("\(style.paragraphSpacing) 磅").monospacedDigit()
-                    Stepper("段间距", value: $style.paragraphSpacing, in: 0...16, step: 2).labelsHidden()
-                }
+                OptionStepper("段间距", value: $style.paragraphSpacing, in: 0...16, step: 2) { "\($0) 磅" }
             }
             LabeledContent("正文宽度") {
                 OptionPicker("正文宽度", selection: $style.width,

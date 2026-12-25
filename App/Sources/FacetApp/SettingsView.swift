@@ -46,6 +46,12 @@ struct SettingsView: View {
     @State private var scope: SettingsSection?
     @State private var query = ""
     @FocusState private var listFocused: Bool
+    private var themes = ThemeChoice()
+
+    init(browser: BrowserModel, today: TodayModel) {
+        self.browser = browser
+        self.today = today
+    }
 
     private var results: [SettingsPage] {
         let words = query.split(whereSeparator: \.isWhitespace)
@@ -78,7 +84,7 @@ struct SettingsView: View {
                     .frame(maxWidth: 720, alignment: .leading)
                     .padding(.horizontal, 40).padding(.vertical, 34)
                     .frame(maxWidth: .infinity)
-                    .labeledContentStyle(PreferenceRow()).toggleStyle(.switch)
+                    .labeledContentStyle(PreferenceRow()).toggleStyle(SwitchStyle())
                 }
                 .id(active)
             } else {
@@ -91,6 +97,7 @@ struct SettingsView: View {
         }
         .background(Color(white: scheme == .dark ? 0.095 : 1))
         .interfaceFont(.body)
+        .tint(themes.active.palette.accent)
         .onChange(of: today.showAgentSettings, initial: true) {
             if today.showAgentSettings {
                 query = ""
@@ -135,7 +142,7 @@ struct SettingsView: View {
                     }.pickerStyle(.inline).labelsHidden()
                 } label: {
                     Image(systemName: scope == nil ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
-                        .foregroundStyle(scope == nil ? Color.secondary : Color.accentColor)
+                        .foregroundStyle(scope == nil ? Color.secondary : themes.active.palette.accent)
                         .frame(width: 24, height: 30)
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -388,7 +395,7 @@ private struct ShortcutSettings: View {
     ]
 
     var body: some View {
-        TextField("搜索命令或快捷键", text: $filter).textFieldStyle(.roundedBorder)
+        TextField("搜索命令或快捷键", text: $filter).inputField()
         let matches = bindings.filter { filter.isEmpty || $0.0.localizedStandardContains(filter) || $0.1.localizedStandardContains(filter) }
         SettingsGroup("默认快捷键") {
             if matches.isEmpty { Text("未找到匹配的命令").foregroundStyle(.secondary) }

@@ -9,10 +9,12 @@ struct AgentComposer: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        scroll.borderType = .bezelBorder
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = false
         let field = Input(frame: .zero)
         field.font = .systemFont(ofSize: NSFont.systemFontSize)
         field.isRichText = false
+        field.drawsBackground = false
         field.allowsUndo = true
         field.isHorizontallyResizable = false
         field.isVerticallyResizable = true

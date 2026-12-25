@@ -90,7 +90,7 @@ struct StudySidebar: View {
         if !browser.focusOnly {
             VStack(spacing: 6) {
                 TextField(career ? "公司、JD 或题目" : "搜索标题、库或分类", text: $query)
-                    .textFieldStyle(.roundedBorder)
+                    .inputField()
                 if career, let notes = today.learning?.careerNotes, !notes.isEmpty {
                     OptionPicker("关联材料", selection: $material,
                                  options: [("", "全部面经与 JD")] + notes.map { ($0, browser.notes[$0]?.title ?? $0) })
@@ -251,7 +251,7 @@ private struct CardButton: View {
                 Divider()
                 StudyRow(task: StudyTask(point: selected ?? point), model: today, browser: browser)
             }
-            .padding().frame(width: 428)
+            .padding().frame(width: 428).controlStyles()
             .onChange(of: browser.path) { showing = false }
             .onChange(of: today.materials?.id) { showing = false }
             .onChange(of: today.relatedSource?.id) { showing = false }

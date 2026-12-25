@@ -193,6 +193,6 @@ struct StudyBudget: View {
     @Bindable var model: TodayModel
 
     var body: some View {
-        Stepper("每天 \(model.minutes) 分钟", value: $model.minutes, in: 5...240, step: 5)
+        OptionStepper("每天的学习时间", value: $model.minutes, in: 5...240, step: 5) { "每天 \($0) 分钟" }
     }
 }

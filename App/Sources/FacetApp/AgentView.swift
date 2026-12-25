@@ -39,7 +39,7 @@ struct AgentChoice: View {
                     }.keyboardShortcut(.defaultAction)
                         .disabled(model.busy || draft == preferences)
                 }
-            }.labeledContentStyle(PreferenceRow()).frame(width: 340).padding(16)
+            }.labeledContentStyle(PreferenceRow()).frame(width: 340).padding(16).controlStyles()
         }
     }
 }
@@ -121,9 +121,9 @@ struct AgentResult: View {
                         let count = reminders.chosen.count
                         Button("生成今日提醒事项（\(count)）") {
                             model.confirmPending(browser: browser)
-                        }.disabled(count == 0).buttonStyle(.borderedProminent)
+                        }.disabled(count == 0).buttonStyle(.primaryControl)
                     case .study:
-                        Button("采用自测题和重点") { model.confirmPending(browser: browser) }.buttonStyle(.borderedProminent)
+                        Button("采用自测题和重点") { model.confirmPending(browser: browser) }.buttonStyle(.primaryControl)
                     }
                     Button("放弃") { model.discardProposal() }
                 }.disabled(model.busy)
@@ -221,7 +221,7 @@ struct AgentSidebar: View {
                             }
                             Spacer()
                         } else {
-                            AgentComposer(text: $model.draft, browser: browser) { send(role) }
+                            AgentComposer(text: $model.draft, browser: browser) { send(role) }.modifier(ControlSurface(inset: 1))
                         }
                         let disabled = switch role.output {
                         case .records: model.deliveryRun != nil
@@ -229,7 +229,7 @@ struct AgentSidebar: View {
                         default: model.busy
                         }
                         Button(role.output == .text ? "发送" : role.name) { send(role) }
-                        .keyboardShortcut(.return, modifiers: .command).buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.return, modifiers: .command).buttonStyle(.primaryControl)
                         .disabled(disabled).help("执行当前操作 (⌘↩)")
                     }
                 }.padding(14)

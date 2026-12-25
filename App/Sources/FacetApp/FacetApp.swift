@@ -25,6 +25,7 @@ struct FacetApp: App {
         Settings {
             SettingsView(browser: delegate.browser, today: delegate.model)
                 .modifier(InterfaceTypography())
+                .controlStyles()
                 .disclosureGroupStyle(RowDisclosure())
         }
         .defaultSize(width: 960, height: 680)
@@ -240,7 +241,7 @@ struct GeneralPreferences: View {
             }
             if let message { Text(message).foregroundStyle(.red) }
         }
-        .toggleStyle(.switch)
+        .toggleStyle(SwitchStyle())
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             login = SMAppService.mainApp.status
         }

@@ -28,8 +28,8 @@ struct DecisionView: View {
             Divider()
             if updating || picking {
                 if updating {
-                    labeled(Copy.conclusion) { TextField(Copy.newConclusion, text: $conclusion, axis: .vertical).lineLimit(1...3) }
-                    labeled(Copy.reason) { TextField(Copy.newReason, text: $reason, axis: .vertical).lineLimit(2...4) }
+                    labeled(Copy.conclusion) { TextField(Copy.newConclusion, text: $conclusion, axis: .vertical).lineLimit(1...3).inputField() }
+                    labeled(Copy.reason) { TextField(Copy.newReason, text: $reason, axis: .vertical).lineLimit(2...4).inputField() }
                     Toggle(Copy.next, isOn: $schedule)
                 }
                 if picking || schedule {
@@ -52,12 +52,12 @@ struct DecisionView: View {
                         Button(Copy.week) { postpone(.weekOfYear) }
                         Button(Copy.month) { postpone(.month) }
                         Button(Copy.date) { picking = true }
-                    }.menuIndicator(.hidden).fixedSize()
+                    }.optionMenu().fixedSize()
                     Button(Copy.change) { updating = true }
                     Button(Copy.valid) { save(nil) }.keyboardShortcut(.defaultAction)
                 }
             }
-        }.padding(22).frame(width: 480)
+        }.padding(22).frame(width: 480).controlStyles()
     }
 
     private func labeled(_ label: String, @ViewBuilder _ content: () -> some View) -> some View {

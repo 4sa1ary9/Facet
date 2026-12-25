@@ -1012,37 +1012,6 @@ struct WorkspaceTests {
         #expect(TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json")).lastStudy == nil)
     }
 
-    @Test func reminderSelectionSurvivesPanelChangesAndFailedConfirmation() throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? FileManager.default.removeItem(at: root)
-        }
-        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
-        let browser = BrowserModel(root: root, defaults: defaults)
-        let advice = try JSONDecoder().decode(ReminderAdvice.self, from: Data(#"{"reminders":["甲","乙","丙"]}"#.utf8))
-        try model.proposeReminders(advice, day: localDay(.now))
-        guard case .reminders(let sidebar) = model.pending else { Issue.record("缺少待确认建议"); return }
-        sidebar.skipped.insert("乙")
-        model.confirmPending(browser: browser) { titles in
-            #expect(titles == ["甲", "丙"])
-            throw FacetError("无法保存")
-        }
-        guard case .reminders(let dashboard) = model.pending else { Issue.record("重试时丢失建议"); return }
-        #expect(dashboard.chosen == ["甲", "丙"])
-        dashboard.skipped.insert("甲")
-        var written = [String]()
-        model.confirmPending(browser: browser) { written += $0 }
-        model.confirmPending(browser: browser) { written += $0 }
-        #expect(written == ["丙"] && model.pending == nil)
-        try model.proposeReminders(advice, day: localDay(.now))
-        guard case .reminders(let updated) = model.pending else { Issue.record("新建议未生效"); return }
-        #expect(updated.chosen == advice.reminders)
-    }
-
     @Test func agentComposerLeavesMarkedReturnToInputMethod() throws {
         let field = AgentComposer.Input(frame: CGRect(x: 0, y: 0, width: 300, height: 80))
         var sends = 0
@@ -1209,10 +1178,6 @@ struct WorkspaceTests {
         model.draft = "下一条"
         while model.busy { await Task.yield() }
         #expect(model.conversation.count == 1 && model.session == "fixture")
-        let advice = try JSONDecoder().decode(ReminderAdvice.self, from: Data(#"{"reminders":["甲","乙"]}"#.utf8))
-        try model.proposeReminders(advice, day: localDay(.now))
-        guard case .reminders(let original) = model.pending else { Issue.record("缺少建议"); return }
-        original.skipped.insert("甲")
         model.send(reading, browser: browser, input: .topic("专题", tomorrow: false), executable: fake)
         while model.busy { await Task.yield() }
         #expect(model.candidateNotice?.contains("索引") == true)
@@ -1246,43 +1211,31 @@ struct WorkspaceTests {
         #expect(!calls.contains("--resume"))
         #expect(model.preset == ask && model.session == "fixture" && model.conversation.count == 1)
         #expect(model.draft == "下一条")
-        guard case .reminders(let kept) = model.pending else { Issue.record("快捷操作丢弃了建议"); return }
-        #expect(kept === original && kept.chosen == ["乙"])
         model.selectPreset(reading.id)
-        #expect(model.pending == nil && model.session == nil && model.conversation.isEmpty)
+        #expect(model.session == nil && model.conversation.isEmpty)
         #expect(model.quickReply?.prompt == shortcut.name)
         model.newChat(resuming: "test")
         #expect(model.quickReply?.prompt == shortcut.name)
-
-        let reminders = try #require(model.presets.first { $0.output == .reminders })
-        model.send(reminders, browser: browser, executable: fake) { "隔离提醒样本" }
-        while model.busy { await Task.yield() }
-        guard case .reminders(let choice) = model.pending else { Issue.record("缺少控制台建议"); return }
-        #expect(model.quickReply == nil && !model.hasChatProposal)
-        choice.skipped.insert("甲")
-        model.newChat()
-        model.selectPreset(ask.id)
-        model.newChat(resuming: "fixture")
-        model.agentPreferences.models["claude"] = "another"
-        #expect(model.session == nil && model.conversation.isEmpty)
-        guard case .reminders(let selected) = model.pending else { Issue.record("新对话误删控制台建议"); return }
-        #expect(choice === selected && selected.chosen == ["乙"])
-        var saved = [String]()
-        model.confirmPending(browser: browser) { saved = $0 }
-        #expect(model.pending == nil && saved == ["乙"])
 
         let study = try #require(model.presets.first { $0.output == .study })
         try model.updateStudy(browser.index) { try $0.addToToday("llm:wiki/模型 A.md") }
         model.send(study, browser: browser, executable: fake)
         while model.busy { await Task.yield() }
+        #expect(model.quickReply == nil && !model.hasChatProposal)
+        model.send(shortcut, browser: browser, executable: fake)
+        while model.busy { await Task.yield() }
+        #expect(model.pending?.advice.items.map(\.question) == ["问题"])
         model.newChat()
-        guard case .study = model.pending else { Issue.record("新对话误删控制台自测题"); return }
+        model.selectPreset(ask.id)
+        model.newChat(resuming: "fixture")
+        model.agentPreferences.models["claude"] = "another"
+        #expect(model.session == nil && model.conversation.isEmpty)
+        #expect(model.pending?.advice.items.map(\.question) == ["问题"])
         model.discardProposal()
-        model.newChat()
         #expect(model.pending == nil)
 
-        model.selectPreset(reminders.id)
-        model.send(reminders, browser: browser, input: .draft(context: ""), executable: fake) { "隔离提醒样本" }
+        model.selectPreset(study.id)
+        model.send(study, browser: browser, input: .draft(context: ""), executable: fake)
         while model.busy { await Task.yield() }
         #expect(model.hasChatProposal)
         model.newChat()

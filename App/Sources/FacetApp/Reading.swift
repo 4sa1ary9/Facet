@@ -20,6 +20,8 @@ enum DefaultsKey {
     static let sidebarWidth = "sidebarWidth"
     static let dailyRecommendation = "dailyRecommendation"
     static let showAgenda = "showAgenda"
+    static let reminderRange = "reminderRange"
+    static let eventRange = "eventRange"
     static let recentCount = "recentCount"
     static let historyDays = "historyDays"
     static let checkSpelling = "checkSpelling"

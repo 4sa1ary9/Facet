@@ -43,7 +43,7 @@ flowchart LR
 | 窗口与编辑器 | FacetApp 管窗口与命令，WorkspaceView 组合侧栏与编辑器，BrowserModel 管标签、分屏、导航、文档标题、未保存内容和刷新，WorkspaceDocument 保存每份文档的大纲缓存和阅读状态，ReadingOverlay 绘制进度与大纲，PaperView 管论文占位、PDFKit 分页与异步查找 | SidebarTree 按库枚举，LinkPicker 调用 LinkDestination.quickOpen 排序，双链补全保留 matchScore，WorkspaceWatcher 接收文件通知，写入交给 Workspace | WorkspaceTests、IndexTests、打包与本机交互 |
 | Agent 侧栏 | AgentView 展示示例、预设和回复，AgentComposer 处理组字、选区和发送，StudyPreview 复用 FloKit 渲染 Markdown | TodayModel 保存草稿与对话，回复按发起时的文档解析链接 | WorkspaceTests、输入法与滚动实测 |
 | 控制台与偏好 | TodayModel 持有收件箱、学习状态、复习会话、Agent 请求与待确认建议。TodayView 切换控制台和 ReviewSessionView，ReadingSection 组合 LearningOverview、StudyRow 与 CandidateSection，MaterialSheet 确认学习内容和参考资料 | PaneFocus 处理活动窗格的复习按键，AgentResult 和 DecisionView 展示建议与决策，Copy 提供文案和剪贴板写入，NoteTheme 管笔记配色，ControlStyles 统一界面颜色和按钮、选项、输入框的样式，App 的 Reading.swift 管排版与侧栏偏好 | WorkspaceTests、系统外观与键盘操作 |
-| 系统日程 | Agenda 按时间区间与权限读取 EventKit，AgendaView 请求授权、展示和完成待办 | 主动规划才给 Agent 日程与待办，确认建议才写入新提醒，授权说明在 Info.plist | LearningTests 的建议校验、需授权的本机验收 |
+| 系统日程 | Agenda 按权限一次读取当天起七天的 EventKit 数据，AgendaRange 按所选范围分天，AgendaView 请求授权、展示和完成提醒 | 只在本机显示，不发给 Agent，除标为完成外不写系统数据，授权说明在 Info.plist | AgendaTests 的范围与跨天规则、需授权的本机验收 |
 
 标题栏左侧依次放置导航、常驻控制台和文档标签。右侧依次是文档模式、Agent、右侧控制台和更多操作。控制台固定为首个标签，不参与关闭和重排。文档模式以图标表示当前标签的模式，点按展开「阅读」「实时」「源码」菜单。分屏可从「更多」打开，也可拖动标签到正文左右两侧。
 
@@ -101,8 +101,8 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 20. **声明工具时绑定具体查询。** `MCPCommand.makeServer` 在固定范围内注册，字段表同时决定可接受的参数名，Decodable 输入类型约束必填项和类型。转换错误与索引读取错误分开处理，避免对外返回本地文件错误细节。
 21. **界面偏好留在 App。** 主题和侧栏的跨视图偏好由 SwiftUI DynamicProperty 读取。排版在 BrowserModel 保留一份 ReadingStyle，写回原有键。启动等非视图入口通过 DefaultsKey 读取同一配置。
 22. **投递和对话独立运行。** `TodayModel.run` 管对话和学习请求，`deliveryRun` 串行处理投递。两者分别取消。处理中收到的 `facet://process` 合并为一轮，停止时清除。定时刷新按映射后的方式判断到期项，稍后读不检查 Agent，也不受自动开关影响。自由会话按请求开始时的工作区、预设、后端、接口地址和模型保存，投递始终取 records 预设对应的选择。
-23. **在模型中完成状态转换。** 控制台快速操作和候选选文独立执行，只有侧栏的自由对话会续接会话。`TodayModel` 保存建议及其来源，重置会话时只清除该对话的建议。`ReminderProposal` 在主控制台和侧栏间共享勾选，确认时只写入当时勾选的项目，失败后保留选择。
-24. **系统日程以单次请求为界。** 一次 Agenda 查询固定当天和权限，视图更新时取消旧请求。提醒建议单独读取最新内容，缺少提醒权限就停止，未授权日历时只标明缺失。草稿与系统写入分离。
+23. **在模型中完成状态转换。** 控制台快速操作和候选选文独立执行，只有侧栏的自由对话会续接会话。`TodayModel` 保存建议及其来源，重置会话时只清除该对话的建议。主控制台和侧栏共用同一份建议，确认失败时保留。
+24. **系统日程以单次请求为界。** 一次 Agenda 查询固定日期和权限，视图更新时取消旧请求。始终读取七天，切换范围只重新分组，不再查询系统。逾期项跟今天一起显示，不混进明天。跨天日程在覆盖到的每一天都列出。
 25. **按当下索引核对候选。** 两处控制台共用 `TodayModel` 的每日推荐判断。`Learning` 从合并日志判断当天是否已有推荐，本机按工作区在 UserDefaults 记录尝试日。程序提供初选、可选文章和直接链接。选文先按发起时的范围校验，返回后再按最新计划、索引和进度复核。第二次只核对首次通过的条目，并保留 Agent 指定的方向，超量项不会补进来。`ReadingPlan` 只重放和写入安排，不依赖 `Learning`。关联只接受已选条目或待办的一跳链接，追加配对事件后双方独立排期。主列表先列未完成的待办，再按推荐批次和批内顺序显示。到期复习超过 5 项时，没被推荐的复习收进「其他候选」，未完成的待办仍留在主列表。无有效结果时保留原候选。设备快照写物理路径和理由，对外查询只返回当前范围允许的库 ID 链接。
 26. **检索随共享缓存更新。** 已打开的 Index 可搜到同一库、同一路径的最新片段。返回的标题必须和命中行属于同一版文档。库集合与权限仍取打开时的范围，目录和链接表随 refresh 更新。
 27. **保留一个评分枚举。** `Scheduling.swift` 是生产代码唯一导入 FSRS 的位置，以 `Learning.Grade` 命名已有的 Rating，保持日志的 1 到 4。App 只决定中文标签，不根据按钮位置推断分数。

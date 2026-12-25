@@ -102,35 +102,17 @@ struct AgentResult: View {
                 Text(notice).foregroundStyle(.secondary).textSelection(.enabled)
             }
             if let pending = model.pending {
-                switch pending {
-                case let .study(advice, _):
-                    ForEach(advice.items, id: \.ids) { group in
-                        Text(group.ids.compactMap { model.learning?.points[$0]?.title }.joined(separator: "、")).bold()
-                        Text(group.question)
-                        Text(group.reason).foregroundStyle(.secondary)
-                        DisclosureGroup("查看重点与材料") {
-                            Text(group.keyPoints.joined(separator: "\n"))
-                            ForEach(group.materials, id: \.self) { path in Button(path) { browser.resume(path) } }
-                        }
-                    }
-                case .reminders(let reminders):
-                    Text("提醒事项候选 · \(reminders.day) 到期 · 生成后写入默认列表").bold()
-                    ForEach(reminders.titles, id: \.self) { title in
-                        Toggle(title, isOn: Binding(get: { !reminders.skipped.contains(title) }, set: { enabled in
-                            if enabled { reminders.skipped.remove(title) } else { reminders.skipped.insert(title) }
-                        }))
+                ForEach(pending.advice.items, id: \.ids) { group in
+                    Text(group.ids.compactMap { model.learning?.points[$0]?.title }.joined(separator: "、")).bold()
+                    Text(group.question)
+                    Text(group.reason).foregroundStyle(.secondary)
+                    DisclosureGroup("查看重点与材料") {
+                        Text(group.keyPoints.joined(separator: "\n"))
+                        ForEach(group.materials, id: \.self) { path in Button(path) { browser.resume(path) } }
                     }
                 }
                 HStack {
-                    switch pending {
-                    case .reminders(let reminders):
-                        let count = reminders.chosen.count
-                        Button("生成今日提醒事项（\(count)）") {
-                            model.confirmPending(browser: browser)
-                        }.disabled(count == 0).buttonStyle(.primaryControl)
-                    case .study:
-                        Button("采用自测题和重点") { model.confirmPending(browser: browser) }.buttonStyle(.primaryControl)
-                    }
+                    Button("采用自测题和重点") { model.confirmPending(browser: browser) }.buttonStyle(.primaryControl)
                     Button("放弃") { model.discardProposal() }
                 }.disabled(model.busy)
             }

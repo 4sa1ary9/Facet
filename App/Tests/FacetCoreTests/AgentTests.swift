@@ -54,7 +54,10 @@ struct AgentTests {
         try withWorkspace { root, _ in
             let ws = try Workspace(root)
             let roles = try ws.presets()
-            #expect(roles.filter(\.quick).count == 4)
+            #expect(roles.filter(\.quick).count == 3)
+            let retired = try ws.file(".facet/presets/todo.md")
+            try "---\nname: 规划待办\noutput: reminders\n---\n".write(to: retired, atomically: true, encoding: .utf8)
+            #expect(try ws.presets().count == roles.count && !FileManager.default.fileExists(atPath: retired.path))
             let url = try ws.file(".facet/presets/ask.md")
             let text = try String(contentsOf: url, encoding: .utf8).replacing("agent: claude", with: "agent: agy")
             try text.write(to: url, atomically: true, encoding: .utf8)

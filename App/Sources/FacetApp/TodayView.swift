@@ -99,6 +99,8 @@ struct TodayView: View {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 14) { cards(sections.urgent); sidebar(sections.other) }.padding(.vertical, 16)
                         }
+                        // 右缘已有主栏的滚动条。系统设为始终显示滚动条时，再出现一条会挤窄卡片。
+                        .scrollIndicators(.never)
                         .frame(width: secondary - 16).padding(.leading, (width + primary) / 2)
                     }
                 } else {
@@ -183,7 +185,7 @@ struct TodayView: View {
     }
 
     @ViewBuilder private func sidebar(_ sections: [Card]) -> some View {
-        if showAgenda { AgendaView(now: now).dashboardCard() }
+        if showAgenda { AgendaView(now: now) }
         cards(sections)
         let recent = browser.recent.compactMap { browser.notes[$0] }.prefix(max(0, recentCount))
         if !recent.isEmpty {

@@ -731,11 +731,6 @@ struct LearningTests {
                 let item = StudyAdvice.Group(ids: [id], materials: [path], keyPoints: ["核心"], question: "是什么", reason: "复习")
                 #expect(throws: FacetError.self) { try StudyAdvice(items: [item]).validate(study) }
             }
-            let titles = (1...10).map { "任务\($0)" }
-            try ReminderAdvice(reminders: titles).validate()
-            #expect(throws: FacetError.self) { try ReminderAdvice(reminders: titles + ["其他"]).validate() }
-            #expect(throws: FacetError.self) { try ReminderAdvice(reminders: ["重复", "重复"]).validate() }
-            #expect(throws: FacetError.self) { try ReminderAdvice(reminders: ["分行\n标题"]).validate() }
         }
     }
 }

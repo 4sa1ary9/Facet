@@ -90,15 +90,3 @@ extension Index {
         }
     }
 }
-
-package struct ReminderAdvice: Decodable, Sendable {
-    private static let limit = 10
-    package static let instruction = "仅返回 JSON {\"reminders\":[\"新增待办标题\"]}，最多 \(limit) 条，今天到期。"
-    package let reminders: [String]
-
-    package func validate() throws {
-        guard reminders.count <= Self.limit, Set(reminders).count == reminders.count, reminders.allSatisfy({
-            !$0.trimmingCharacters(in: .whitespaces).isEmpty && !$0.contains(where: \.isNewline) && $0.count <= 160
-        }) else { throw FacetError("待办建议重复、过长或包含空标题。") }
-    }
-}

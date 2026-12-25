@@ -57,7 +57,6 @@ case "$prompt" in
         printf '%s' "$prompt" > selection-input
         while [ -e hold-selection ]; do sleep 0.05; done
         reply='{\"picks\":[{\"id\":\"llm:wiki/模型 A.md\",\"topic\":\"1.1\",\"reason\":\"接着学模型\"},{\"path\":\"llm/notes/补充.md\",\"topic\":\"1.1\",\"reason\":\"阅读补充材料\"},{\"id\":\"cv-crack:skeleton\",\"relatedTo\":\"llm/notes/补充.md\",\"reason\":\"理解骨架\"},{\"id\":\"agent:wiki/工具.md\",\"reason\":\"无归属\"}]}' ;;
-    *隔离提醒样本*) reply='{\"reminders\":[\"甲\",\"乙\"]}' ;;
     *只整理以下候选*) reply='{\"items\":[{\"ids\":[\"llm:wiki/模型 A.md\"],\"question\":\"问题\",\"keyPoints\":[\"重点\"],\"materials\":[],\"reason\":\"依据\"}]}' ;;
     *选文*关联测试*)
         printf '%s' "$prompt" > selection-input

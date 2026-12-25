@@ -30,7 +30,8 @@ final class Agenda {
     func fetchReminders(_ receive: @escaping @MainActor (Result<[Reminder], FacetError>) -> Void) -> Any {
         let end = day.end
         let predicate = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: end, calendars: nil)
-        return store.fetchReminders(matching: predicate) { results in
+        // EventKit 在后台队列回调。不标 @Sendable 会继承 MainActor，读到提醒时触发隔离检查而崩溃。
+        return store.fetchReminders(matching: predicate) { @Sendable results in
             let items = results?.compactMap { item -> Reminder? in
                 guard let components = item.dueDateComponents, let due = Calendar.current.date(from: components),
                       due < end, !item.isCompleted else { return nil }

@@ -21,7 +21,7 @@ struct WorkspaceTests {
         }
         let note = root.appendingPathComponent("cv/中文 笔记.md")
         try Data("正文".utf8).write(to: note)
-        let model = TodayModel(root: root, defaults: defaults, slotsURL: base.appendingPathComponent("slots.json"))
+        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"), slotsURL: base.appendingPathComponent("slots.json"))
         let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
         var shown = 0
         model.openNote = browser.openNote
@@ -62,7 +62,7 @@ struct WorkspaceTests {
             defaults.removePersistentDomain(forName: name)
             try? fm.removeItem(at: base)
         }
-        let model = TodayModel(root: root, defaults: defaults, slotsURL: base.appendingPathComponent("slots.json"))
+        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"), slotsURL: base.appendingPathComponent("slots.json"))
         let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
         model.loadPresets()
         let fake = root.appendingPathComponent("fake-agent")
@@ -130,7 +130,7 @@ struct WorkspaceTests {
         try original.write(to: file)
         try original.write(to: attachment)
         let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
-        let model = TodayModel(root: root, defaults: defaults, slotsURL: base.appendingPathComponent("slots.json"))
+        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"), slotsURL: base.appendingPathComponent("slots.json"))
         browser.autosave = false
         browser.openNote(attachment)
         #expect(!browser.editable)
@@ -184,7 +184,7 @@ struct WorkspaceTests {
         let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
         browser.refresh()
         while browser.refreshing { await Task.yield() }
-        let model = TodayModel(root: root, defaults: defaults)
+        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
         let study = try Learning(#require(browser.index))
         let yesterday = try #require(Calendar.current.date(byAdding: .day, value: -1, to: Date.now))
         try study.highlight(path, selection: (source as NSString).range(of: "答案"), ranges: [:], at: yesterday) {
@@ -306,7 +306,7 @@ struct WorkspaceTests {
         let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
         browser.refresh()
         while browser.refreshing { await Task.yield() }
-        let model = TodayModel(root: root, defaults: defaults)
+        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
         model.refreshStudy(browser)
         try #require(browser.open(path, paperSource: papers[0]))
         let tab = browser.active
@@ -394,7 +394,7 @@ struct WorkspaceTests {
         let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
         browser.refresh()
         while browser.refreshing { await Task.yield() }
-        let model = TodayModel(root: root, defaults: defaults)
+        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
         model.refreshStudy(browser)
         try #require(browser.open(path))
         let tab = browser.active
@@ -751,7 +751,7 @@ struct WorkspaceTests {
         browser.refresh()
         while browser.refreshing { await Task.yield() }
         let index = try #require(browser.index)
-        let model = TodayModel(root: root, defaults: defaults)
+        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
         func press(_ key: String, code: UInt16 = 0, flags: NSEvent.ModifierFlags = []) throws {
             let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
                 timestamp: 0, windowNumber: 0, context: nil, characters: key, charactersIgnoringModifiers: key,
@@ -849,7 +849,7 @@ struct WorkspaceTests {
         let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: .now))!
         try Learning(index, at: yesterday).addToToday("a:wiki/学过.md", at: yesterday)
         try Learning(index, at: yesterday).finishDocument(learned, status: .assigned(pointID: "a:wiki/学过.md"), at: yesterday)
-        let model = TodayModel(root: root, defaults: defaults)
+        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
         model.refreshStudy(browser)
         for (path, returns) in [(learned, true), (fresh, false)] {
             let id = "a:" + path.dropFirst(2)
@@ -887,7 +887,7 @@ struct WorkspaceTests {
         let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
         browser.refresh()
         while browser.refreshing { await Task.yield() }
-        let model = TodayModel(root: root, defaults: defaults)
+        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
         let path = "a/wiki/甲.md"
         try model.updateStudy(browser.index) { try $0.offerReading(path) }
         try model.updateStudy(browser.index) { try $0.generate(["a:wiki/甲.md"]) }
@@ -954,7 +954,7 @@ struct WorkspaceTests {
         try fm.createDirectory(at: article.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("# 阅读".utf8).write(to: article)
         let index = try FacetCore.Index(workspace: root, databaseURL: base.appendingPathComponent("index.sqlite"))
-        let model = TodayModel(root: root, defaults: defaults)
+        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
         #expect(throws: FacetError.self) {
             try model.updateStudy(nil) { _ in Issue.record("索引未就绪时不应写入") }
         }
@@ -1009,7 +1009,7 @@ struct WorkspaceTests {
         #expect(try String(contentsOf: snapshot, encoding: .utf8).contains("- [ ] [[\(path)]]"))
         #expect(try String(contentsOf: handwritten, encoding: .utf8) == "手写计划")
         #expect(try ReadingPlan(index).items.map(\.action) == [.today])
-        #expect(TodayModel(root: root, defaults: defaults).lastStudy == nil)
+        #expect(TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json")).lastStudy == nil)
     }
 
     @Test func reminderSelectionSurvivesPanelChangesAndFailedConfirmation() throws {
@@ -1021,7 +1021,7 @@ struct WorkspaceTests {
             defaults.removePersistentDomain(forName: name)
             try? FileManager.default.removeItem(at: root)
         }
-        let model = TodayModel(root: root, defaults: defaults)
+        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
         let browser = BrowserModel(root: root, defaults: defaults)
         let advice = try JSONDecoder().decode(ReminderAdvice.self, from: Data(#"{"reminders":["甲","乙","丙"]}"#.utf8))
         try model.proposeReminders(advice, day: localDay(.now))
@@ -1080,7 +1080,7 @@ struct WorkspaceTests {
         let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
         browser.refresh()
         while browser.refreshing { await Task.yield() }
-        let model = TodayModel(root: root, defaults: defaults)
+        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
         model.loadPresets()
         model.agentPreferences = AgentPreferences(agent: .claude)
         model.draft = "检查回复排版"
@@ -1118,7 +1118,7 @@ struct WorkspaceTests {
         try FileManager.default.copyItem(at: fixtures, to: root)
         let fake = root.appendingPathComponent("fake-agent")
         let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
-        let model = TodayModel(root: root, defaults: defaults)
+        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
         model.loadPresets()
         browser.refresh()
         while browser.refreshing { await Task.yield() }
@@ -1195,7 +1195,7 @@ struct WorkspaceTests {
         try FileManager.default.copyItem(at: fixtures, to: root)
         let fake = root.appendingPathComponent("fake-agent")
         let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
-        let model = TodayModel(root: root, defaults: defaults)
+        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
         model.loadPresets()
         let file = root.appendingPathComponent(".facet/presets/find.md")
         let preset = try String(contentsOf: file, encoding: .utf8).replacing("找文档", with: "测试对话")
@@ -1228,7 +1228,7 @@ struct WorkspaceTests {
         model.run?.cancel()
         while model.busy { await Task.yield() }
         #expect(model.candidateNotice?.contains("取消") == true)
-        let reopened = TodayModel(root: root, defaults: defaults)
+        let reopened = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
         reopened.loadPresets()
         reopened.refreshStudy(browser)
         reopened.recommendIfNeeded(browser, executable: fake)
@@ -1298,7 +1298,7 @@ struct WorkspaceTests {
             defaults.removePersistentDomain(forName: name)
             try? FileManager.default.removeItem(at: root)
         }
-        let model = TodayModel(root: root, defaults: defaults)
+        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
         model.loadPresets()
         let file = root.appendingPathComponent(".facet/presets/ask.md")
         let role = try String(contentsOf: file, encoding: .utf8).replacing("model: \"\"", with: "model: preset-model")
@@ -1311,7 +1311,7 @@ struct WorkspaceTests {
         #expect(model.session == "session")
         model.agentPreferences.models["claude"] = "custom"
         #expect(model.session == nil)
-        let reopened = TodayModel(root: root, defaults: defaults)
+        let reopened = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
         #expect(reopened.agentPreferences.choice(model.preset).model == "custom")
 
         var draft = model.agentPreferences
@@ -1526,7 +1526,7 @@ extension WorkspaceTests {
         #expect(try Data(contentsOf: second) == right.encodedText)
         browser.refresh(images: false)
         while browser.refreshing { await Task.yield() }
-        let today = TodayModel(root: root, defaults: defaults)
+        let today = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
         today.refreshStudy(browser)
         #expect(today.learning?.points["a:fixed"]?.path == "a/wiki/甲.md")
         #expect(today.learning?.conflicts.isEmpty == true && today.studyError == nil)
@@ -1985,7 +1985,7 @@ extension WorkspaceTests {
         let paper = try #require(browser.papers.first)
         #expect(paper.category == "cv › 分割" && paper.pdfs == ["sources/raw/原文.pdf"])
         try #require(browser.open(paper.path))
-        let today = TodayModel(root: root, defaults: defaults)
+        let today = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
         today.offerReading(paper.path, browser: browser)
         let candidate = try #require(today.learning?.candidates.first { $0.path == paper.path })
         #expect(candidate.article != nil && today.learning?.reading.isEmpty == true)

@@ -23,7 +23,7 @@ private func fixture(_ body: (Workspace, URL) throws -> Void) throws {
 @discardableResult
 private func process(_ workspace: Workspace, _ fake: URL, agent: RecordAgent = .claude) throws -> [ProcessingResult] {
     var results = [ProcessingResult]()
-    _ = try ProcessingRun().process(workspace, agent: agent, executable: fake) { results.append($0) }
+    _ = try ProcessingRun().process(workspace, selection: .init(agent), executable: fake) { results.append($0) }
     return results
 }
 
@@ -47,7 +47,7 @@ struct ProcessingTests {
             """
             try source.write(to: workspace.file(attachment), atomically: true, encoding: .utf8)
             try deliver(root, path: bridge, slot: "later")
-            let inbox = try workspace.inbox(agent: .claude, executable: fake)
+            let inbox = try workspace.inbox(selection: .init(.claude), executable: fake)
             #expect(inbox.pending.map(\.path) == [bridge])
             #expect(!inbox.decisions.contains { $0.path == attachment })
             try FileManager.default.removeItem(at: workspace.file(bridge))
@@ -67,7 +67,7 @@ struct ProcessingTests {
             try Data(#"{"slots":{"book":"later","later":"memory"}}"#.utf8).write(to: mapping)
             let mapped = try Workspace(workspace.root)
             var results = [ProcessingResult]()
-            let missing = try run.process(mapped, agent: .claude, executable: workspace.file("absent")) { results.append($0) }
+            let missing = try run.process(mapped, selection: .init(.claude), executable: workspace.file("absent")) { results.append($0) }
             #expect(results.map(\.path) == [bridge])
             #expect(results.first?.result == "[[.facet/reading]]")
             #expect(try mapped.record(sample).delivery != nil)
@@ -75,14 +75,14 @@ struct ProcessingTests {
             let config = try workspace.file(".facet/workspace.json")
             try #"{"libraries":[{"path":"computer-vision"}]}"#.write(to: config, atomically: true, encoding: .utf8)
             let limited = try Workspace(workspace.root)
-            let hints = try limited.inbox(agent: .claude, executable: fake).hints
+            let hints = try limited.inbox(selection: .init(.claude), executable: fake).hints
             #expect(hints.contains { $0.contains("records") })
             #expect(try process(limited, fake).isEmpty)
             try FileManager.default.removeItem(at: config)
             let fd = open(try workspace.file(".facet").path, O_RDONLY)
             defer { close(fd) }
             try #require(flock(fd, LOCK_EX | LOCK_NB) == 0)
-            let busy = try run.process(workspace, agent: .claude, executable: fake) { _ in
+            let busy = try run.process(workspace, selection: .init(.claude), executable: fake) { _ in
                 Issue.record("已有处理进程时不应写入")
             }
             #expect(busy.contains { $0.contains("其他任务") })
@@ -100,7 +100,7 @@ struct ProcessingTests {
             try Data(corrected.utf8).write(to: path)
             try deliver(workspace.root, path: bridge, slot: "later")
             func retry(_ tool: URL) throws -> [String] {
-                try ProcessingRun().process(workspace, agent: .claude, executable: tool, request: .retry(sample)) {
+                try ProcessingRun().process(workspace, selection: .init(.claude), executable: tool, request: .retry(sample)) {
                     Issue.record("不应执行 \($0.path)")
                 }
             }
@@ -111,7 +111,7 @@ struct ProcessingTests {
             try lock.close()
             #expect(try workspace.record(sample).source == corrected)
             var results = [ProcessingResult]()
-            _ = try ProcessingRun().process(workspace, agent: .claude, executable: fake, request: .retry(sample)) { results.append($0) }
+            _ = try ProcessingRun().process(workspace, selection: .init(.claude), executable: fake, request: .retry(sample)) { results.append($0) }
             #expect(results.map(\.path) == [sample])
             #expect(results.first?.status == .processed)
             let updated = try workspace.record(sample)
@@ -134,30 +134,30 @@ struct ProcessingTests {
             try deliver(mapped.root, slot: "memory")
             let run = ProcessingRun()
             var results = [ProcessingResult]()
-            _ = try run.process(mapped, agent: .claude, executable: fake, request: .later) { results.append($0) }
+            _ = try run.process(mapped, selection: .init(.claude), executable: fake, request: .later) { results.append($0) }
             #expect(results.map(\.path) == [bridge])
-            let item = try #require(mapped.inbox(agent: .claude, executable: fake).reading.first)
+            let item = try #require(mapped.inbox(selection: .init(.claude), executable: fake).reading.first)
             let listed = try mapped.record(bridge).source
-            let missing = try run.process(mapped, agent: .claude, executable: mapped.file("absent"), request: .organize(item)) { _ in
+            let missing = try run.process(mapped, selection: .init(.claude), executable: mapped.file("absent"), request: .organize(item)) { _ in
                 Issue.record("缺少 Agent 时不应改投")
             }
             #expect(missing.first?.contains("未找到") == true)
             #expect(try mapped.record(bridge).source == listed)
-            #expect(try mapped.inbox(agent: .claude, executable: fake).reading.count == 1)
+            #expect(try mapped.inbox(selection: .init(.claude), executable: fake).reading.count == 1)
             results = []
-            _ = try run.process(mapped, agent: .claude, executable: fake, request: .organize(item)) { results.append($0) }
+            _ = try run.process(mapped, selection: .init(.claude), executable: fake, request: .organize(item)) { results.append($0) }
             #expect(results.map(\.path) == [bridge])
             let failed = try mapped.record(bridge)
             #expect(failed.failed && failed["slot"] == "notes" && failed["result"] == nil)
             #expect(failed.scheduled != nil && failed["process_at"] != "2001-01-01T09:00:00+08:00")
-            #expect(try mapped.inbox(agent: .claude, executable: fake).reading.isEmpty)
+            #expect(try mapped.inbox(selection: .init(.claude), executable: fake).reading.isEmpty)
             #expect(try String(contentsOf: mapped.file(".facet/reading.md"), encoding: .utf8).hasPrefix("- [x] "))
             try Data(failed.source.replacing("非零退出", with: "已修正").utf8).write(to: mapped.file(bridge))
-            _ = try run.process(mapped, agent: .claude, executable: fake, request: .retry(bridge)) { results.append($0) }
+            _ = try run.process(mapped, selection: .init(.claude), executable: fake, request: .retry(bridge)) { results.append($0) }
             #expect(results.last?.result == "[[computer-vision/wiki/桥梁]]")
             #expect(try mapped.record(sample).delivery != nil)
             try FileManager.default.removeItem(at: mapped.file(bridge))
-            let hints = try run.process(mapped, agent: .claude, executable: fake, request: .organize(item)) { _ in
+            let hints = try run.process(mapped, selection: .init(.claude), executable: fake, request: .organize(item)) { _ in
                 Issue.record("不能处理已删除的记录")
             }
             #expect(hints.first?.contains("已删除") == true)
@@ -169,7 +169,7 @@ struct ProcessingTests {
             try deliver(workspace.root, body: "非零退出")
             let old = try #require(process(workspace, fake).first?.error)
             let run = ProcessingRun()
-            _ = try run.process(workspace, agent: .claude, executable: fake, request: .retry(sample)) { _ in
+            _ = try run.process(workspace, selection: .init(.claude), executable: fake, request: .retry(sample)) { _ in
                 run.cancel()
             } report: { _ in Issue.record("已停止的投递不应报告完成") }
             let pending = try workspace.record(sample)
@@ -189,7 +189,7 @@ struct ProcessingTests {
                 let source = "---\nprocessed_at: \(date)\nresult: '\(result)'\n---\n"
                 try Data(source.utf8).write(to: workspace.file("records/\(i).md"))
             }
-            let inbox = try workspace.inbox(agent: .claude, executable: nil)
+            let inbox = try workspace.inbox(selection: .init(.claude), executable: nil)
             let index = try Index(workspace: root, databaseURL: db)
             #expect(index.recentNotes(in: inbox) == ["llm/wiki/模型 A.md", "cv-crack/wiki/segmentation/骨架化.md"])
         }
@@ -208,13 +208,13 @@ struct ProcessingTests {
             #expect(results.map(\.path) == [bridge, sample, "records/unknown.md"])
             #expect(results.map(\.status) == [.processed, .processed, .pending])
             #expect(try mapped.record(sample)["result"] == "[[.facet/reading]]")
-            let inbox = try mapped.inbox(agent: .claude, executable: fake)
+            let inbox = try mapped.inbox(selection: .init(.claude), executable: fake)
             #expect(inbox.pending.map(\.path) == ["records/unknown.md", "records/future.md"])
             #expect(inbox.hints.contains { $0.contains("unknown") })
             #expect(inbox.reading.count == 2)
             let second = try #require(inbox.reading.last)
             try mapped.finishReading(second)
-            #expect(try mapped.inbox(agent: .claude, executable: fake).reading.map(\.path) == [bridge])
+            #expect(try mapped.inbox(selection: .init(.claude), executable: fake).reading.map(\.path) == [bridge])
             #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("calls").path))
         }
     }
@@ -235,7 +235,7 @@ struct ProcessingTests {
             defer { close(fd) }
             try #require(flock(fd, LOCK_EX | LOCK_NB) == 0)
             var queued = [String]()
-            _ = try ProcessingRun().process(workspace, agent: .claude, executable: workspace.file("fake-agent"), list: true) {
+            _ = try ProcessingRun().process(workspace, selection: .init(.claude), executable: workspace.file("fake-agent"), list: true) {
                 queued.append($0.path)
             }
             #expect(queued.contains(bridge))
@@ -274,7 +274,7 @@ struct ProcessingTests {
                 try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(result)) as? [String: String])
             }
             var pending = [ProcessingResult]()
-            _ = try ProcessingRun().process(workspace, agent: .claude, executable: fake, list: true) { pending.append($0) }
+            _ = try ProcessingRun().process(workspace, selection: .init(.claude), executable: fake, list: true) { pending.append($0) }
             let queued = try #require(pending.first)
             #expect(try fields(queued) == ["path": sample, "slot": "later", "processAt": time, "status": "pending"])
             #expect(!FileManager.default.fileExists(atPath: file.path))
@@ -293,7 +293,7 @@ struct ProcessingTests {
             try deliver(workspace.root, body: change)
             let original = try workspace.record(sample)
             #expect(try process(workspace, fake).first?.status == .check)
-            #expect(try workspace.inbox(agent: .claude, executable: fake).check.first?.path == sample)
+            #expect(try workspace.inbox(selection: .init(.claude), executable: fake).check.first?.path == sample)
             if change != "回写时删除" {
                 let current = try workspace.record(sample)
                 #expect(current["processed_at"] == nil)

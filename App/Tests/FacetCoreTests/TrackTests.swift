@@ -11,7 +11,7 @@ struct TrackTests {
             #expect(try workspace.tracks().isEmpty)
             try workspace.saveTracks([original])
             let result = try workspace.research(original, study: Learning(index), using: ProcessingRun(),
-                                                agent: .claude, executable: workspace.file("fake-agent"))
+                                                selection: .init(.claude), executable: workspace.file("fake-agent"))
             #expect(result.id == original.id && result.title == "模型求职")
             #expect(result.topics.first?.title == "推理" && result.sources.map(\.url) == ["https://example.org/job"])
             try workspace.saveTracks([result])
@@ -33,7 +33,7 @@ struct TrackTests {
         }
     }
 
-    @Test(arguments: RecordAgent.allCases)
+    @Test(arguments: RecordAgent.local)
     func researchPermissions(_ agent: RecordAgent) throws {
         let source = try #require(AgentPreset.defaults["track"])
         for online in [true, false] {
@@ -53,6 +53,7 @@ struct TrackTests {
             case .agy, .opencode:
                 #expect(args.contains("plan") && command.request.contains("严格只读"))
                 #expect(command.request.contains("不联网") == !online)
+            default: Issue.record("应为本机 Agent")
             }
             #expect(throws: FacetError.self) {
                 try agent.command(preset: role, prompt: "", model: "", session: nil, delivery: .knowledge)
@@ -79,7 +80,7 @@ struct TrackTests {
             let options = try #require(preview.trackOptions.first?.topics.first)
             #expect(options.ids.contains(model) && options.ids.contains { $0.hasSuffix("#^q-cache") })
             #expect(options.paths.contains(file) && !options.paths.contains { $0.hasSuffix("qbank.md") })
-            let reply = try preview.suggest(using: ProcessingRun(), agent: .claude, recent: [], wish: nil,
+            let reply = try preview.suggest(using: ProcessingRun(), selection: .init(.claude), recent: [], wish: nil,
                                             day: preview.day, executable: root.appendingPathComponent("fake-agent"))
             let result = preview.selection(reply.picks, day: preview.day)
             #expect(result.accepted.map(\.id) == [model, file, "cv-crack:skeleton"])
@@ -116,13 +117,13 @@ struct TrackTests {
             let model = "llm:wiki/模型 A.md"
             let options = try #require(preview.trackOptions.first?.topics.first)
             #expect(!options.ids.contains(model))
-            let raw = try preview.suggest(using: ProcessingRun(), agent: .claude, recent: [], wish: nil,
+            let raw = try preview.suggest(using: ProcessingRun(), selection: .init(.claude), recent: [], wish: nil,
                                           day: preview.day, executable: fake)
             let choices = preview.selection(raw.picks, day: preview.day).accepted
             #expect(choices.map(\.id) == [model, id])
             #expect(choices.first?.placement?.track == track.id && choices.last?.placement == nil)
             let wish = try Learning.recommendationPreview(index, at: now, minutes: 120, searchTracks: false)
-            let reply = try wish.suggest(using: ProcessingRun(), agent: .claude, recent: [], wish: "模型",
+            let reply = try wish.suggest(using: ProcessingRun(), selection: .init(.claude), recent: [], wish: "模型",
                                          day: wish.day, executable: fake)
             let input = try String(contentsOf: root.appendingPathComponent("selection-input"), encoding: .utf8)
             #expect(!input.contains("进行中的主线"))

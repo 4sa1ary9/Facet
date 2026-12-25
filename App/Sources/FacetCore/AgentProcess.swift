@@ -3,20 +3,91 @@ import os
 
 package final class ProcessingRun: Sendable {
     package let startedAt = Date()
-    private static let timeoutMinutes = 20
-    private let process = OSAllocatedUnfairLock(initialState: (pid: pid_t(0), cancelled: false, timedOut: false))
-    package init() {}
+    static let timeout = 20 * 60
+    private struct State {
+        var pid: pid_t = 0
+        var request: URLSessionDataTask?
+        var cancelled = false
+        var timedOut = false
+        var name: String?
+        var deadline = DispatchTime.distantFuture
+
+        func check() throws {
+            if cancelled { throw CancellationError() }
+            if let name, DispatchTime.now() >= deadline { throw ProcessingRun.timeoutError(name) }
+        }
+
+        func checkIdle() throws {
+            try check()
+            guard pid == 0, request == nil else { throw FacetError("本次任务的 Agent 仍在运行。") }
+        }
+    }
+
+    private let process = OSAllocatedUnfairLock(initialState: State())
+    let sessionsDirectory: URL
+
+    package convenience init() {
+        self.init(sessionsDirectory: URL.applicationSupportDirectory.appendingPathComponent("Facet/sessions"))
+    }
+
+    init(sessionsDirectory: URL) { self.sessionsDirectory = sessionsDirectory }
+
+    static func timeoutError(_ name: String, seconds: Int = timeout) -> FacetError {
+        FacetError("\(name) 处理超时（超过 \(seconds / 60) 分钟），请核对是否已有部分生成内容后重试。")
+    }
+
+    func beginInvocation(_ name: String) throws {
+        try process.withLock {
+            try $0.checkIdle()
+            guard $0.name == nil else { throw FacetError("本次任务的 Agent 仍在运行。") }
+            $0.name = name
+            $0.deadline = .now() + .seconds(Self.timeout)
+        }
+    }
+
+    func endInvocation() {
+        process.withLock {
+            $0.name = nil
+            $0.deadline = .distantFuture
+        }
+    }
+
+    func checkCancellation() throws { try process.withLock { try $0.check() } }
+
+    func send(_ request: URLRequest) throws -> (Data, Int) {
+        let semaphore = DispatchSemaphore(value: 0)
+        let result = OSAllocatedUnfairLock<Result<(Data, Int), Error>>(initialState: .failure(URLError(.badServerResponse)))
+        let task = URLSession.shared.dataTask(with: request) { data, response, error in
+            result.withLock {
+                if let error { $0 = .failure(error) }
+                else if let data, let http = response as? HTTPURLResponse { $0 = .success((data, http.statusCode)) }
+            }
+            semaphore.signal()
+        }
+        let deadline = try process.withLock {
+            try $0.checkIdle()
+            $0.request = task
+            return $0.deadline
+        }
+        defer { process.withLock { $0.request = nil } }
+        task.resume()
+        if semaphore.wait(timeout: deadline) == .timedOut { task.cancel() }
+        try checkCancellation()
+        return try result.withLock { try $0.get() }
+    }
 
     package func cancel() {
         process.withLock {
             $0.cancelled = true
+            $0.request?.cancel()
             if $0.pid > 0 { kill(-$0.pid, SIGKILL) }
         }
     }
 
     package var cancelled: Bool { process.withLock { $0.cancelled } }
 
-    func execute(_ command: AgentCommand, executable: URL, in workspace: URL, consume: (Data) throws -> Void) throws {
+    func execute(_ command: AgentCommand, executable: URL, in workspace: URL,
+                 timeout: Int = ProcessingRun.timeout, consume: (Data) throws -> Void) throws {
         let input = Pipe(), output = Pipe()
         let writer = input.fileHandleForWriting
         guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else { throw FacetError("准备启动 \(command.name) 时出错，请稍后重试。") }
@@ -24,17 +95,16 @@ package final class ProcessingRun: Sendable {
         env.merge(command.environment) { existing, _ in existing }
         env["PATH"] = (env["PATH"] ?? "") + ":" + executable.deletingLastPathComponent().path + ":/opt/homebrew/bin:/usr/local/bin"
         let stderr = try FileHandle(forWritingTo: URL(fileURLWithPath: "/dev/null"))
-        let pid = try process.withLock { [env] state in
-            guard !state.cancelled else { throw CancellationError() }
-            guard state.pid == 0 else { throw FacetError("本次任务的 Agent 仍在运行。") }
+        let (pid, deadline) = try process.withLock { [env] state in
+            try state.checkIdle()
             state.timedOut = false
             state.pid = try Self.spawnAgent(executable: executable.path, arguments: command.arguments,
                 environment: env, cwd: workspace.path, stdio: [input.fileHandleForReading, output.fileHandleForWriting, stderr])
-            return state.pid
+            return (state.pid, min(state.deadline, .now() + .seconds(timeout)))
         }
         // 全局并发队列会被同时等待 Agent 的线程占满，超时和写入各用独立的串行队列。
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "facet.agent-timeout"))
-        timer.schedule(deadline: .now() + .seconds(Self.timeoutMinutes * 60))
+        timer.schedule(deadline: deadline)
         timer.setEventHandler { [process] in
             process.withLock {
                 if $0.pid == pid {
@@ -68,9 +138,9 @@ package final class ProcessingRun: Sendable {
             group.wait()
             throw error
         }
-        if cancelled { throw CancellationError() }
+        try checkCancellation()
         if process.withLock({ $0.timedOut }) {
-            throw FacetError("\(command.name) 处理超时（超过 \(Self.timeoutMinutes) 分钟），请核对是否已有部分生成内容后重试。")
+            throw Self.timeoutError(command.name, seconds: timeout)
         }
         guard status == 0 else { throw FacetError("\(command.name) 异常退出（退出码 \(status)），请检查登录状态与网络后重试。") }
         guard !inputFailed.withLock({ $0 }) else { throw FacetError("无法向 \(command.name) 传递记录内容，请稍后重试。") }

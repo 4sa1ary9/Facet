@@ -30,12 +30,36 @@ final class ReminderProposal {
 struct AgentPreferences: Equatable {
     var agent: RecordAgent?
     var models = [String: String]()
+    var useAPI = false
+    var provider: RecordAgent = .openai
+    var efforts = [String: String]()
+    fileprivate var keys = [String: String]()
 
-    func choice(_ preset: AgentPreset?) -> (agent: RecordAgent, model: String) {
-        let backend = agent ?? preset?.agent ?? .claude
+    func choice(_ preset: AgentPreset?) -> AgentSelection {
+        let backend = useAPI ? provider : agent ?? preset?.agent ?? .claude
         let model = models[backend.rawValue] ?? ""
-        return (backend, model.isEmpty && backend == preset?.agent ? preset?.model ?? "" : model)
+        return AgentSelection(backend, model: model.isEmpty && backend == preset?.agent ? preset?.model ?? "" : model,
+                              effort: efforts[backend.rawValue] ?? "", key: useAPI ? keys[backend.rawValue] ?? "" : "")
     }
+
+    func changesChat(from previous: Self, preset: AgentPreset?) -> Bool {
+        let old = previous.choice(preset), new = choice(preset)
+        return old.agent != new.agent || old.model != new.model
+    }
+
+    mutating func selectModel(_ id: String, preset: AgentPreset?, options: [ModelOption]) {
+        let backend = choice(preset).agent.rawValue
+        models[backend] = id.isEmpty ? nil : id
+        let selected = choice(preset)
+        if options.first(where: { $0.id == selected.model })?.efforts.contains(selected.effort) != true {
+            efforts[backend] = nil
+        }
+    }
+}
+
+private struct CachedModels: Codable {
+    let options: [ModelOption]
+    let updated: Date
 }
 
 @Observable @MainActor
@@ -43,16 +67,84 @@ final class TodayModel {
     let root: URL
     private let defaults: UserDefaults
     private let slotsURL: URL
+    private let keysURL: URL
+    private(set) var keyError: String?
+    var showAgentSettings = false
+    private var catalogs = [RecordAgent: CachedModels]()
+    private var catalogAttempts = [RecordAgent: Date]()
+    private(set) var catalogErrors = [RecordAgent: String]()
 
     init(root: URL = URL(expandingTildeIn: ProcessInfo.processInfo.environment["FACET_WORKSPACE"] ?? Workspace.defaultPath),
          defaults: UserDefaults = .standard,
+         keysURL: URL = URL.applicationSupportDirectory.appendingPathComponent("Facet/api-keys.json"),
          slotsURL: URL = URL.applicationSupportDirectory.appendingPathComponent("Clewline/slots.json")) {
         self.slotsURL = slotsURL
+        self.keysURL = keysURL
         self.root = root
         self.defaults = defaults
         minutes = defaults.object(forKey: "studyMinutes") as? Int ?? Learning.defaultMinutes
-        agentPreferences = AgentPreferences(agent: defaults.string(forKey: "agent").flatMap(RecordAgent.init),
-            models: defaults.dictionary(forKey: "agentModels") as? [String: String] ?? [:])
+        let agent = defaults.string(forKey: "agent").flatMap(RecordAgent.init)
+        let provider = defaults.string(forKey: "apiProvider").flatMap(RecordAgent.init)
+        var preferences = AgentPreferences(
+            agent: agent.flatMap { RecordAgent.local.contains($0) ? $0 : nil },
+            models: defaults.dictionary(forKey: "agentModels") as? [String: String] ?? [:],
+            useAPI: defaults.bool(forKey: "useAPI"),
+            provider: provider.flatMap { RecordAgent.api.contains($0) ? $0 : nil } ?? .openai,
+            efforts: defaults.dictionary(forKey: "agentEfforts") as? [String: String] ?? [:])
+        if FileManager.default.fileExists(atPath: keysURL.path) {
+            do { preferences.keys = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: keysURL)) }
+            catch { keyError = "无法读取 API Key，请检查文件和访问权限。" }
+        }
+        agentPreferences = preferences
+    }
+
+    func saveKey(_ value: String, for provider: RecordAgent) {
+        let fm = FileManager.default
+        let folder = keysURL.deletingLastPathComponent()
+        let temp = folder.appendingPathComponent(UUID().uuidString)
+        do {
+            var keys = agentPreferences.keys
+            let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            keys[provider.rawValue] = key.isEmpty ? nil : key
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            let fd = Darwin.open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+            guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+            defer { try? fm.removeItem(at: temp) }
+            let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            try file.write(contentsOf: JSONEncoder().encode(keys))
+            try file.close()
+            guard rename(temp.path, keysURL.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+            agentPreferences.keys = keys
+            keyError = nil
+        } catch { keyError = "无法保存 API Key，请检查文件和访问权限。" }
+    }
+
+    // 草稿打开后 Key 可能已在设置里更新，以当前保存的为准。
+    func apply(_ draft: AgentPreferences) {
+        var changes = draft
+        changes.keys = agentPreferences.keys
+        agentPreferences = changes
+    }
+
+    func options(for agent: RecordAgent) -> [ModelOption] { catalogs[agent]?.options ?? [] }
+
+    func refreshModels(_ agent: RecordAgent) async {
+        let key = "modelCatalog." + agent.rawValue
+        if catalogs[agent] == nil, let data = defaults.data(forKey: key) {
+            catalogs[agent] = try? JSONDecoder().decode(CachedModels.self, from: data)
+        }
+        if let last = catalogAttempts[agent] ?? catalogs[agent]?.updated, last.timeIntervalSinceNow > -3600 { return }
+        catalogAttempts[agent] = .now
+        do {
+            let options = try await Task.detached(priority: .utility) { try await ModelCatalog.load(agent) }.value
+            let cached = CachedModels(options: options, updated: .now)
+            defaults.set(try JSONEncoder().encode(cached), forKey: key)
+            catalogs[agent] = cached
+            catalogErrors[agent] = nil
+        } catch {
+            catalogAttempts[agent] = nil
+            catalogErrors[agent] = catalogs[agent] == nil ? "暂时无法读取模型列表。" : "更新失败，显示上次的模型列表。"
+        }
     }
 
     private(set) var inbox = Inbox()
@@ -92,8 +184,12 @@ final class TodayModel {
             guard oldValue != agentPreferences else { return }
             defaults.set(agentPreferences.agent?.rawValue, forKey: "agent")
             defaults.set(agentPreferences.models, forKey: "agentModels")
-            if oldValue.choice(preset) != agentPreferences.choice(preset) { newChat() }
-            if oldValue.choice(recordsPreset).agent != agentPreferences.choice(recordsPreset).agent { refresh() }
+            defaults.set(agentPreferences.useAPI, forKey: "useAPI")
+            defaults.set(agentPreferences.provider.rawValue, forKey: "apiProvider")
+            defaults.set(agentPreferences.efforts, forKey: "agentEfforts")
+            if agentPreferences.changesChat(from: oldValue, preset: preset) { newChat() }
+            let old = oldValue.choice(recordsPreset), new = agentPreferences.choice(recordsPreset)
+            if old.agent != new.agent || old.key != new.key || old.model.isEmpty != new.model.isEmpty { refresh() }
         }
     }
     var choosingTopic = false
@@ -156,9 +252,9 @@ final class TodayModel {
                 }
             }
             do {
-                let (agent, _) = agentPreferences.choice(recordsPreset)
+                let selection = agentPreferences.choice(recordsPreset)
                 let (snapshot, slots) = try await Task.detached(priority: .utility) { [root, slotsURL] in
-                    var inbox = try Workspace(root).inbox(agent: agent)
+                    var inbox = try Workspace(root).inbox(selection: selection)
                     let names = Self.slotNames(from: slotsURL, hints: &inbox.hints)
                     return (inbox, names)
                 }.value
@@ -180,7 +276,7 @@ final class TodayModel {
         case .organize(let item): guard browser?.saveRecord(item.path) == true else { return }
         default: break
         }
-        let (agent, model) = agentPreferences.choice(recordsPreset)
+        let selection = agentPreferences.choice(recordsPreset)
         let current = ProcessingRun()
         deliveryRun = current
         deliveryHints = []
@@ -191,7 +287,7 @@ final class TodayModel {
                 (deliveryHints, notice) = try await Task.detached(priority: .utility) { [root] in
                     var issues = [String]()
                     var processed = 0, failed = 0
-                    let hints = try current.process(Workspace(root), agent: agent, model: model,
+                    let hints = try current.process(Workspace(root), selection: selection,
                                                     executable: executable, request: request) { path in
                         Task { @MainActor in
                             guard self.deliveryRun === current else { return }
@@ -443,8 +539,8 @@ extension TodayModel {
     }
 
     private var sessionKey: String {
-        let (backend, model) = agentPreferences.choice(preset)
-        return "lastSession:\(root.path):\(presetID):\(backend.rawValue):\(model)"
+        let selection = agentPreferences.choice(preset)
+        return "lastSession:\(root.path):\(presetID):\(selection.agent.rawValue):\(selection.model)"
     }
 
     var lastSession: String? { defaults.string(forKey: sessionKey) }
@@ -526,7 +622,7 @@ extension TodayModel {
             selectionMessage = studyError ?? "正在准备索引，请稍后重试。"
             return
         }
-        let (agent, model) = agentPreferences.choice(role)
+        let selection = agentPreferences.choice(role)
         let current = ProcessingRun()
         let text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         let request = (text.isEmpty ? role.name : text) + context
@@ -535,7 +631,7 @@ extension TodayModel {
         let key = input.inChat && role.output == .text ? sessionKey : nil
         let previous = key == nil ? nil : session
         run = current
-        selectionMessage = "\(agent.name) · \(role.name)…"
+        selectionMessage = "\(selection.agent.name) · \(role.name)…"
         Task {
             defer { run = nil }
             do {
@@ -550,7 +646,7 @@ extension TodayModel {
                 let response = try await Task.detached(priority: .userInitiated) { [prompt, root] in
                     var prompt = prompt
                     if role.output == .study, let learning, let index { prompt += "\n" + (try index.studyPrompt(learning)) }
-                    return try current.ask(agent, workspace: root, preset: role, prompt: prompt, model: model,
+                    return try current.ask(selection, workspace: root, preset: role, prompt: prompt,
                                            session: previous, executable: executable)
                 }.value
                 guard !current.cancelled else { throw CancellationError() }
@@ -587,7 +683,7 @@ extension TodayModel {
                            date: String, executable: URL?) {
         let index = browser.index
         let recent = browser.recent
-        let (agent, model) = agentPreferences.choice(role)
+        let selection = agentPreferences.choice(role)
         let current = ProcessingRun()
         run = current
         recommending = true
@@ -603,7 +699,7 @@ extension TodayModel {
                 let automatic = if case .automatic = input { true } else { false }
                 let recommendation = try await Task.detached(priority: .userInitiated) {
                     try Learning.recommend(index, minutes: budget, day: date, wish: wish, automatic: automatic,
-                                           recent: recent, using: current, agent: agent, model: model,
+                                           recent: recent, using: current, selection: selection,
                                            preset: role, executable: executable)
                 }.value
                 guard !current.cancelled else { throw CancellationError() }
@@ -748,7 +844,7 @@ extension TodayModel {
         let (id, executable) = researchQueue.removeFirst()
         let run = ProcessingRun()
         research = (id, run)
-        let (agent, model) = agentPreferences.choice(presets.first { $0.id == "track" })
+        let selection = agentPreferences.choice(presets.first { $0.id == "track" })
         Task {
             var saved = false
             defer {
@@ -760,8 +856,8 @@ extension TodayModel {
                 let study = try Learning(index, minutes: minutes, preview: false)
                 guard !run.cancelled, let track = study.activeTracks.first(where: { $0.id == id }) else { return }
                 let result = try await Task.detached(priority: .utility) {
-                    try index.workspace.research(track, study: study, using: run, agent: agent,
-                                                 model: model, executable: executable)
+                    try index.workspace.research(track, study: study, using: run, selection: selection,
+                                                 executable: executable)
                 }.value
                 guard !run.cancelled else { return }
                 let error = updateTrack(id, browser: browser) { current in

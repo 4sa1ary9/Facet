@@ -2,6 +2,20 @@ import Foundation
 
 package enum RecordAgent: String, CaseIterable, Codable, Sendable {
     case claude, codex, agy, opencode
+    case openai, deepseek, alibabaCN = "alibaba-cn", openrouter
+
+    package static let local: [Self] = [.claude, .codex, .agy, .opencode]
+    package static let api: [Self] = [.openai, .deepseek, .alibabaCN, .openrouter]
+
+    var baseURL: URL? {
+        switch self {
+        case .openai: URL(string: "https://api.openai.com/v1")
+        case .deepseek: URL(string: "https://api.deepseek.com")
+        case .alibabaCN: URL(string: "https://dashscope.aliyuncs.com/compatible-mode/v1")
+        case .openrouter: URL(string: "https://openrouter.ai/api/v1")
+        default: nil
+        }
+    }
 
     package var name: String {
         switch self {
@@ -9,20 +23,26 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
         case .codex: "Codex"
         case .agy: "Antigravity"
         case .opencode: "OpenCode"
+        case .openai: "OpenAI"
+        case .deepseek: "DeepSeek"
+        case .alibabaCN: "阿里云百炼"
+        case .openrouter: "OpenRouter"
         }
     }
 
-    var executable: URL? {
+    var executable: URL? { Self.local.contains(self) ? Self.executable(named: rawValue) : nil }
+
+    static func executable(named name: String) -> URL? {
         let env = ProcessInfo.processInfo.environment
         let paths = (env["PATH"] ?? "") + ":" + NSHomeDirectory() + "/.local/bin:/opt/homebrew/bin"
         for directory in paths.split(separator: ":") where directory.hasPrefix("/") {
-            let path = directory + "/" + rawValue
+            let path = directory + "/" + name
             if FileManager.default.isExecutableFile(atPath: path) { return URL(fileURLWithPath: path) }
         }
         // 从访达启动时没有用户的 shell PATH。
         let shell = Process()
         shell.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        shell.arguments = ["-lc", #"command -v -- "$1""#, "facet", rawValue]
+        shell.arguments = ["-lc", #"command -v -- "$1""#, "facet", name]
         let output = Pipe()
         shell.standardOutput = output
         shell.standardError = FileHandle.nullDevice
@@ -34,31 +54,32 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
         return URL(fileURLWithPath: path)
     }
 
-    func command(preset: AgentPreset, prompt: String, model: String, session: String?, delivery: DeliveryMethod?) throws -> AgentCommand {
-        guard (preset.output == .records) == (delivery != nil), delivery != .later else { throw FacetError.denied }
-        let writable = delivery == .knowledge
+    func command(preset: AgentPreset, prompt: String, model: String, effort: String = "", session: String?, delivery: DeliveryMethod?) throws -> AgentCommand {
+        let writable = try preset.writable(for: delivery)
         let system = preset.guidance(writable: writable)
         let content = self == .agy || self == .opencode ? system + "\n\n任务\n" + prompt : prompt
         let request = self == .agy
             ? #"{"event":"user","message":{"content":\#(try quoted(content))}}"# + "\n" : content
         var args = [String]()
         var environment = [String: String]()
-        let selection = model.isEmpty ? [] : ["--model", model]
+        let variant = self == .opencode && !effort.isEmpty ? model + "#" + effort : model
+        let selection = model.isEmpty ? [] : ["--model", variant]
         switch self {
         case .claude:
             // Skill 只加载 ~/.claude/skills 的说明，没有写入工具时也是只读的，预设里的技能才能用上。
-            var allowed = AgentPreset.readTools.filter(preset.tools.contains) + ["Skill"] + preset.webTools
-            if writable { allowed += AgentPreset.knowledgeTools }
+            let allowed = preset.allowedTools(writable: writable)
             args = ["-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config",
                     "--settings", #"{"disableAllHooks":true}"#,
                     "--permission-mode", "dontAsk", "--append-system-prompt", system,
                     "--tools", (allowed + (writable ? ["Bash"] : [])).joined(separator: ","),
                     "--allowedTools", (allowed + (writable ? ["Bash(defuddle:*)"] : [])).joined(separator: ",")]
+            if !effort.isEmpty { args += ["--effort", effort] }
             if let session { args += ["--resume", session] }
         case .codex:
             args = ["--disable", "hooks", "exec", "--json", "--skip-git-repo-check", "--sandbox", writable ? "workspace-write" : "read-only",
                     "-c", "approval_policy=\"never\"", "-c", writable || preset.webTools.contains("WebSearch") ? "web_search=\"live\"" : "web_search=\"disabled\"",
                     "-c", "sandbox_workspace_write.network_access=\(writable)", "-c", "developer_instructions=" + (try quoted(system))]
+            if !effort.isEmpty { args += ["-c", "model_reasoning_effort=" + (try quoted(effort))] }
             args += selection
             if let session { args += ["resume", session] }
             return AgentCommand(name: name, arguments: args + ["-"], request: request)
@@ -70,6 +91,7 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
             environment["OPENCODE_CONFIG_CONTENT"] = #"{"plugins":["-vibe-island"]}"#
             args = ["run", "--standalone", "--format", "json", "--agent", writable ? "build" : "plan"]
             if let session { args += ["--session", session] }
+        default: throw FacetError.denied
         }
         return AgentCommand(name: name, arguments: args + selection, request: request, environment: environment)
     }
@@ -81,7 +103,7 @@ struct AgentCommand: Sendable {
     let request: String
     let environment: [String: String]
 
-    fileprivate init(name: String, arguments: [String], request: String, environment: [String: String] = [:]) {
+    init(name: String, arguments: [String], request: String, environment: [String: String] = [:]) {
         self.name = name
         self.arguments = arguments
         self.request = request
@@ -140,23 +162,57 @@ private struct FinalReply {
                 final = phase == "final_answer"
                 text = item["text"] as? String
             }
+        default: throw FacetError.denied
         }
     }
 }
 
+package struct AgentSelection: Sendable {
+    package let agent: RecordAgent
+    package let model, effort, key: String
+
+    package init(_ agent: RecordAgent, model: String = "", effort: String = "", key: String = "") {
+        self.agent = agent
+        self.model = model
+        self.effort = effort
+        self.key = key
+    }
+
+    var missingLocal: String { "未找到 \(agent.name)。请检查是否已安装，或在设置中切换其他 Agent。" }
+
+    func missing(executable: URL?) -> String? {
+        if agent.baseURL == nil {
+            return executable == nil ? missingLocal : nil
+        }
+        if key.isEmpty { return "请在「设置 › Agent 与模型」填写 \(agent.name) 的 API Key。" }
+        if model.isEmpty { return "请在「设置 › Agent 与模型」为 \(agent.name) 选择模型。" }
+        return nil
+    }
+}
+
 extension ProcessingRun {
-    package func ask(_ agent: RecordAgent, workspace: URL, preset: AgentPreset, prompt: String,
-                     model: String = "", session: String? = nil, executable: URL? = nil) throws -> AgentResponse {
-        try invoke(agent, workspace: workspace, preset: preset, prompt: prompt, model: model,
+    package func ask(_ selection: AgentSelection, workspace: URL, preset: AgentPreset, prompt: String,
+                     session: String? = nil, executable: URL? = nil) throws -> AgentResponse {
+        try invoke(selection, workspace: workspace, preset: preset, prompt: prompt,
                    session: session, executable: executable, delivery: nil)
     }
 
-    func invoke(_ agent: RecordAgent, workspace: URL, preset: AgentPreset, prompt: String, model: String,
+    func invoke(_ selection: AgentSelection, workspace: URL, preset: AgentPreset, prompt: String,
                 session: String? = nil, executable: URL?, delivery: DeliveryMethod?) throws -> AgentResponse {
-        let command = try agent.command(preset: preset, prompt: prompt, model: model, session: session, delivery: delivery)
-        guard let executable = executable ?? agent.executable else { throw FacetError(agent.missing) }
+        let agent = selection.agent
+        try beginInvocation(agent.name)
+        defer { endInvocation() }
+        if let base = agent.baseURL {
+            let writable = try preset.writable(for: delivery)
+            if let missing = selection.missing(executable: nil) { throw FacetError(missing) }
+            return try responses(selection, base: base, workspace: Workspace(workspace), preset: preset,
+                                 prompt: prompt, writable: writable, session: session)
+        }
+        let command = try agent.command(preset: preset, prompt: prompt, model: selection.model, effort: selection.effort,
+                                        session: session, delivery: delivery)
+        guard let tool = executable ?? agent.executable else { throw FacetError(selection.missingLocal) }
         var reply = FinalReply()
-        try execute(command, executable: executable, in: workspace) { try reply.consume($0, agent: agent) }
+        try execute(command, executable: tool, in: workspace) { try reply.consume($0, agent: agent) }
         guard let text = reply.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw FacetError("\(agent.name) 没有返回完整答复。")
         }

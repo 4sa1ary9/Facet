@@ -30,7 +30,7 @@ package struct AgentPreset: Identifiable, Equatable, Sendable {
         let lines = Markdown.lines(in: source)
         guard let header = Markdown.frontmatter(in: lines),
               let h = try? YAMLDecoder().decode(Header.self, from: header.yaml),
-              !h.name.isEmpty, !h.scope.isEmpty, !h.tools.isEmpty,
+              RecordAgent.local.contains(h.agent), !h.name.isEmpty, !h.scope.isEmpty, !h.tools.isEmpty,
               h.permission == h.output.permission,
               (h.output == .records) == (id == "records")
         else { throw FacetError("请检查预设 \(id).md 的头部、权限和输出类型。") }
@@ -49,6 +49,15 @@ package struct AgentPreset: Identifiable, Equatable, Sendable {
     }
 
     var webTools: [String] { output == .track ? Self.webTools.filter(tools.contains) : [] }
+
+    func writable(for delivery: DeliveryMethod?) throws -> Bool {
+        guard (output == .records) == (delivery != nil), delivery != .later else { throw FacetError.denied }
+        return delivery == .knowledge
+    }
+
+    func allowedTools(writable: Bool) -> [String] {
+        Self.readTools.filter(tools.contains) + ["Skill"] + webTools + (writable ? Self.knowledgeTools : [])
+    }
 
     func guidance(writable: Bool) -> String {
         let available = writable ? tools : tools.filter(Self.readTools.contains) + webTools

@@ -102,11 +102,11 @@ extension Workspace {
         try encoder.encode(entries).write(to: file(ProgressEntry.path), options: .atomic)
     }
 
-    package func inbox(agent: RecordAgent) throws -> Inbox {
-        try inbox(agent: agent, executable: agent.executable)
+    package func inbox(selection: AgentSelection) throws -> Inbox {
+        try inbox(selection: selection, executable: selection.agent.executable)
     }
 
-    func inbox(agent: RecordAgent, executable: @autoclosure () -> URL?) throws -> Inbox {
+    func inbox(selection: AgentSelection, executable: @autoclosure () -> URL?) throws -> Inbox {
         let queue = try DeliveryQueue(self)
         var inbox = Inbox()
         inbox.hints = queue.hints
@@ -122,8 +122,8 @@ extension Workspace {
             }
         }
         let progress = try entries()
-        if inbox.dueAgent && executable() == nil {
-            inbox.hints.append(agent.missing)
+        if inbox.dueAgent, let missing = selection.missing(executable: executable()) {
+            inbox.hints.append(missing)
             inbox.dueAgent = queue.pending.contains { _, key, date in
                 date <= now && progress.contains { $0.delivery == key }
             }
@@ -162,12 +162,8 @@ extension Workspace {
     }
 }
 
-extension RecordAgent {
-    var missing: String { "未找到 \(name)。请检查是否已安装，或在设置中切换其他 Agent。" }
-}
-
 extension ProcessingRun {
-    package func process(_ workspace: Workspace, agent: RecordAgent, model: String = "", executable: URL? = nil, list: Bool = false,
+    package func process(_ workspace: Workspace, selection: AgentSelection, executable: URL? = nil, list: Bool = false,
                          request: ProcessingRequest = .due, started: (String) -> Void = { _ in },
                          report: (ProcessingResult) throws -> Void) throws -> [String] {
         guard workspace.records != nil else {
@@ -181,9 +177,10 @@ extension ProcessingRun {
             guard lock != nil else { return ["已有其他任务正在处理记录，已跳过本轮。"] }
         }
         defer { try? lock?.close() }
-        lazy var tool = (executable ?? agent.executable).flatMap {
+        lazy var tool = (executable ?? selection.agent.executable).flatMap {
             FileManager.default.isExecutableFile(atPath: $0.path) ? $0 : nil
         }
+        lazy var missing = selection.missing(executable: tool)
         var entries = try workspace.entries()
         var hints = [String]()
         let deliveries: [Delivery]
@@ -200,7 +197,7 @@ extension ProcessingRun {
             let record = try workspace.record(path)
             guard !list, record.failed, let slot = record["slot"] else { return ["记录已不在处理失败状态，请刷新后查看。"] }
             guard let method = workspace.method(slot) else { return ["队列“\(slot)”未配置处理方式。"] }
-            guard method == .later || tool != nil else { return [agent.missing] }
+            if method != .later, let missing { return [missing] }
             let (key, text) = try record.pending()
             // 先清旧进度。此处中断仍是原失败记录，恢复待处理后也不会重放旧错误。
             entries.removeAll { $0.delivery == key }
@@ -216,7 +213,7 @@ extension ProcessingRun {
             }
             let slot = workspace.slots.filter { $0.value == "knowledge" }.keys.min() ?? "knowledge"
             guard workspace.method(slot) == .knowledge else { return ["请在 workspace.json 中配置融入知识库的队列。"] }
-            guard tool != nil else { return [agent.missing] }
+            if let missing { return [missing] }
             let (key, text) = try record.pending(knowledgeSlot: slot)
             try workspace.replace(record, with: text)
             try workspace.finishReading(item)
@@ -242,8 +239,8 @@ extension ProcessingRun {
                 outcome = entries[old].recovered
             } else {
                 guard let method = workspace.method(key.slot) else { try report(pending); continue }
-                if method != .later && tool == nil {
-                    if !hints.contains(agent.missing) { hints.append(agent.missing) }
+                if method != .later, let missing {
+                    if !hints.contains(missing) { hints.append(missing) }
                     continue
                 }
                 started(path)
@@ -251,7 +248,7 @@ extension ProcessingRun {
                 entries.append(ProgressEntry(delivery: key))
                 try workspace.save(entries)
                 do {
-                    outcome = .processed(try produce(method, record, workspace, agent, model, method == .later ? nil : tool))
+                    outcome = .processed(try produce(method, record, workspace, selection, method == .later ? nil : tool))
                 } catch is CancellationError { break }
                 catch {
                     outcome = .failed((error as? FacetError)?.errorDescription ?? "读写文件失败，请检查相关文件权限后重新投递。")

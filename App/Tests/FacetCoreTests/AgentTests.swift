@@ -4,19 +4,19 @@ import Testing
 
 @Suite(.serialized)
 struct AgentTests {
-    @Test(arguments: RecordAgent.allCases)
+    @Test(arguments: RecordAgent.local)
     func conversation(agent: RecordAgent) throws {
         try withWorkspace { root, db in
             let workspace = try Workspace(root)
             let preset = try workspace.preset("ask")
             let fake = try workspace.file("fake-agent")
             let run = ProcessingRun()
-            let first = try run.ask(agent, workspace: root, preset: preset, prompt: "测试对话", model: "test", executable: fake)
+            let first = try run.ask(.init(agent, model: "test"), workspace: root, preset: preset, prompt: "测试对话", executable: fake)
             #expect(first.session == "fixture")
             #expect(first.text == "请看[[@llm/wiki/模型 A]]")
             let index = try Index(workspace: root, databaseURL: db)
             #expect(index.citations(first.text, from: nil).first?.path == "llm/wiki/模型 A.md")
-            let next = try run.ask(agent, workspace: root, preset: preset, prompt: "测试对话\n\"续接\"", session: first.session, executable: fake)
+            let next = try run.ask(.init(agent), workspace: root, preset: preset, prompt: "测试对话\n\"续接\"", session: first.session, executable: fake)
             #expect(next.session == first.session)
             #expect(next.text == first.text)
             let args = try String(contentsOf: workspace.file("calls"), encoding: .utf8)
@@ -43,8 +43,9 @@ struct AgentTests {
                 let message = event?["message"] as? [String: String]
                 #expect(message?["content"] == preset.guidance(writable: false) + "\n\n任务\n测试对话\n\"续接\"")
                 #expect(throws: FacetError.self) {
-                    try run.ask(agent, workspace: root, preset: preset, prompt: "测试对话失败", executable: fake)
+                    try run.ask(.init(agent), workspace: root, preset: preset, prompt: "测试对话失败", executable: fake)
                 }
+            default: Issue.record("应为本机 Agent")
             }
         }
     }
@@ -69,7 +70,7 @@ struct AgentTests {
         }
     }
 
-    @Test(arguments: RecordAgent.allCases)
+    @Test(arguments: RecordAgent.local)
     func permissionsFollowTheDelivery(agent: RecordAgent) throws {
         try withWorkspace { root, _ in
             let workspace = try Workspace(root)
@@ -93,6 +94,7 @@ struct AgentTests {
                     #expect(args.contains("read-only") && args.contains("sandbox_workspace_write.network_access=false"))
                     #expect(args.contains(#"web_search="disabled""#))
                 case .agy, .opencode: #expect(args.contains("plan"))
+                default: Issue.record("应为本机 Agent")
                 }
             }
             switch agent {
@@ -103,9 +105,10 @@ struct AgentTests {
             case .codex: #expect(knowledge.contains("workspace-write") && knowledge.contains("sandbox_workspace_write.network_access=true"))
             case .agy: #expect(knowledge.contains("accept-edits"))
             case .opencode: #expect(knowledge.contains("build"))
+            default: Issue.record("应为本机 Agent")
             }
             #expect(throws: FacetError.self) {
-                try ProcessingRun().ask(agent, workspace: root, preset: records, prompt: "禁止直接调用", executable: workspace.file("fake-agent"))
+                try ProcessingRun().ask(.init(agent), workspace: root, preset: records, prompt: "禁止直接调用", executable: workspace.file("fake-agent"))
             }
         }
     }

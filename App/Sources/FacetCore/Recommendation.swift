@@ -12,12 +12,12 @@ extension Learning {
     }
 
     package static func recommend(_ index: Index, at: Date = .now, minutes: Int, day: String, wish: String?,
-                                  automatic: Bool, recent: [String], using run: ProcessingRun, agent: RecordAgent,
-                                  model: String, preset: AgentPreset, executable: URL?) throws -> Recommendation? {
+                                  automatic: Bool, recent: [String], using run: ProcessingRun, selection: AgentSelection,
+                                  preset: AgentPreset, executable: URL?) throws -> Recommendation? {
         let preview = try recommendationPreview(index, at: at, minutes: minutes, searchTracks: wish == nil)
         if automatic && preview.recommendedToday { return nil }
-        let reply = try preview.suggest(using: run, agent: agent, recent: recent, wish: wish, day: day,
-                                        model: model, preset: preset, executable: executable)
+        let reply = try preview.suggest(using: run, selection: selection, recent: recent, wish: wish, day: day,
+                                        preset: preset, executable: executable)
         let (accepted, skipped) = preview.selection(reply.picks, day: day, wish: wish)
         return Recommendation(picks: accepted, skipped: reply.skipped.count + skipped.count, day: day, wish: wish, automatic: automatic)
     }
@@ -159,8 +159,8 @@ extension Learning {
         return (text, recent.map(\.1))
     }
 
-    func suggest(using run: ProcessingRun, agent: RecordAgent, recent: [String], wish: String?,
-                 day: String, model: String = "", preset: AgentPreset? = nil,
+    func suggest(using run: ProcessingRun, selection: AgentSelection, recent: [String], wish: String?,
+                 day: String, preset: AgentPreset? = nil,
                  executable: URL? = nil) throws -> (picks: [Pick], skipped: [String]) {
         let workspace = index.workspace
         let history = plan.latest.values.sorted { $0.at > $1.at }
@@ -200,8 +200,8 @@ extension Learning {
         最终只返回 JSON，格式 {"picks":[{"id":"本地初选的原始 ID","reason":"推荐理由"},{"path":"库目录/相对路径.md","reason":"本次读什么"},{"id":"linked 中的知识点 ID","relatedTo":"前面已选条目或今日待办的原始 ID","reason":"为何需要一起学"}]}。
         \(day == self.day ? "照抄本地初选的 id 或 path 字段。关联项另列，只能从对应 linked 中选择，relatedTo 填关联来源的 id 或 path，不作多级展开。必须另读的关联论文可作为以后阅读的候选。" : "本次只选文章，只填 path，不返回今天的初选 ID 或关联。")每项 id 和 path 只填一个。理由限 200 字纯文本，省略重复的标题、路径与分钟数。同篇论文只选主笔记。不要把题库整份当作一道题。
         """
-        let reply = try run.ask(agent, workspace: workspace.root, preset: preset ?? workspace.preset("reading"),
-                                prompt: prompt, model: model, executable: executable).decode(Reply.self)
+        let reply = try run.ask(selection, workspace: workspace.root, preset: preset ?? workspace.preset("reading"),
+                                prompt: prompt, executable: executable).decode(Reply.self)
         var picks = [Pick]()
         var skipped = [String]()
         for item in reply.picks {

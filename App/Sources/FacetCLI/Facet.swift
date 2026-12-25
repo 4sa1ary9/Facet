@@ -117,13 +117,13 @@ struct Recall: ParsableCommand {
 struct ProcessRecords: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "process", abstract: "按计划时间逐条处理记录库中的到期投递。")
     @OptionGroup var root: WorkspaceOption
-    private static let agents = RecordAgent.allCases.map(\.rawValue).joined(separator: "、")
+    private static let agents = RecordAgent.local.map(\.rawValue).joined(separator: "、")
     @Option(help: "本机 Agent（\(ProcessRecords.agents)）") var agent = RecordAgent.claude.rawValue
     @Option(help: "模型 ID，留空使用 CLI 默认值") var model = ""
     @Flag(help: "仅列出待处理记录（含未到期），不实际执行") var list = false
 
     func run() throws {
-        guard let agent = RecordAgent(rawValue: agent) else {
+        guard let agent = RecordAgent(rawValue: agent), RecordAgent.local.contains(agent) else {
             throw ValidationError("无效的 --agent 值“\(self.agent)”，仅支持 \(Self.agents)。")
         }
         let run = ProcessingRun()
@@ -135,7 +135,7 @@ struct ProcessRecords: ParsableCommand {
             return source
         }
         defer { signals.forEach { $0.cancel() } }
-        let hints = try run.process(Workspace(root.url), agent: agent, model: model, list: list) { result in
+        let hints = try run.process(Workspace(root.url), selection: .init(agent, model: model), list: list) { result in
             try FileHandle.standardOutput.write(contentsOf: Data((try json(result) + "\n").utf8))
         }
         for hint in hints { try FileHandle.standardError.write(contentsOf: Data((hint + "\n").utf8)) }

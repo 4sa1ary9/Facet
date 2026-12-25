@@ -38,7 +38,7 @@ flowchart LR
 | 学习主线 | Tracks.swift 保存目标与调研结果，Learning 重放归属与进度 | TodayModel 排队调研，TrackSection 展示主线，StudyGroups 按主线归组 | TrackTests、WorkspaceTests |
 | Agent 推荐 | Recommendation.swift 从最新学习状态生成预览、检索主线方向、组装提示词、校验选文并写入候选。`Learning.recommend` 在后台取得结果，`Learning.save` 写入前重新核对 | TodayModel 决定何时推荐，处理取消、提示和额外推荐，CandidateSection 展示 | ReadingPlanTests、TrackTests、WorkspaceTests |
 | 划线与复习 | FacetCore/Highlights 保存摘录、匹配原文、重放排期并排列复习队列。FacetApp/Highlights 跟随 FloKit 的编辑事务，PDFHighlights 按页转换 PDFSelection | HighlightButton、HighlightSidebar、ReviewSession、LearningOverview | HighlightTests、WorkspaceTests |
-| 预设、进程与建议 | `AgentPreset` 读角色，RecordAgent 解释四家 CLI，AgentProcess 中的 `ProcessingRun` 持有进程和取消信号 | 投递与主动对话各持一个 ProcessingRun，复用进程实现，消费方校验结构化答复 | AgentTests、ProcessingTests、ReadingPlanTests 的 fake-agent |
+| 预设、进程与建议 | `AgentPreset` 读角色与工具权限，`RecordAgent`、`ResponsesAPI` 分别处理 CLI 和 API，`AgentTools` 执行函数工具，`ModelCatalog` 读取模型与思考强度 | 投递与主动对话各持一个 `ProcessingRun`，消费方校验结构化答复 | AgentTests、ProcessingTests、ReadingPlanTests 的 fake-agent，ResponsesTests 的 URLProtocol、AgentToolsTests、ModelCatalogTests |
 | 命令与工具 | FacetCLI 的 Facet.swift 定义命令、输出和工作区选项，MCPCommand 注册工具，Session 固定范围并串行刷新 | CLI 输出 JSON，process 逐行输出，MCP 文本携带 JSON | ToolTests、包内 facet |
 | 窗口与编辑器 | FacetApp 管窗口与命令，WorkspaceView 组合侧栏与编辑器，BrowserModel 管标签、分屏、导航、文档标题、未保存内容和刷新，WorkspaceDocument 保存每份文档的大纲缓存和阅读状态，ReadingOverlay 绘制进度与大纲，PaperView 管论文占位、PDFKit 分页与异步查找 | SidebarTree 按库枚举，LinkPicker 调用 LinkDestination.quickOpen 排序，双链补全保留 matchScore，WorkspaceWatcher 接收文件通知，写入交给 Workspace | WorkspaceTests、IndexTests、打包与本机交互 |
 | Agent 侧栏 | AgentView 展示示例、预设和回复，AgentComposer 处理组字、选区和发送，StudyPreview 复用 FloKit 渲染 Markdown | TodayModel 保存草稿与对话，回复按发起时的文档解析链接 | WorkspaceTests、输入法与滚动实测 |
@@ -59,7 +59,7 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 |---|---|
 | 工作区 | App 从 `FACET_WORKSPACE` 取根目录，CLI 从 `--workspace` 取值，默认路径由 Workspace 提供。workspace.json 管库、组合范围和队列映射，facet.yaml 管库内规则。清单错误中止当前加载，已发布的索引保留到下次成功刷新。 |
 | 范围与传输 | MCP 启动时要求 `--all` 和 `--scope` 二选一，全部范围包括接入的外部只读库，每次调用只接受工具已声明的字段。范围错误使用 FacetError，其他本地文件错误返回通用提示。CLI 把执行结果和诊断分到 stdout 与 stderr。 |
-| 进程与身份 | RecordAgent 从本机 PATH 等位置发现客户端，认证交给各 CLI，Facet 不保存凭据。只读和知识投递按操作组装命令，取消和超时终止进程组。失败不自动重试，已产出的记录优先恢复回写。 |
+| 进程与身份 | 本机 Agent 从 PATH 等位置查找，认证交给各 CLI。App 在 Application Support/Facet/api-keys.json 按服务商保存 API Key，文件以 0600 创建并原子替换。API 只向代码内固定的服务地址发送 Bearer 请求。取消或超时时停止请求或进程组。失败不自动重试，已产出的记录优先恢复回写。 |
 | 日志与提示 | 追加日志用于重建学习与决策状态，processing.json 记录投递进度。App 把文件错误、投递提示和对话消息分别交给相应视图。预设和 Clewline 队列名解析失败后可修正原文件再加载。 |
 | 桌面与构建 | ServiceManagement 管登录项，EventKit 管系统授权。打包脚本读取 `FACET_SIGN_IDENTITY`，`--install` 在临时目录签名验证，退出运行中的实例，替换 /Applications/Facet.app 并核验 facet:// 处理路径，失败回滚，依赖及编译语言版本见 Package.swift，SDK、测试宏和导入限制由 Scripts/swiftpm.sh 管理。 |
 
@@ -74,7 +74,7 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 | `.facet/log` 各设备追加日志 | 决策、阅读、评分、划线、暂存、建议、移动共用 `Workspace.appendLog` | WorkspaceLog 按需重放，Learning 持有本次阅读计划。设备快照可重建，手写计划独立保留。 |
 | `.facet/tracks.json` | TodayModel 按 ID 读改写，Workspace 原子保存 | Learning 每次刷新读取主线，调研队列与额外推荐标记只保留在内存。 |
 | 预设与建议 | 用户编辑 `.facet/presets`，应用只补缺失文件 | TodayModel 持有交互请求、待确认建议与会话。选文校验后直接保存候选，加入今日待办、保存自测题或写入系统提醒各有独立的用户操作。 |
-| 本机偏好和系统数据 | UserDefaults 记录外观、排版、划线样式与颜色、最近阅读、模型、会话 ID 和分钟预算。系统管理授权和日历 | 主题跟随 AppKit 外观。无日历权限时仍能浏览知识库。 |
+| 本机偏好和系统数据 | UserDefaults 记录外观、排版、划线样式与颜色、最近阅读、调用方式、服务商、各后端的模型与思考强度、模型列表与更新时间、会话 ID 和分钟预算。系统管理授权和日历 | 模型表单出现和切换后端时按小时刷新，失败保留缓存。API 自由对话存于 Application Support/Facet/sessions，保存时清理超过 30 天未更新的会话。主题跟随 AppKit 外观。无日历权限时仍能浏览知识库。 |
 | 可丢弃缓存 | GRDB WAL 按真实库根和相对路径索引 | 修改时间、大小和数据库行号决定复用。MCP Session 串行刷新固定范围，App 重新发现库。数据库不回写笔记。 |
 
 ## 决策记录
@@ -93,9 +93,9 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 12. **先选择，再用最新快照确认。** `TodayModel.updateStudy` 在用户操作前读取最新学习状态，读取失败就返回错误。尝试写入后重新加载，即使阅读快照生成失败也能显示已追加的日志。`WorkspaceDocument` 保存手动选中的任务、来源任务和阅读行。`Learning.scheduledTask` 依次按这三项匹配，都没有时取本页第一项。整篇确认独立匹配整页任务。`StudyTask.needsGrade` 标明知识点已学过、完成时要自评。确认材料或退回候选时核对原任务及其加入时间，避免操作已替换的任务。整页阅读与对应复习一起完成时只扣阅读分钟，题块按独立 ID 计时。
 13. **锁住进度文件所在目录。** 原子替换会改变文件描述符对应的对象。投递执行、重新处理、整理为笔记、人工核对与已有 .facet 的实际移动共用同一目录锁。空工作区的移动不会为取锁新建 .facet。稍后读使用文件原位追加和勾选，保留自身的文件锁。
 14. **区分执行结果和回写状态。** `DeliveryOutcome` 只表示产出链接或处理错误。回写本身失败时 `ProcessingResult.Status.check` 可同时带原链接和新错误。保留 processing.json 的可空字段和独立的 finished 标记。
-15. **传输层只收最终回复。** RecordAgent 收集各 CLI 的结果和会话，`AgentResponse.decode` 处理说明文字。Recommendation、RecordDelivery 和 StudyAdvice 分别解释各自的结构，不共用可选字段全集。
-16. **由操作决定写权限。** `ProcessingRun.ask` 没有写入参数。只有 records 预设与 knowledge 投递配对才能请求写操作。Claude 使用固定白名单，其他后端传各自的只读或写入模式。各家参数见 `RecordAgent.command`，未假设它们能提供相同的文件系统隔离。
-17. **一次调用只持有一个活跃进程组。** `AgentCommand` 构造器只对 RecordAgent 所在文件开放。启动和 PID 登记在同一把锁内完成。允许顺序续接，禁止重入覆盖，异常退出也要等待输入写入结束并回收子进程。
+15. **传输层只交付最终回复。** 本机 Agent 读取 CLI 结果和会话。API 在每轮 SSE 完整结束后解析，原样保留返回项，按顺序补齐工具结果。自由对话续接沿用原指令和工具，仅追加消息并更新思考强度。`AgentResponse.decode` 处理说明文字。Recommendation、RecordDelivery 和 StudyAdvice 分别解释各自的结构。
+16. **由操作决定写权限。** `ProcessingRun.ask` 没有写入参数。只有 records 预设与 knowledge 投递配对才能请求写操作。Claude 与 API 共用工具名单，API 执行时再次检查权限和路径，raw 只允许新建和更新 README.md。其他 CLI 传各自的只读或写入模式，未假设它们提供相同的文件系统隔离。
+17. **每个 ProcessingRun 同时只允许一次调用。** 同一把锁管理调用时限、进程组和当前网络请求。每次调用共用 20 分钟，API 最多 50 轮，defuddle 和模型目录命令各限 60 秒。进程异常退出也要等待输入写入结束并回收子进程。
 18. **在传输边界验证协议。** CLI 测试以只读 fixture 和库外缓存启动与实际命令相同的服务器。SDK 内存传输只替换 stdio。Core 测试不依赖 MCP、ArgumentParser 或可执行目标。
 19. **查询规则属于 Core。** `QueryLimits` 管理条数与页长，`Index.list` 用枚举穷举列表类别，接口仍接收字符串。可执行程序只翻译为选项和 MCP schema。`FACET_WORKSPACE` 仍只影响 App，CLI 使用显式参数。
 20. **声明工具时绑定具体查询。** `MCPCommand.makeServer` 在固定范围内注册，字段表同时决定可接受的参数名，Decodable 输入类型约束必填项和类型。转换错误与索引读取错误分开处理，避免对外返回本地文件错误细节。
@@ -119,3 +119,4 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 38. **同一套专注复习界面分别展示知识点和划线。** 划线卡片从日志生成，`Highlight.gap` 还原摘录与前后文之间的换行，句中的划线才能随正文排列。每日名额按当天评分过的不同划线扣减，学习概览按天合并完成记录。
 39. **PDF 划线按文件和页内 UTF-16 偏移定位。** 来源论文用于归组和打开文档。各视图用 `highlightedSelections` 显示高亮，`ReadingPDFView` 按页绘制下划线，范围、样式或颜色变化时刷新。PDFKit 在后台线程分块绘制，下划线数据加锁共用，绘制方法不能限定在主线程。查找使用 `currentSelection`，不创建 PDF 注释。
 40. **只在推荐时检索方向。** 调研使用独立的只读 ProcessingRun。推荐请求在后台逐词检索，用发起时的方向 key 绑定主线 UUID 和方向名，落库前复核主线是否仍在进行。进度复用移动和撤销后的日志顺序。
+41. **API 与本机 Agent 在 `ProcessingRun.invoke` 分流。** App 将调用方式、预设和偏好解析为 `AgentSelection`，API 模式忽略预设的 Agent。命令行和预设头部只接受本机 Agent。上层共用提示词、答复解码和结果校验，思考强度不参与会话标识。

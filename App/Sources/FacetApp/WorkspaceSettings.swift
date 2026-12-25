@@ -85,13 +85,12 @@ struct StudySettings: View {
 }
 
 struct AgentSettings: View {
-    let model: TodayModel
+    @Bindable var model: TodayModel
 
     var body: some View {
-        SettingsGroup("模型选择") {
-            LabeledContent("默认 Agent") { AgentChoice(model: model, preset: model.preset) }
-            Text("跟随预设时，各任务使用自己的 Agent。指定模型 ID 后，所有使用该 Agent 的预设都会生效。")
-                .interfaceFont(.callout).foregroundStyle(.secondary)
+        SettingsGroup(nil) {
+            AgentForm(model: model, preset: model.preset, preferences: $model.agentPreferences, settings: true)
+                .disabled(model.busy)
         }
     }
 }
@@ -109,7 +108,7 @@ struct PresetSettings: View {
             }
             if let reloadMessage { Text(reloadMessage).interfaceFont(.callout).textSelection(.enabled) }
             ForEach(model.presets) { preset in
-                let (agent, name) = model.agentPreferences.choice(preset)
+                let choice = model.agentPreferences.choice(preset)
                 DisclosureGroup {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(preset.output == .records ? "可按投递规则写入" : "只读")
@@ -122,7 +121,7 @@ struct PresetSettings: View {
                     HStack {
                         Label(preset.name, systemImage: preset.icon)
                         Spacer()
-                        Text(agent.name + " · " + (name.isEmpty ? "默认模型" : name))
+                        Text(choice.summary)
                             .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                     }
                 }
@@ -140,8 +139,8 @@ struct DeliverySettings: View {
         SettingsGroup("Clewline") {
             Toggle(Copy.automatic, isOn: $automatic).onChange(of: automatic) { model.tick() }
             Text(Copy.automaticNote).interfaceFont(.callout).foregroundStyle(.secondary)
-            let (agent, name) = model.agentPreferences.choice(model.recordsPreset)
-            LabeledContent("处理投递") { Text(agent.name + " · " + (name.isEmpty ? "默认模型" : name)) }
+            let choice = model.agentPreferences.choice(model.recordsPreset)
+            LabeledContent("处理投递") { Text(choice.summary) }
             HStack {
                 Text("待处理 \(model.inbox.pending.count) · 处理失败 \(model.inbox.failed.count) · 需要核对 \(model.inbox.check.count)")
                 Spacer()

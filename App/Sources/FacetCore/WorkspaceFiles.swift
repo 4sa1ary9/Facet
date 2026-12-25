@@ -31,7 +31,7 @@ extension URL {
     }
 
     // 末级尚不存在时 resolvingSymlinksInPath 可能原样返回，必须逐级检查。
-    fileprivate func checkedFile(_ path: String) throws -> URL {
+    func checkedFile(_ path: String) throws -> URL {
         guard !path.hasPrefix("/"), !path.contains("\0"),
               matchesResolvedPath else { throw FacetError.denied }
         var url = self

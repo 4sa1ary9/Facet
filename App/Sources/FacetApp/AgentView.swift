@@ -8,37 +8,20 @@ struct AgentChoice: View {
     @State private var draft = AgentPreferences()
 
     var body: some View {
-        let (current, name) = model.agentPreferences.choice(preset)
+        let preferences = model.agentPreferences
         Button {
-            draft = model.agentPreferences
+            draft = preferences
             editing = true
         } label: {
-            Label(model.agentPreferences.agent?.name ?? "跟随预设", systemImage: "slider.horizontal.3")
+            Label(preferences.useAPI ? preferences.provider.name : preferences.agent?.name ?? "跟随预设", systemImage: "slider.horizontal.3")
         }
         .disabled(model.busy)
-        .help("选择 Agent 与模型 · " + current.name + (name.isEmpty ? " 默认模型" : " · " + name))
+        .help("选择 Agent 与模型 · " + preferences.choice(preset).summary)
         .popover(isPresented: $editing) {
-            let (backend, presetModel) = AgentPreferences(agent: draft.agent).choice(preset)
-            let changes = AgentPreferences(agent: draft.agent, models: draft.models.mapValues {
-                $0.trimmingCharacters(in: .whitespacesAndNewlines)
-            })
             VStack(alignment: .leading, spacing: 12) {
                 Text("Agent 与模型").interfaceFont(.headline)
-                LabeledContent("Agent") {
-                    Picker("Agent", selection: $draft.agent) {
-                        Text("跟随预设").tag(RecordAgent?.none)
-                        ForEach(RecordAgent.allCases, id: \.self) { Text($0.name).tag(Optional($0)) }
-                    }.labelsHidden()
-                }
-                LabeledContent("模型 ID") {
-                    TextField(presetModel.isEmpty ? "默认模型" : presetModel, text: Binding(
-                        get: { draft.models[backend.rawValue] ?? "" },
-                        set: { draft.models[backend.rawValue] = $0.isEmpty ? nil : $0 }
-                    )).textFieldStyle(.roundedBorder)
-                }
-                Text("模型 ID 对所有使用 \(backend.name) 的预设生效。留空使用预设或 CLI 默认值。")
-                    .interfaceFont(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if changes.choice(preset) != model.agentPreferences.choice(preset) {
+                AgentForm(model: model, preset: preset, preferences: $draft)
+                if draft.changesChat(from: preferences, preset: preset) {
                     if model.hasChatProposal {
                         Text("应用后将开始新对话，并清除本次对话中未确认的建议。").foregroundStyle(.secondary)
                     } else if model.pending != nil || model.quickReply != nil {
@@ -48,17 +31,15 @@ struct AgentChoice: View {
                     }
                 }
                 HStack {
-                    Button("恢复默认模型") { draft.models[backend.rawValue] = nil }
-                        .disabled(draft.models[backend.rawValue, default: ""].isEmpty)
                     Spacer()
                     Button("取消") { editing = false }.keyboardShortcut(.cancelAction)
                     Button("应用") {
-                        model.agentPreferences = changes
+                        model.apply(draft)
                         editing = false
                     }.keyboardShortcut(.defaultAction)
-                        .disabled(model.busy || changes == model.agentPreferences)
+                        .disabled(model.busy || draft == preferences)
                 }
-            }.labeledContentStyle(PreferenceRow()).frame(width: 320).padding(16)
+            }.labeledContentStyle(PreferenceRow()).frame(width: 340).padding(16)
         }
     }
 }

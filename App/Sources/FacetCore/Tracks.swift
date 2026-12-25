@@ -68,8 +68,8 @@ extension Workspace {
         try encoder.encode(tracks).write(to: url, options: .atomic)
     }
 
-    package func research(_ track: Track, study: Learning, using run: ProcessingRun, agent: RecordAgent,
-                          model: String = "", executable: URL? = nil) throws -> Track {
+    package func research(_ track: Track, study: Learning, using run: ProcessingRun, selection: AgentSelection,
+                          executable: URL? = nil) throws -> Track {
         let role = try preset("track")
         guard role.output == .track else { throw FacetError("请检查预设 track.md 的输出类型。") }
         let roots = writableLibraries.map { "\($0.folder)（\($0.library.studyArea.rawValue)）" }
@@ -91,7 +91,7 @@ extension Workspace {
         只返回 JSON：{"title":"主线短名","summary":"调研结论","topics":[{"title":"方向名","detail":"学到什么程度、依据是什么","keywords":["检索词"],"gap":"本地缺什么资料，没有则省略"}],"sources":[{"title":"网页标题","url":"https://…"}]}
         title 限 16 字，summary 限 300 字，方向名限 20 字，detail 和 gap 各限 120 字。keywords 给 2–5 个，用来在本地全文检索，写笔记里真正会出现的词。sources 只列实际打开过的网页，最多 8 个。文字用纯文本，不写路径。
         """
-        let response = try run.ask(agent, workspace: root, preset: role, prompt: prompt, model: model, executable: executable)
+        let response = try run.ask(selection, workspace: root, preset: role, prompt: prompt, executable: executable)
         return try track.researched(with: response)
     }
 }

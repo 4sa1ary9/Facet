@@ -26,26 +26,26 @@ enum NoteTheme: String, CaseIterable {
         }
     }
 
-    // 将各主题的编辑器和语法色映射到 FloKit 的 Markdown 与代码高亮角色。
+    // 将各主题的编辑器和语法色映射到 FloKit 的 Markdown 与代码高亮角色。链接统一用界面的强调色。
     var palette: NotePalette {
         switch self {
         case .oneLight:
-            NotePalette(self, background: "#FAFAFA", foreground: "#383A42", heading: "#B52B3A", link: "#146AC6",
+            NotePalette(self, background: "#FAFAFA", foreground: "#383A42", heading: "#B52B3A",
                         keyword: "#A626A4", string: "#397A17", number: "#885D00", function: "#146AC6", type: "#885D00")
         case .oneDark:
-            NotePalette(self, background: "#282C34", foreground: "#ABB2BF", heading: "#E06C75", link: "#61AFEF",
+            NotePalette(self, background: "#282C34", foreground: "#ABB2BF", heading: "#E06C75",
                         keyword: "#C678DD", string: "#98C379", number: "#D19A66", function: "#61AFEF", type: "#E5C07B")
         case .githubLight:
-            NotePalette(self, background: "#FFFFFF", foreground: "#1F2328", heading: "#0550AE", link: "#0969DA",
+            NotePalette(self, background: "#FFFFFF", foreground: "#1F2328", heading: "#0550AE",
                         keyword: "#CF222E", string: "#0A3069", number: "#0550AE", function: "#6639BA", type: "#953800")
         case .githubDark:
-            NotePalette(self, background: "#0D1117", foreground: "#F0F6FC", heading: "#79C0FF", link: "#4493F8",
+            NotePalette(self, background: "#0D1117", foreground: "#F0F6FC", heading: "#79C0FF",
                         keyword: "#FF7B72", string: "#A5D6FF", number: "#79C0FF", function: "#D2A8FF", type: "#FFA657")
         case .latte:
-            NotePalette(self, background: "#EFF1F5", foreground: "#4C4F69", heading: "#8839EF", link: "#1759CE",
+            NotePalette(self, background: "#EFF1F5", foreground: "#4C4F69", heading: "#8839EF",
                         keyword: "#8035DE", string: "#306F1C", number: "#AA4008", function: "#1759CE", type: "#8B5508")
         case .mocha:
-            NotePalette(self, background: "#1E1E2E", foreground: "#CDD6F4", heading: "#CBA6F7", link: "#89B4FA",
+            NotePalette(self, background: "#1E1E2E", foreground: "#CDD6F4", heading: "#CBA6F7",
                         keyword: "#CBA6F7", string: "#A6E3A1", number: "#FAB387", function: "#89B4FA", type: "#F9E2AF")
         }
     }
@@ -60,9 +60,10 @@ struct NotePalette {
     var heading: Color { Color(nsColor: colors.headingColor.nsColor) }
     var link: Color { Color(nsColor: colors.accent.nsColor) }
 
-    init(_ theme: NoteTheme, background: String, foreground: String, heading: String, link: String,
+    init(_ theme: NoteTheme, background: String, foreground: String, heading: String,
          keyword: String, string: String, number: String, function: String, type: String) {
-        let base = ThemePrimaries(accent: link, background: background, foreground: foreground,
+        let base = ThemePrimaries(accent: theme.isDark ? Color.accentHex.dark : Color.accentHex.light,
+                                  background: background, foreground: foreground,
                                   headingColor: heading, translucent: 0, contrast: 25)
         colors = ThemeTokens(primaries: base, mode: theme.isDark ? .dark : .light)
         syntax = [

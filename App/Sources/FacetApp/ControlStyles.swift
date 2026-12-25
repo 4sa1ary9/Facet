@@ -1,13 +1,15 @@
 import SwiftUI
 
-// 图标和操作用墨灰，进度、开关和新内容用低饱和的灰蓝。笔记里的链接仍用主题自己的颜色。
+// 图标和操作用墨灰，进度、开关、新内容和笔记链接用低饱和的灰蓝。
 extension ShapeStyle where Self == Color {
     static var ink: Color { Color(light: "#4A4D54", dark: "#B9BDC6") }
-    static var accent: Color { Color(light: "#4F758E", dark: "#86A8BE") }
+    static var accent: Color { Color(light: Color.accentHex.light, dark: Color.accentHex.dark) }
 }
 
-private extension Color {
-    init(light: String, dark: String) {
+extension Color {
+    static let accentHex = (light: "#4B7089", dark: "#7FAECB")
+
+    fileprivate init(light: String, dark: String) {
         self.init(nsColor: NSColor(name: nil) {
             NSColor(hex: $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light)
         })

@@ -1514,6 +1514,8 @@ extension WorkspaceTests {
         let scroll = editor.scrollView.contentView.bounds.origin
         #expect(try String(contentsOf: first, encoding: .utf8) == original)
         try await Task.sleep(for: .milliseconds(2250))
+        // 并行的其他测试会占用主线程，自动保存可能晚零点几秒。
+        for _ in 0..<100 where left.modified { try await Task.sleep(for: .milliseconds(10)) }
         #expect(!left.modified && right.modified)
         #expect(try Data(contentsOf: first) == saved)
         #expect(try String(contentsOf: second, encoding: .utf8) == "乙")

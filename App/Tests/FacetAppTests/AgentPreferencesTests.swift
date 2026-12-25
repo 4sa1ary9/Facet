@@ -48,6 +48,17 @@ struct AgentPreferencesTests {
         #expect(model.agentPreferences.choice(model.preset).agent == .codex)
     }
 
+    @Test func sourceKeepsOneSelection() {
+        var preferences = AgentPreferences(agent: .codex)
+        #expect(preferences.source == .codex)
+        preferences.source = .deepseek
+        #expect(preferences.useAPI && preferences.source == .deepseek && preferences.choice(nil).agent == .deepseek)
+        preferences.source = .opencode
+        #expect(!preferences.useAPI && preferences.choice(nil).agent == .opencode)
+        preferences.source = nil
+        #expect(preferences.source == nil && preferences.choice(nil).agent == .claude)
+    }
+
     @Test func newEndpointAndLateCatalog() async throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))

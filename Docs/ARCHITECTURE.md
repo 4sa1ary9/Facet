@@ -119,4 +119,4 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 38. **同一套专注复习界面分别展示知识点和划线。** 划线卡片从日志生成，`Highlight.gap` 还原摘录与前后文之间的换行，句中的划线才能随正文排列。每日名额按当天评分过的不同划线扣减，学习概览按天合并完成记录。
 39. **PDF 划线按文件和页内 UTF-16 偏移定位。** 来源论文用于归组和打开文档。各视图用 `highlightedSelections` 显示高亮，`ReadingPDFView` 按页绘制下划线，范围、样式或颜色变化时刷新。PDFKit 在后台线程分块绘制，下划线数据加锁共用，绘制方法不能限定在主线程。查找使用 `currentSelection`，不创建 PDF 注释。
 40. **只在推荐时检索方向。** 调研使用独立的只读 ProcessingRun。推荐请求在后台逐词检索，用发起时的方向 key 绑定主线 UUID 和方向名，落库前复核主线是否仍在进行。进度复用移动和撤销后的日志顺序。
-41. **API 与本机 Agent 在 `ProcessingRun.invoke` 分流。** App 将调用方式、预设和偏好解析为含最终地址的 `AgentSelection`，API 模式忽略预设的 Agent。OpenRouter 用 `models/user` 验证 Key，其余用 `models`。预设取可用模型和 models.dev 中支持工具与文本输出的未弃用模型的交集，自定义服务沿用接口的全部模型及顺序。命令行和预设头部只接受本机 Agent。上层共用提示词、答复解码和结果校验，思考强度不参与会话标识。
+41. **API 与本机 Agent 在 `ProcessingRun.invoke` 分流。** App 将调用方式、预设和偏好解析为含最终地址的 `AgentSelection`，API 模式忽略预设的 Agent。界面上 `AgentForm` 只选来源（`AgentPreferences.source`）、模型和思考强度，`ProviderAccess` 只在设置里管理 Key 与地址。OpenRouter 用 `models/user` 验证 Key，其余用 `models`。预设取可用模型和 models.dev 中支持工具与文本输出的未弃用模型的交集，自定义服务沿用接口的全部模型及顺序。命令行和预设头部只接受本机 Agent。上层共用提示词、答复解码和结果校验，思考强度不参与会话标识。

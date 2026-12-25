@@ -36,6 +36,20 @@ struct AgentPreferences: Equatable {
     var efforts = [String: String]()
     fileprivate var keys = [String: String]()
 
+    // 界面只选一个来源，nil 表示跟随预设。
+    var source: RecordAgent? {
+        get { useAPI ? provider : agent }
+        set {
+            if let newValue, RecordAgent.api.contains(newValue) {
+                provider = newValue
+                useAPI = true
+            } else {
+                agent = newValue
+                useAPI = false
+            }
+        }
+    }
+
     func choice(_ preset: AgentPreset?) -> AgentSelection {
         let backend = useAPI ? provider : agent ?? preset?.agent ?? .claude
         let model = models[backend.rawValue] ?? ""
@@ -68,9 +82,10 @@ final class TodayModel {
     let root: URL
     private let defaults: UserDefaults
     private let slotsURL: URL
-    private let keysURL: URL
+    let keysURL: URL
     private(set) var keyError: String?
     var showAgentSettings = false
+    private(set) var installed: Set<RecordAgent>?
     private var catalogs = [RecordAgent: CachedModels]()
     private(set) var catalogRequests = [RecordAgent: UUID]()
     private(set) var catalogErrors = [RecordAgent: String]()
@@ -151,6 +166,14 @@ final class TodayModel {
 
     func connection(for agent: RecordAgent) -> AgentSelection {
         AgentSelection(agent, key: agentPreferences.keys[agent.rawValue] ?? "", baseURL: agentPreferences.apiBaseURL)
+    }
+
+    func connected(_ agent: RecordAgent) -> Bool {
+        RecordAgent.local.contains(agent) ? installed?.contains(agent) != false : connection(for: agent).missingAPI == nil
+    }
+
+    func findAgents() async {
+        installed = await Task.detached(priority: .utility) { Set(RecordAgent.local.filter { $0.executable != nil }) }.value
     }
 
     func refreshModels(_ agent: RecordAgent, force: Bool = false,

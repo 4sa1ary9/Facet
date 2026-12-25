@@ -6,6 +6,7 @@ struct AgentChoice: View {
     let preset: AgentPreset?
     @State private var editing = false
     @State private var draft = AgentPreferences()
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         let preferences = model.agentPreferences
@@ -13,7 +14,7 @@ struct AgentChoice: View {
             draft = preferences
             editing = true
         } label: {
-            Label(preferences.useAPI ? preferences.provider.name : preferences.agent?.name ?? "跟随预设", systemImage: "slider.horizontal.3")
+            Label(preferences.source?.title ?? "跟随预设", systemImage: "slider.horizontal.3")
         }
         .disabled(model.busy)
         .help("选择 Agent 与模型 · " + preferences.choice(preset).summary)
@@ -31,6 +32,11 @@ struct AgentChoice: View {
                     }
                 }
                 HStack {
+                    Button("管理接入…") {
+                        editing = false
+                        model.showAgentSettings = true
+                        openSettings()
+                    }.buttonStyle(.quiet)
                     Spacer()
                     Button("取消") { editing = false }.keyboardShortcut(.cancelAction)
                     Button("应用") {

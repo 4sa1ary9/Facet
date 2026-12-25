@@ -7,8 +7,10 @@ extension AgentSelection {
     }
 }
 
-private extension RecordAgent {
-    var keyPage: URL? {
+extension RecordAgent {
+    var title: String { Self.api.contains(self) ? name + " API" : name }
+
+    fileprivate var keyPage: URL? {
         switch self {
         case .openai: URL(string: "https://platform.openai.com/api-keys")
         case .deepseek: URL(string: "https://platform.deepseek.com/api_keys")
@@ -19,42 +21,26 @@ private extension RecordAgent {
     }
 }
 
+// 只在已接入的来源中选择，接入在设置里管理。
 struct AgentForm: View {
     let model: TodayModel
     let preset: AgentPreset?
     @Binding var preferences: AgentPreferences
-    var settings = false
     fileprivate static let width = 260.0
-    @Environment(\.openSettings) private var openSettings
-    @State private var address: String?
 
     var body: some View {
         let choice = preferences.choice(preset)
         let agent = choice.agent
-        let connection = model.connection(for: agent)
         let options = model.options(for: agent) ?? []
         let efforts = options.first { $0.id == choice.model }?.efforts ?? []
-        let disabled = preferences.useAPI && connection.missingAPI != nil
-        LabeledContent("调用方式") {
-            OptionSegments("调用方式", selection: $preferences.useAPI, options: [(false, "本机 Agent"), (true, "API")])
+        let disabled = preferences.useAPI && !model.connected(agent)
+        let sources = RecordAgent.allCases.filter { $0 == preferences.source || model.connected($0) }
+        LabeledContent("来源") {
+            OptionPicker("来源", selection: $preferences.source, options: [(nil, "跟随预设")] + sources.map { ($0, $0.title) })
                 .frame(maxWidth: Self.width)
         }
+        .task { await model.findAgents() }
         .task(id: agent) { await model.refreshModels(agent) }
-        if preferences.useAPI {
-            LabeledContent("服务商") {
-                OptionPicker("服务商", selection: $preferences.provider, options: RecordAgent.api.map { ($0, $0.name) })
-                    .frame(maxWidth: Self.width)
-            }
-            if settings {
-                KeyField(model: model, connection: connection, address: $address).id(agent)
-            }
-        } else {
-            LabeledContent("Agent") {
-                OptionPicker("Agent", selection: $preferences.agent,
-                             options: [(nil, "跟随预设")] + RecordAgent.local.map { ($0, $0.name) })
-                    .frame(maxWidth: Self.width)
-            }
-        }
         LabeledContent("模型") {
             modelPicker(choice, options: options).frame(maxWidth: Self.width).disabled(disabled)
         }
@@ -66,52 +52,15 @@ struct AgentForm: View {
             ), options: [("", "默认")] + (saved + efforts).map { ($0, $0.capitalized) })
             .frame(maxWidth: Self.width).disabled(disabled || (efforts.isEmpty && choice.effort.isEmpty))
         }
-        if preferences.useAPI {
-            HStack { status(connection, count: model.options(for: agent)?.count) }
-                .interfaceFont(.callout).foregroundStyle(.secondary).lineLimit(1).frame(minHeight: 20)
-        } else {
-            if let message = model.catalogErrors[agent] {
-                Text(message).interfaceFont(.callout).foregroundStyle(.secondary)
-            }
-            Text("模型选择对所有使用 \(agent.name) 的预设生效。默认模型沿用预设或 Agent 默认值。")
-                .interfaceFont(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
+        Text(note(agent)).interfaceFont(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 
-    private var settingsButton: some View {
-        Button("打开设置…") {
-            model.showAgentSettings = true
-            openSettings()
-        }.buttonStyle(.quiet)
-    }
-
-    @ViewBuilder private func status(_ connection: AgentSelection, count: Int?) -> some View {
-        let agent = connection.agent
-        if agent == .custom, let address {
-            if AgentSelection.customURL(address) == nil {
-                Text("请输入有效的 HTTPS 地址，本机可用 HTTP。")
-            } else if !connection.key.isEmpty {
-                Text("保存后将向新地址发送已保存的 API Key。")
-            } else {
-                Text("保存接口地址后自动读取模型。")
-            }
-        } else if settings, let message = model.keyError {
-            Text(message)
-        } else if connection.baseURL == nil {
-            Text("填写兼容 OpenAI Responses 的接口地址。")
-            if !settings { settingsButton }
-        } else if connection.needsKey {
-            Text("填写 API Key 后自动读取可用模型。")
-            if !settings { settingsButton }
-            else if let page = agent.keyPage { Link("获取 API Key", destination: page) }
-        } else if let message = model.catalogErrors[agent] {
-            Text(message).help(message)
-            Button("重试") { Task { await model.refreshModels(agent, force: true) } }.buttonStyle(.quiet)
-        } else if let count, model.catalogRequests[agent] == nil {
-            Text("已连接，\(count) 个模型可用。")
-        } else {
-            Text("正在验证并读取模型…")
-        }
+    private func note(_ agent: RecordAgent) -> String {
+        if !model.connected(agent) { return "\(agent.title) 尚未接入。" }
+        if let message = model.catalogErrors[agent] { return message }
+        if model.options(for: agent) == nil { return "正在读取模型…" }
+        return preferences.useAPI ? "所有预设都使用 \(agent.title)。"
+            : "模型选择对所有使用 \(agent.name) 的预设生效。默认模型沿用预设或 Agent 默认值。"
     }
 
     private func modelPicker(_ choice: AgentSelection, options: [ModelOption]) -> some View {
@@ -131,6 +80,53 @@ struct AgentForm: View {
                 Text(verbatim: id).interfaceFont(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
         }.help(choice.summary)
+    }
+}
+
+struct ProviderAccess: View {
+    let model: TodayModel
+    let agent: RecordAgent
+    @State private var address: String?
+
+    var body: some View {
+        let connection = model.connection(for: agent)
+        let message = model.catalogErrors[agent]
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 12) {
+                KeyField(model: model, connection: connection, address: $address)
+                HStack {
+                    if let hint = hint(connection) { Text(hint) }
+                    if connection.needsKey, let page = agent.keyPage { Link("获取 API Key", destination: page) }
+                    if message != nil {
+                        Button("重试") { Task { await model.refreshModels(agent, force: true) } }.buttonStyle(.quiet)
+                    }
+                }.interfaceFont(.callout).foregroundStyle(.secondary)
+            }.padding(.top, 10).padding(.leading, 11)
+        } label: {
+            HStack {
+                Text(agent.name)
+                Spacer()
+                Text(status(connection)).foregroundStyle(.secondary).lineLimit(1).help(message ?? "")
+            }
+        }
+        .task { await model.refreshModels(agent) }
+    }
+
+    private func status(_ connection: AgentSelection) -> String {
+        if connection.missingAPI != nil { return "未接入" }
+        if let message = model.catalogErrors[agent] { return message }
+        if model.catalogRequests[agent] == nil, let count = model.options(for: agent)?.count { return "已接入 · \(count) 个模型" }
+        return "正在验证…"
+    }
+
+    private func hint(_ connection: AgentSelection) -> String? {
+        if let address {
+            if AgentSelection.customURL(address) == nil { return "请输入有效的 HTTPS 地址，本机可用 HTTP。" }
+            return connection.key.isEmpty ? "保存接口地址后自动读取模型。" : "保存后将向新地址发送已保存的 API Key。"
+        }
+        if let message = model.keyError { return message }
+        if connection.baseURL == nil { return "填写兼容 OpenAI Responses 的接口地址。" }
+        return connection.needsKey ? "填写 API Key 后自动读取可用模型。" : nil
     }
 }
 

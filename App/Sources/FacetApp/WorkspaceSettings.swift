@@ -86,10 +86,23 @@ struct AgentSettings: View {
     @Bindable var model: TodayModel
 
     var body: some View {
-        SettingsGroup(nil) {
-            AgentForm(model: model, preset: model.preset, preferences: $model.agentPreferences, settings: true)
-                .disabled(model.busy)
+        SettingsGroup("使用") {
+            AgentForm(model: model, preset: model.preset, preferences: $model.agentPreferences)
+        }.disabled(model.busy)
+        SettingsGroup("本机 Agent") {
+            ForEach(RecordAgent.local, id: \.self) { agent in
+                LabeledContent(agent.name) {
+                    Text(model.installed.map { $0.contains(agent) ? "已安装" : "未找到" } ?? "正在查找…").foregroundStyle(.secondary)
+                }
+            }
+            Text("登录和额度由各自的命令行工具管理。").interfaceFont(.callout).foregroundStyle(.secondary)
         }
+        SettingsGroup("API 服务商") {
+            ForEach(RecordAgent.api, id: \.self) { ProviderAccess(model: model, agent: $0) }
+            if FileManager.default.fileExists(atPath: model.keysURL.path) {
+                FileLocation(label: "API Key 存放位置", url: model.keysURL)
+            }
+        }.disabled(model.busy)
     }
 }
 

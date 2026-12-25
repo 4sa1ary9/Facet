@@ -27,7 +27,7 @@ private enum SettingsPage: String, CaseIterable {
         case .workspace: (.notes, "externaldrive", "工作区清单、刷新索引和检查链接", "路径 目录 配置 断链 workspace.json")
         case .library: (.notes, "folder", "查看各库的文件位置和配置文件", "路径 清单 facet.yaml")
         case .study: (.learning, "clock", "时间预算、学习记录和推荐范围", "每天 分钟 知识点 课题 个人积累 复习")
-        case .agent: (.learning, "bubble.left.and.bubble.right", "调用方式、模型和思考强度", "本机 Agent Claude Code Codex Antigravity OpenCode API Key 服务商 OpenAI DeepSeek 阿里云百炼 OpenRouter 自定义 接口地址 思考强度")
+        case .agent: (.learning, "bubble.left.and.bubble.right", "选择来源和模型，管理本机 Agent 与 API 的接入", "接入 选择 调用方式 本机 Agent Claude Code Codex Antigravity OpenCode API Key 服务商 OpenAI DeepSeek 阿里云百炼 OpenRouter 自定义 接口地址 思考强度")
         case .presets: (.learning, "list.bullet.rectangle", "查看任务的权限、工具和提示词", "模型 范围 只读 重新加载")
         case .delivery: (.services, "tray.and.arrow.down", "自动处理到期投递、队列和处理状态", "投递与处理 记录库 稍后读 记忆 Agent 模型")
         case .permissions: (.services, "hand.raised", "日历和提醒事项的访问权限", "系统集成 控制台 日程 授权")

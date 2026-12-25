@@ -31,7 +31,7 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
         }
     }
 
-    var executable: URL? { Self.local.contains(self) ? Self.executable(named: rawValue) : nil }
+    package var executable: URL? { Self.local.contains(self) ? Self.executable(named: rawValue) : nil }
 
     static func executable(named name: String) -> URL? {
         let env = ProcessInfo.processInfo.environment

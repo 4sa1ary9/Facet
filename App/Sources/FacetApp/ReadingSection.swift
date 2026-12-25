@@ -83,8 +83,8 @@ struct ReadingSection: View {
             }
             if !tasks.isEmpty || marks > 0, let study = model.learning {
                 let rows = VStack(alignment: .leading, spacing: 10) {
-                    StudyGroups(items: tasks, study: study, browser: browser, dividerInset: 0) {
-                        StudyRow(task: $0, model: model, browser: browser)
+                    StudyGroups(items: tasks, study: study, browser: browser, dividerInset: 0) { task, _ in
+                        StudyRow(task: task, model: model, browser: browser)
                     }
                     if marks > 0 { StudyGroupCard { highlightRow(marks, minutes: markMinutes) } }
                 }

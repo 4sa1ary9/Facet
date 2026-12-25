@@ -92,14 +92,15 @@ struct StudyGroups<Row: View>: View {
     let browser: BrowserModel
     var dividerInset: CGFloat = 30
     var addAll: (([StudyTask]) -> Void)?
-    @ViewBuilder let row: (StudyTask) -> Row
+    // 第二个参数是行内要写的领域标签，组名已写明时为空。
+    @ViewBuilder let row: (StudyTask, StudyTag?) -> Row
 
     private var groups: [[StudyTask]] {
         var groups = [(name: String, items: [StudyTask])]()
         for item in items {
             let peers = Set((study.relatedTasks[item.id] ?? []).map(\.id))
             let track = study.placement(of: item)?.track
-            let name = track?.uuidString ?? StudyTag(path: item.path, point: item.point, browser: browser).name
+            let name = track?.uuidString ?? tag(item).name
             if let i = groups.firstIndex(where: { group in
                 track == nil && group.items.contains { peers.contains($0.id) && study.placement(of: $0) == nil }
             })
@@ -113,40 +114,57 @@ struct StudyGroups<Row: View>: View {
 
     var body: some View {
         ForEach(groups, id: \.first?.id) { group in
+            let id = group.first.flatMap { study.placement(of: $0)?.track }
+            let title = study.tracks.first { $0.id == id }.map {
+                Text(verbatim: $0.title).interfaceFont(.callout).foregroundStyle(.secondary)
+            }
             StudyGroupCard {
                 if let addAll, group.count > 1 {
-                    HStack(spacing: 9) {
+                    // 没有主线时用领域标签作组名。
+                    let name = title == nil ? tag(group[0]) : nil
+                    HStack(alignment: .firstTextBaseline, spacing: 9) {
                         addButton(group, action: addAll)
-                        Divider().padding(.vertical, 7)
-                        VStack(alignment: .leading, spacing: 4) { rows(group) }
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                                title
+                                name
+                                Spacer(minLength: 0)
+                                Text("共 \(group.reduce(0) { $0 + study.manualMinutes(for: $1) }) 分钟")
+                                    .monospacedDigit().interfaceFont(.callout).foregroundStyle(.secondary).fixedSize()
+                                // 占住行内菜单的宽度，与各行时长对齐。
+                                Image(systemName: "ellipsis.circle").hidden()
+                            }
+                            rows(group, under: name)
+                        }
                     }
-                } else { rows(group) }
+                    .padding(.top, 7)
+                } else {
+                    title
+                    rows(group)
+                }
             }
         }
     }
 
-    @ViewBuilder private func rows(_ group: [StudyTask]) -> some View {
-        if let first = group.first, let id = study.placement(of: first)?.track,
-           let track = study.tracks.first(where: { $0.id == id }) {
-            Text(verbatim: track.title).interfaceFont(.callout).foregroundStyle(.secondary)
-        }
+    private func rows(_ group: [StudyTask], under name: StudyTag? = nil) -> some View {
         ForEach(group) { item in
             if item.id != group.first?.id { Divider().padding(.leading, dividerInset) }
-            if let topic = study.placement(of: item)?.topic { row(item).help(topic) }
-            else { row(item) }
+            let tag = tag(item)
+            let row = row(item, tag.name == name?.name ? nil : tag)
+            if let topic = study.placement(of: item)?.topic { row.help(topic) }
+            else { row }
         }
     }
 
-    // 按钮与整组等高，悬停底色正好标出会加入的范围。
+    private func tag(_ item: StudyTask) -> StudyTag {
+        StudyTag(path: item.path, point: item.point, browser: browser)
+    }
+
     private func addButton(_ group: [StudyTask], action: @escaping ([StudyTask]) -> Void) -> some View {
         let limit = study.limit(for: group)
-        let minutes = group.reduce(0) { $0 + study.manualMinutes(for: $1) }
-        return Button { action(group) } label: {
-            Label("整组加入今日待办", systemImage: "plus.circle").labelStyle(.iconOnly)
-                .interfaceFont(.title3).frame(maxHeight: .infinity)
-        }
-        .buttonStyle(.quiet).pointerStyle(.link).padding(.vertical, 4)
-        .disabled(limit != nil).help(limit ?? "整组加入今日待办 · \(group.count) 项 \(minutes) 分钟")
+        return Button("整组加入今日待办", systemImage: "plus.circle") { action(group) }
+            .labelStyle(.iconOnly).buttonStyle(.quiet).interfaceFont(.title3)
+            .pointerStyle(.link).disabled(limit != nil).help(limit ?? "将这 \(group.count) 项加入今日待办")
     }
 }
 

@@ -80,10 +80,10 @@ struct CandidateSection: View {
     }
 
     private func groups(_ items: [StudyTask]) -> some View {
-        StudyGroups(items: items, study: study, browser: browser, addAll: { addToToday(Set($0.map(\.id))) }) { row($0) }
+        StudyGroups(items: items, study: study, browser: browser, addAll: { addToToday(Set($0.map(\.id))) }) { row($0, tag: $1) }
     }
 
-    private func row(_ item: StudyTask) -> some View {
+    private func row(_ item: StudyTask, tag: StudyTag?) -> some View {
         let note = browser.notes[item.path]
         let full = browser.taskTitle(item)
         let title = item.point?.block == nil ? browser.papersByPath[item.path]?.shortTitle ?? full : full
@@ -102,7 +102,7 @@ struct CandidateSection: View {
                             .multilineTextAlignment(.leading).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }
                     .buttonStyle(.plain).pointerStyle(.link).help(full + "\n" + item.path).accessibilityLabel(full)
-                    StudyTag(path: item.path, point: item.point, browser: browser)
+                    tag
                     Spacer(minLength: 0)
                     Text("\(study.manualMinutes(for: item)) 分钟")
                         .monospacedDigit().interfaceFont(.callout).foregroundStyle(.secondary).fixedSize()

@@ -143,9 +143,10 @@ struct OptionPicker<Value: Hashable>: View {
     var body: some View {
         let current = options.first { $0.value == selection }?.title ?? ""
         Menu {
-            Picker(label, selection: $selection) {
-                ForEach(options, id: \.value) { Text(verbatim: $0.title).tag($0.value) }
-            }.pickerStyle(.inline).labelsHidden()
+            // 菜单项继承外层开关样式会丢失标题或重复显示勾选标记。
+            ForEach(options, id: \.value) { option in
+                Toggle(option.title, isOn: Binding(get: { selection == option.value }, set: { _ in selection = option.value }))
+            }.toggleStyle(.automatic)
         } label: {
             Text(verbatim: current)
         }

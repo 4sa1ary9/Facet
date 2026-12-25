@@ -9,9 +9,15 @@ package enum ModelCatalog {
     private typealias Object = [String: Any]
     private static let unavailable = FacetError("无法读取模型列表。")
 
-    package static func load(_ agent: RecordAgent) async throws -> [ModelOption] {
+    private static func directory() async throws -> Data {
+        let (data, response) = try await URLSession.shared.data(from: URL(string: "https://models.dev/api.json")!)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return data
+    }
+
+    package static func load(_ selection: AgentSelection) async throws -> [ModelOption] {
+        let agent = selection.agent
         var output = Data()
-        var directory = Data()
         if RecordAgent.local.contains(agent) {
             guard let executable = agent.executable else { throw FacetError(AgentSelection(agent).missingLocal) }
             let command: AgentCommand
@@ -25,17 +31,22 @@ package enum ModelCatalog {
             default: command = AgentCommand(name: agent.name, arguments: ["models"], request: "")
             }
             try ProcessingRun().execute(command, executable: executable, in: .homeDirectory, timeout: 60) { output.append($0) }
+            return try await parse(agent, output: output, directory: agent == .opencode ? directory() : Data())
         }
-        if agent == .opencode || RecordAgent.api.contains(agent) {
-            let (data, response) = try await URLSession.shared.data(from: URL(string: "https://models.dev/api.json")!)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw unavailable }
-            directory = data
+
+        let request = try selection.request(agent == .openrouter ? "models/user" : "models")
+        async let metadata = directory()
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw unavailable }
+        guard (200..<300).contains(http.statusCode) else {
+            throw ProcessingRun.httpError(http.statusCode, data: data, selection: selection)
         }
-        return try parse(agent, output: output, directory: directory)
+        let catalog = agent == .custom ? (try? await metadata) ?? Data() : try await metadata
+        return try parse(agent, output: data, directory: catalog)
     }
 
     static func parse(_ agent: RecordAgent, output: Data = Data(), directory: Data = Data()) throws -> [ModelOption] {
-        let catalog = directory.isEmpty ? [:] : try JSONSerialization.jsonObject(with: directory) as? Object ?? [:]
+        let catalog = directory.isEmpty ? [:] : (try? JSONSerialization.jsonObject(with: directory) as? Object) ?? [:]
         var providers = [String: [String: Object]]()
         func models(_ provider: String) -> [String: Object] {
             if let cached = providers[provider] { return cached }
@@ -48,7 +59,7 @@ package enum ModelCatalog {
             let values = options?.first { $0["type"] as? String == "effort" }?["values"] as? [Any]
             return values?.compactMap { $0 as? String } ?? []
         }
-        let lines = String(decoding: output, as: UTF8.self).split(whereSeparator: \.isNewline)
+        var lines: [Substring] { String(decoding: output, as: UTF8.self).split(whereSeparator: \.isNewline) }
         let options: [ModelOption]
         switch agent {
         case .claude:
@@ -87,9 +98,21 @@ package enum ModelCatalog {
                 return ModelOption(id: String($0), name: String(parts[1]), efforts: efforts(model))
             }
         default:
-            options = models(agent.rawValue).filter { _, model in
+            guard let body = try? JSONSerialization.jsonObject(with: output) as? Object,
+                  let data = body["data"] as? [Object] else { throw unavailable }
+            let ids = data.compactMap { $0["id"] as? String }.filter { !$0.isEmpty }
+            if agent == .custom {
+                return ids.map { id in
+                    let model = RecordAgent.api.lazy.filter { $0 != .custom }.compactMap { models($0.rawValue)[id] }.first
+                    return ModelOption(id: id, name: model?["name"] as? String ?? id, efforts: efforts(model))
+                }
+            }
+            let listed = Set(ids)
+            let known = models(agent.rawValue)
+            guard !known.isEmpty else { throw unavailable }
+            return known.filter { id, model in
                 let output = (model["modalities"] as? Object)?["output"] as? [String]
-                return model["tool_call"] as? Bool == true && model["status"] as? String != "deprecated" && output?.contains("text") == true
+                return listed.contains(id) && model["tool_call"] as? Bool == true && model["status"] as? String != "deprecated" && output?.contains("text") == true
             }.sorted {
                 let a = $0.value["release_date"] as? String ?? "", b = $1.value["release_date"] as? String ?? ""
                 return a == b ? $0.key < $1.key : a > b

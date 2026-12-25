@@ -32,6 +32,7 @@ struct AgentPreferences: Equatable {
     var models = [String: String]()
     var useAPI = false
     var provider: RecordAgent = .openai
+    var apiBaseURL = ""
     var efforts = [String: String]()
     fileprivate var keys = [String: String]()
 
@@ -39,12 +40,12 @@ struct AgentPreferences: Equatable {
         let backend = useAPI ? provider : agent ?? preset?.agent ?? .claude
         let model = models[backend.rawValue] ?? ""
         return AgentSelection(backend, model: model.isEmpty && backend == preset?.agent ? preset?.model ?? "" : model,
-                              effort: efforts[backend.rawValue] ?? "", key: useAPI ? keys[backend.rawValue] ?? "" : "")
+                              effort: efforts[backend.rawValue] ?? "", key: keys[backend.rawValue] ?? "", baseURL: apiBaseURL)
     }
 
     func changesChat(from previous: Self, preset: AgentPreset?) -> Bool {
         let old = previous.choice(preset), new = choice(preset)
-        return old.agent != new.agent || old.model != new.model
+        return old.agent != new.agent || old.model != new.model || old.baseURL != new.baseURL
     }
 
     mutating func selectModel(_ id: String, preset: AgentPreset?, options: [ModelOption]) {
@@ -59,7 +60,7 @@ struct AgentPreferences: Equatable {
 
 private struct CachedModels: Codable {
     let options: [ModelOption]
-    let updated: Date
+    var updated: Date
 }
 
 @Observable @MainActor
@@ -71,7 +72,7 @@ final class TodayModel {
     private(set) var keyError: String?
     var showAgentSettings = false
     private var catalogs = [RecordAgent: CachedModels]()
-    private var catalogAttempts = [RecordAgent: Date]()
+    private(set) var catalogRequests = [RecordAgent: UUID]()
     private(set) var catalogErrors = [RecordAgent: String]()
 
     init(root: URL = URL(expandingTildeIn: ProcessInfo.processInfo.environment["FACET_WORKSPACE"] ?? Workspace.defaultPath),
@@ -90,6 +91,7 @@ final class TodayModel {
             models: defaults.dictionary(forKey: "agentModels") as? [String: String] ?? [:],
             useAPI: defaults.bool(forKey: "useAPI"),
             provider: provider.flatMap { RecordAgent.api.contains($0) ? $0 : nil } ?? .openai,
+            apiBaseURL: defaults.string(forKey: "apiBaseURL") ?? "",
             efforts: defaults.dictionary(forKey: "agentEfforts") as? [String: String] ?? [:])
         if FileManager.default.fileExists(atPath: keysURL.path) {
             do { preferences.keys = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: keysURL)) }
@@ -123,27 +125,65 @@ final class TodayModel {
     func apply(_ draft: AgentPreferences) {
         var changes = draft
         changes.keys = agentPreferences.keys
+        changes.apiBaseURL = agentPreferences.apiBaseURL
         agentPreferences = changes
     }
 
-    func options(for agent: RecordAgent) -> [ModelOption] { catalogs[agent]?.options ?? [] }
+    private func catalogKey(_ agent: RecordAgent) -> String {
+        (RecordAgent.local.contains(agent) ? "modelCatalog." : "availableModels.") + agent.rawValue
+    }
 
-    func refreshModels(_ agent: RecordAgent) async {
-        let key = "modelCatalog." + agent.rawValue
+    private func invalidateModels(_ agent: RecordAgent, discard: Bool) {
+        catalogRequests[agent] = nil
+        catalogErrors[agent] = nil
+        let key = catalogKey(agent)
+        if discard {
+            catalogs[agent] = nil
+            defaults.removeObject(forKey: key)
+        } else if var cached = catalogs[agent] {
+            cached.updated = .distantPast
+            catalogs[agent] = cached
+            defaults.set(try? JSONEncoder().encode(cached), forKey: key)
+        }
+    }
+
+    func options(for agent: RecordAgent) -> [ModelOption]? { catalogs[agent]?.options }
+
+    func connection(for agent: RecordAgent) -> AgentSelection {
+        AgentSelection(agent, key: agentPreferences.keys[agent.rawValue] ?? "", baseURL: agentPreferences.apiBaseURL)
+    }
+
+    func refreshModels(_ agent: RecordAgent, force: Bool = false,
+                       load: @escaping @Sendable (AgentSelection) async throws -> [ModelOption] = ModelCatalog.load) async {
+        let selection = connection(for: agent)
+        guard RecordAgent.local.contains(agent) || selection.missingAPI == nil else { return }
+        let key = catalogKey(agent)
         if catalogs[agent] == nil, let data = defaults.data(forKey: key) {
             catalogs[agent] = try? JSONDecoder().decode(CachedModels.self, from: data)
         }
-        if let last = catalogAttempts[agent] ?? catalogs[agent]?.updated, last.timeIntervalSinceNow > -3600 { return }
-        catalogAttempts[agent] = .now
+        if !force {
+            if catalogRequests[agent] != nil { return }
+            if let cached = catalogs[agent], cached.updated.timeIntervalSinceNow > -3600 { return }
+        }
+        let id = UUID()
+        catalogRequests[agent] = id
+        catalogErrors[agent] = nil
+        let result = await Task.detached(priority: .utility) { try await load(selection) }.result
+        guard catalogRequests[agent] == id else { return }
+        catalogRequests[agent] = nil
         do {
-            let options = try await Task.detached(priority: .utility) { try await ModelCatalog.load(agent) }.value
-            let cached = CachedModels(options: options, updated: .now)
+            let cached = CachedModels(options: try result.get(), updated: .now)
             defaults.set(try JSONEncoder().encode(cached), forKey: key)
             catalogs[agent] = cached
-            catalogErrors[agent] = nil
         } catch {
-            catalogAttempts[agent] = nil
-            catalogErrors[agent] = catalogs[agent] == nil ? "暂时无法读取模型列表。" : "更新失败，显示上次的模型列表。"
+            if RecordAgent.local.contains(agent) {
+                catalogErrors[agent] = catalogs[agent] == nil ? "暂时无法读取模型列表。" : "更新失败，显示上次的模型列表。"
+            } else if error is URLError {
+                catalogErrors[agent] = "无法连接，请检查网络。"
+            } else {
+                invalidateModels(agent, discard: true)
+                catalogErrors[agent] = error.localizedDescription
+            }
         }
     }
 
@@ -187,9 +227,17 @@ final class TodayModel {
             defaults.set(agentPreferences.useAPI, forKey: "useAPI")
             defaults.set(agentPreferences.provider.rawValue, forKey: "apiProvider")
             defaults.set(agentPreferences.efforts, forKey: "agentEfforts")
+            defaults.set(agentPreferences.apiBaseURL, forKey: "apiBaseURL")
+            for agent in RecordAgent.api {
+                let changed = agent == .custom && oldValue.apiBaseURL != agentPreferences.apiBaseURL
+                let key = agentPreferences.keys[agent.rawValue]
+                if changed || oldValue.keys[agent.rawValue] != key {
+                    invalidateModels(agent, discard: changed || key == nil)
+                }
+            }
             if agentPreferences.changesChat(from: oldValue, preset: preset) { newChat() }
             let old = oldValue.choice(recordsPreset), new = agentPreferences.choice(recordsPreset)
-            if old.agent != new.agent || old.key != new.key || old.model.isEmpty != new.model.isEmpty { refresh() }
+            if old.agent != new.agent || old.key != new.key || old.baseURL != new.baseURL || old.model.isEmpty != new.model.isEmpty { refresh() }
         }
     }
     var choosingTopic = false
@@ -540,7 +588,8 @@ extension TodayModel {
 
     private var sessionKey: String {
         let selection = agentPreferences.choice(preset)
-        return "lastSession:\(root.path):\(presetID):\(selection.agent.rawValue):\(selection.model)"
+        let key = "lastSession:\(root.path):\(presetID):\(selection.agent.rawValue):\(selection.model)"
+        return selection.agent == .custom ? key + ":" + agentPreferences.apiBaseURL : key
     }
 
     var lastSession: String? { defaults.string(forKey: sessionKey) }

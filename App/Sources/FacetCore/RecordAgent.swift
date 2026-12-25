@@ -2,10 +2,10 @@ import Foundation
 
 package enum RecordAgent: String, CaseIterable, Codable, Sendable {
     case claude, codex, agy, opencode
-    case openai, deepseek, alibabaCN = "alibaba-cn", openrouter
+    case openai, deepseek, alibabaCN = "alibaba-cn", openrouter, custom
 
     package static let local: [Self] = [.claude, .codex, .agy, .opencode]
-    package static let api: [Self] = [.openai, .deepseek, .alibabaCN, .openrouter]
+    package static let api: [Self] = [.openai, .deepseek, .alibabaCN, .openrouter, .custom]
 
     var baseURL: URL? {
         switch self {
@@ -27,6 +27,7 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
         case .deepseek: "DeepSeek"
         case .alibabaCN: "阿里云百炼"
         case .openrouter: "OpenRouter"
+        case .custom: "自定义"
         }
     }
 
@@ -170,21 +171,42 @@ private struct FinalReply {
 package struct AgentSelection: Sendable {
     package let agent: RecordAgent
     package let model, effort, key: String
+    package let baseURL: URL?
 
-    package init(_ agent: RecordAgent, model: String = "", effort: String = "", key: String = "") {
+    package static func customURL(_ input: String) -> URL? {
+        var address = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        while address.hasSuffix("/") { address.removeLast() }
+        guard let parts = URLComponents(string: address, encodingInvalidCharacters: false),
+              let host = parts.host?.lowercased(), !host.isEmpty,
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil else { return nil }
+        let local = ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host) || host.hasSuffix(".local")
+        guard parts.scheme?.lowercased() == "https" || (local && parts.scheme?.lowercased() == "http") else { return nil }
+        return parts.url
+    }
+
+    package init(_ agent: RecordAgent, model: String = "", effort: String = "", key: String = "", baseURL: String = "") {
         self.agent = agent
         self.model = model
         self.effort = effort
         self.key = key
+        self.baseURL = agent == .custom ? Self.customURL(baseURL) : agent.baseURL
+    }
+
+    package var needsKey: Bool { !RecordAgent.local.contains(agent) && agent != .custom && key.isEmpty }
+
+    package var missingAPI: String? {
+        if needsKey { return "请在「设置 › Agent 与模型」填写 \(agent.name) 的 API Key。" }
+        if baseURL == nil { return "请在「设置 › Agent 与模型」填写有效的接口地址。" }
+        return nil
     }
 
     var missingLocal: String { "未找到 \(agent.name)。请检查是否已安装，或在设置中切换其他 Agent。" }
 
     func missing(executable: URL?) -> String? {
-        if agent.baseURL == nil {
+        if RecordAgent.local.contains(agent) {
             return executable == nil ? missingLocal : nil
         }
-        if key.isEmpty { return "请在「设置 › Agent 与模型」填写 \(agent.name) 的 API Key。" }
+        if let missingAPI { return missingAPI }
         if model.isEmpty { return "请在「设置 › Agent 与模型」为 \(agent.name) 选择模型。" }
         return nil
     }
@@ -202,10 +224,10 @@ extension ProcessingRun {
         let agent = selection.agent
         try beginInvocation(agent.name)
         defer { endInvocation() }
-        if let base = agent.baseURL {
+        if !RecordAgent.local.contains(agent) {
             let writable = try preset.writable(for: delivery)
             if let missing = selection.missing(executable: nil) { throw FacetError(missing) }
-            return try responses(selection, base: base, workspace: Workspace(workspace), preset: preset,
+            return try responses(selection, workspace: Workspace(workspace), preset: preset,
                                  prompt: prompt, writable: writable, session: session)
         }
         let command = try agent.command(preset: preset, prompt: prompt, model: selection.model, effort: selection.effort,

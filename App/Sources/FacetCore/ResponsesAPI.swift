@@ -3,8 +3,18 @@ import Foundation
 private typealias Item = [String: Any]
 private let incomplete = FacetError("没有返回完整答复。")
 
+extension AgentSelection {
+    func request(_ path: String) throws -> URLRequest {
+        if let missingAPI { throw FacetError(missingAPI) }
+        guard let baseURL else { throw FacetError.denied }
+        var request = URLRequest(url: baseURL.appendingPathComponent(path), cachePolicy: .reloadIgnoringLocalCacheData)
+        if !key.isEmpty { request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
+        return request
+    }
+}
+
 extension ProcessingRun {
-    func responses(_ selection: AgentSelection, base: URL, workspace: Workspace, preset: AgentPreset,
+    func responses(_ selection: AgentSelection, workspace: Workspace, preset: AgentPreset,
                    prompt: String, writable: Bool, session: String?) throws -> AgentResponse {
         let tools = AgentTools(workspace: workspace, preset: preset, writable: writable, run: self)
         let id = session ?? UUID().uuidString
@@ -27,10 +37,10 @@ extension ProcessingRun {
         }
         body["reasoning"] = selection.effort.isEmpty ? nil : ["effort": selection.effort]
         input.append(["role": "user", "content": prompt])
-        var request = URLRequest(url: base.appendingPathComponent("responses"), timeoutInterval: Double(Self.timeout))
+        var request = try selection.request("responses")
+        request.timeoutInterval = Double(Self.timeout)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer " + selection.key, forHTTPHeaderField: "Authorization")
         for _ in 0..<50 {
             try checkCancellation()
             body["input"] = input
@@ -41,7 +51,7 @@ extension ProcessingRun {
             catch URLError.timedOut { throw Self.timeoutError(selection.agent.name) }
             catch is URLError { throw FacetError("无法连接到 \(selection.agent.name)，请检查网络。") }
             guard (200..<300).contains(status) else {
-                throw Self.httpError(status, data: data, key: selection.key)
+                throw Self.httpError(status, data: data, selection: selection)
             }
             let items = try Self.outputItems(data, key: selection.key)
             input += items
@@ -75,14 +85,15 @@ extension ProcessingRun {
         throw FacetError("已达到 50 轮调用上限，处理已停止。")
     }
 
-    private static func httpError(_ status: Int, data: Data, key: String) -> FacetError {
+    static func httpError(_ status: Int, data: Data, selection: AgentSelection) -> FacetError {
         switch status {
         case 401, 403: return FacetError("API Key 无效或无权限。")
+        case 404 where selection.agent == .custom: return FacetError("接口不可用，请检查接口地址是否包含 /v1。")
         case 404: return FacetError("模型不存在或地址不可用。")
         case 429: return FacetError("请求频率或额度受限。")
         default:
             let body = try? JSONSerialization.jsonObject(with: data) as? Item
-            return serviceError("API 请求失败（\(status)）", (body?["error"] as? Item)?["message"], key: key)
+            return serviceError("API 请求失败（\(status)）", (body?["error"] as? Item)?["message"], key: selection.key)
         }
     }
 

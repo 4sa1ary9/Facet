@@ -38,7 +38,7 @@ extension WorkspaceView {
                 ForEach(RenderPlanner.Mode.displayOrder, id: \.self) { mode in
                     Label(mode.title, systemImage: mode.symbol).tag(mode)
                 }
-            }.pickerStyle(.inline).labelsHidden()
+            }.pickerStyle(.inline).labelsHidden().toggleStyle(.automatic)
         }
         .menuIndicator(.hidden).pointerStyle(.link).frame(width: 38)
         .help("文档模式：\(tab.mode.title)").accessibilityLabel("文档模式").accessibilityValue(tab.mode.title)

@@ -1,4 +1,4 @@
-import FacetCore
+@testable import FacetCore
 import Foundation
 import Testing
 @testable import FacetApp
@@ -46,5 +46,34 @@ struct AgentPreferencesTests {
         #expect(model.agentPreferences.choice(model.preset).key.isEmpty)
         model.agentPreferences.useAPI = false
         #expect(model.agentPreferences.choice(model.preset).agent == .codex)
+    }
+
+    @Test func newEndpointAndLateCatalog() async throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let model = TodayModel(root: folder, defaults: defaults, keysURL: folder.appendingPathComponent("keys.json"))
+        model.agentPreferences.useAPI = true
+        model.agentPreferences.provider = .custom
+        model.agentPreferences.apiBaseURL = "http://localhost:8000/v1"
+        model.saveKey("old-fixture", for: .custom)
+        await model.refreshModels(.custom) { old in
+            #expect(old.key == "old-fixture")
+            await model.saveKey("new-fixture", for: .custom)
+            await model.refreshModels(.custom) { new in
+                #expect(new.key == "new-fixture")
+                return [ModelOption(id: "new", name: "New", efforts: [])]
+            }
+            return [ModelOption(id: "old", name: "Old", efforts: [])]
+        }
+        #expect(model.options(for: .custom)?.map(\.id) == ["new"])
+        model.newChat(resuming: "saved")
+        model.agentPreferences.apiBaseURL = "http://localhost:9000/v1"
+        #expect(model.session == nil && model.options(for: .custom) == nil)
+        #expect(defaults.string(forKey: "apiBaseURL") == "http://localhost:9000/v1")
     }
 }

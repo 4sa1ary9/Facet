@@ -14,14 +14,30 @@ private final class MockResponses: URLProtocol, @unchecked Sendable {
     static let state = OSAllocatedUnfairLock(initialState: State(replies: []))
 
     override class func canInit(with request: URLRequest) -> Bool {
-        RecordAgent.api.contains { $0.baseURL?.appendingPathComponent("responses") == request.url }
+        let host = request.url?.host
+        return host == "models.dev" || host == "fixture.test" || RecordAgent.api.contains { $0.baseURL?.host == host }
     }
 
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        #expect(request.httpMethod == "POST")
-        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-key")
+        let auth = request.value(forHTTPHeaderField: "Authorization")
+        if request.url?.host == "models.dev" {
+            #expect(auth == nil)
+            respond(200, #"{"openrouter":{"models":{"test/model":{"name":"Test","tool_call":true,"modalities":{"output":["text"]}}}}}"#)
+            return
+        }
+        if request.httpMethod == "GET" {
+            if request.url?.host == "fixture.test" {
+                #expect(request.url?.path == "/v1/models" && auth == nil)
+            } else {
+                #expect(request.url?.absoluteString == "https://openrouter.ai/api/v1/models/user")
+                #expect(auth == "Bearer fixture-key")
+            }
+        } else {
+            #expect(request.httpMethod == "POST")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-key")
+        }
         var body = request.httpBody ?? Data()
         if let stream = request.httpBodyStream {
             stream.open()
@@ -43,6 +59,10 @@ private final class MockResponses: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
         }
+        respond(status, data)
+    }
+
+    private func respond(_ status: Int, _ data: String) {
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(data.utf8))
@@ -80,6 +100,26 @@ struct ResponsesTests {
         try MockResponses.state.withLock { $0.bodies }.map { data in
             try #require(JSONSerialization.jsonObject(with: data) as? Object)
         }
+    }
+
+    @Test func availableModels() async throws {
+        let data = #"{"data":[{"id":"test/model"},{"id":"private"}]}"#
+        MockResponses.state.withLock { $0 = .init(replies: [(200, data), (401, "{}"), (200, data), (404, "{}")]) }
+        try #require(URLProtocol.registerClass(MockResponses.self))
+        defer { URLProtocol.unregisterClass(MockResponses.self) }
+        let models = try await ModelCatalog.load(choice)
+        #expect(models.map(\.name) == ["Test"])
+        do {
+            _ = try await ModelCatalog.load(choice)
+            Issue.record("应拒绝无效 Key")
+        } catch { #expect(error.localizedDescription == "API Key 无效或无权限。") }
+        let custom = AgentSelection(.custom, baseURL: "https://fixture.test/v1")
+        let all = try await ModelCatalog.load(custom)
+        #expect(all.map(\.name) == ["Test", "private"])
+        do {
+            _ = try await ModelCatalog.load(custom)
+            Issue.record("应提示检查接口地址")
+        } catch { #expect(error.localizedDescription.contains("/v1")) }
     }
 
     @Test func toolRoundsAndSession() throws {

@@ -114,40 +114,39 @@ struct StudyGroups<Row: View>: View {
     var body: some View {
         ForEach(groups, id: \.first?.id) { group in
             StudyGroupCard {
-                if let first = group.first, let id = study.placement(of: first)?.track,
-                   let track = study.tracks.first(where: { $0.id == id }) {
-                    Text(verbatim: track.title).interfaceFont(.callout).foregroundStyle(.secondary)
-                }
-                ForEach(group) { item in
-                    if item.id != group.first?.id { Divider().padding(.leading, dividerInset) }
-                    if let topic = study.placement(of: item)?.topic { row(item).help(topic) }
-                    else { row(item) }
-                }
                 if let addAll, group.count > 1 {
-                    Divider().padding(.leading, dividerInset)
-                    total(group, addAll: addAll)
-                }
+                    HStack(spacing: 9) {
+                        addButton(group, action: addAll)
+                        Divider().padding(.vertical, 7)
+                        VStack(alignment: .leading, spacing: 4) { rows(group) }
+                    }
+                } else { rows(group) }
             }
         }
     }
 
-    // 加号、文字和时长与上面各行对齐，右侧让出行内菜单的宽度。
-    private func total(_ group: [StudyTask], addAll: @escaping ([StudyTask]) -> Void) -> some View {
-        let limit = study.limit(for: group)
-        return HStack {
-            Button { addAll(group) } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: "plus.circle").interfaceFont(.title3)
-                    Text("整组加入")
-                }
-            }
-            .buttonStyle(.quiet).pointerStyle(.link)
-            .disabled(limit != nil).help(limit ?? "将这 \(group.count) 项加入今日待办")
-            Spacer()
-            Text("共 \(group.reduce(0) { $0 + study.manualMinutes(for: $1) }) 分钟")
-                .monospacedDigit().foregroundStyle(.secondary).padding(.trailing, 28)
+    @ViewBuilder private func rows(_ group: [StudyTask]) -> some View {
+        if let first = group.first, let id = study.placement(of: first)?.track,
+           let track = study.tracks.first(where: { $0.id == id }) {
+            Text(verbatim: track.title).interfaceFont(.callout).foregroundStyle(.secondary)
         }
-        .interfaceFont(.callout).padding(.vertical, 4)
+        ForEach(group) { item in
+            if item.id != group.first?.id { Divider().padding(.leading, dividerInset) }
+            if let topic = study.placement(of: item)?.topic { row(item).help(topic) }
+            else { row(item) }
+        }
+    }
+
+    // 按钮与整组等高，悬停底色正好标出会加入的范围。
+    private func addButton(_ group: [StudyTask], action: @escaping ([StudyTask]) -> Void) -> some View {
+        let limit = study.limit(for: group)
+        let minutes = group.reduce(0) { $0 + study.manualMinutes(for: $1) }
+        return Button { action(group) } label: {
+            Label("整组加入今日待办", systemImage: "plus.circle").labelStyle(.iconOnly)
+                .interfaceFont(.title3).frame(maxHeight: .infinity)
+        }
+        .buttonStyle(.quiet).pointerStyle(.link).padding(.vertical, 4)
+        .disabled(limit != nil).help(limit ?? "整组加入今日待办 · \(group.count) 项 \(minutes) 分钟")
     }
 }
 

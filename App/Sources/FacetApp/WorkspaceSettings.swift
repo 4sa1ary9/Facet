@@ -62,10 +62,8 @@ struct StudySettings: View {
             Text("控制台和 Agent 选文共用这个预算。调整预算会重新计算剩余时间，保留已安排的任务。")
                 .interfaceFont(.callout).foregroundStyle(.secondary)
             LabeledContent("学习记录") {
-                Picker("学习记录", selection: $days) {
-                    Text("全部").tag(0)
-                    ForEach([7, 14, 30], id: \.self) { Text("最近 \($0) 个学习日").tag($0) }
-                }.labelsHidden().frame(width: 170)
+                OptionPicker("学习记录", selection: $days, options: [(0, "全部")] + [7, 14, 30].map { ($0, "最近 \($0) 个学习日") })
+                    .frame(width: 170)
             }
             Button("恢复默认设置") { model.minutes = Learning.defaultMinutes; days = 0 }
                 .disabled(model.minutes == Learning.defaultMinutes && days == 0)
@@ -199,10 +197,9 @@ struct MCPSettings: View {
             if !scopes.isEmpty {
                 let selected = scopes.contains(scope) ? scope : ""
                 LabeledContent("检索范围") {
-                    Picker("检索范围", selection: Binding(get: { selected }, set: { scope = $0 })) {
-                        Text("全部知识库").tag("")
-                        ForEach(scopes, id: \.self) { Text(verbatim: $0).tag($0) }
-                    }.labelsHidden().frame(width: 210)
+                    OptionPicker("检索范围", selection: Binding(get: { selected }, set: { scope = $0 }),
+                                 options: [("", "全部知识库")] + scopes.map { ($0, $0) })
+                        .frame(width: 210)
                 }
                 let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/facet")
                 if FileManager.default.isExecutableFile(atPath: helper.path) {

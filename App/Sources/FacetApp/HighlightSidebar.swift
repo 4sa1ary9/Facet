@@ -39,19 +39,15 @@ struct HighlightSidebar: View {
         let keys = items.map(group).filter { seen.insert($0).inserted }
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Picker("领域", selection: $tag) {
-                    Text("全部标签 · \(matches.count)").tag("")
-                    ForEach(counts.keys.sorted(), id: \.self) { name in
-                        Text("\(name) · \(counts[name]?.count ?? 0)").tag(name)
-                    }
-                    if !tag.isEmpty && counts[tag] == nil { Text("\(tag) · 0").tag(tag) }
-                }.labelsHidden()
+                let names = counts.keys.sorted() + (tag.isEmpty || counts[tag] != nil ? [] : [tag])
+                OptionPicker("领域", selection: $tag, options: [("", "全部标签 · \(matches.count)")]
+                    + names.map { ($0, "\($0) · \(counts[$0]?.count ?? 0)") })
                 Spacer(minLength: 4)
                 Menu("复习") {
                     Button("到期的 \(due.count) 条") { today.startHighlights(browser, selection: due) }.disabled(due.isEmpty)
                     Button("全部 \(available.count) 条") { today.startHighlights(browser, selection: available) }.disabled(available.isEmpty)
                 }
-                .fixedSize().disabled(available.isEmpty)
+                .optionMenu().fixedSize().disabled(available.isEmpty)
             }.controlSize(.small).padding(.horizontal, 12).padding(.vertical, 8)
             List {
                 if study.marks.isEmpty {

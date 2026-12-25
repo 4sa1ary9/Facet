@@ -92,10 +92,9 @@ struct StudySidebar: View {
                 TextField(career ? "公司、JD 或题目" : "搜索标题、库或分类", text: $query)
                     .textFieldStyle(.roundedBorder)
                 if career, let notes = today.learning?.careerNotes, !notes.isEmpty {
-                    Picker("关联材料", selection: $material) {
-                        Text("全部面经与 JD").tag("")
-                        ForEach(notes, id: \.self) { path in Text(browser.notes[path]?.title ?? path).tag(path) }
-                    }.labelsHidden().controlSize(.small)
+                    OptionPicker("关联材料", selection: $material,
+                                 options: [("", "全部面经与 JD")] + notes.map { ($0, browser.notes[$0]?.title ?? $0) })
+                        .controlSize(.small)
                 }
             }.padding(.horizontal, 12).padding(.vertical, 8)
         }

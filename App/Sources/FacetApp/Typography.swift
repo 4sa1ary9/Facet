@@ -80,13 +80,9 @@ struct FontPicker: View {
     var body: some View {
         Text(label).frame(maxWidth: .infinity, alignment: .leading)
         Button { showing = true } label: {
-            HStack {
-                Text(verbatim: title(family)).lineLimit(1).truncationMode(.middle)
-                Spacer()
-                Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
-            }
-            .frame(width: 194)
+            Text(verbatim: title(family))
         }
+        .buttonStyle(OptionButtonStyle()).frame(width: 210)
         .accessibilityLabel(label).accessibilityValue(title(family))
         .popover(isPresented: $showing) {
             let choices = monospaced ? Self.families.filter(Self.fixedPitch.contains) : Self.families

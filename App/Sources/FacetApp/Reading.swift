@@ -125,12 +125,8 @@ struct AppearancePreferences: View {
 
     var body: some View {
         LabeledContent("界面模式") {
-            Picker("界面模式", selection: $appearance) {
-                Text("跟随系统").tag(Appearance.system)
-                Text("浅色").tag(Appearance.light)
-                Text("深色").tag(Appearance.dark)
-            }
-            .labelsHidden().frame(width: 170)
+            OptionPicker("界面模式", selection: $appearance, options: [(.system, "跟随系统"), (.light, "浅色"), (.dark, "深色")])
+            .frame(width: 170)
             .onChange(of: appearance) { _, mode in mode.apply() }
         }
         HStack(spacing: 18) {
@@ -172,11 +168,8 @@ struct AppearancePreferences: View {
             .background(palette.background, in: RoundedRectangle(cornerRadius: 10))
             .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.10)) }
             .accessibilityHidden(true)
-            Picker(label, selection: selection) {
-                ForEach(NoteTheme.allCases.filter { $0.isDark == dark }, id: \.self) { option in
-                    Text(option.rawValue).tag(option)
-                }
-            }.labelsHidden()
+            OptionPicker(label, selection: selection,
+                         options: NoteTheme.allCases.filter { $0.isDark == dark }.map { ($0, $0.rawValue) })
         }
     }
 }
@@ -251,11 +244,9 @@ struct ReadingPreferences: View {
         SettingsGroup("正文布局") {
             Toggle("显示阅读进度", isOn: $showProgress)
             LabeledContent("行距") {
-                Picker("行距", selection: $style.lineHeight) {
-                    Text("紧凑").tag(1.45)
-                    Text("适中").tag(ReadingStyle.regularLineHeight)
-                    Text("宽松").tag(1.9)
-                }.labelsHidden().frame(width: 170)
+                OptionPicker("行距", selection: $style.lineHeight,
+                             options: [(1.45, "紧凑"), (ReadingStyle.regularLineHeight, "适中"), (1.9, "宽松")])
+                    .frame(width: 170)
             }
             LabeledContent("段间距") {
                 HStack(spacing: 8) {
@@ -264,11 +255,9 @@ struct ReadingPreferences: View {
                 }
             }
             LabeledContent("正文宽度") {
-                Picker("正文宽度", selection: $style.width) {
-                    Text("窄").tag(600)
-                    Text("标准").tag(ReadingStyle.standardWidth)
-                    Text("随窗口").tag(0)
-                }.labelsHidden().frame(width: 170)
+                OptionPicker("正文宽度", selection: $style.width,
+                             options: [(600, "窄"), (ReadingStyle.standardWidth, "标准"), (0, "随窗口")])
+                    .frame(width: 170)
             }
         }
         let standard = ReadingStyle(family: style.family, codeFamily: style.codeFamily, size: style.size)
@@ -282,19 +271,15 @@ struct SidebarSettings: View {
     var body: some View {
         SettingsGroup("侧栏") {
             LabeledContent("笔记名称") {
-                Picker("笔记名称", selection: sidebar.$names) {
-                    Text("自动").tag(SidebarNames.automatic)
-                    Text("文件名").tag(SidebarNames.filename)
-                    Text("笔记标题").tag(SidebarNames.title)
-                }.labelsHidden().frame(width: 170)
+                OptionPicker("笔记名称", selection: sidebar.$names,
+                             options: [(.automatic, "自动"), (.filename, "文件名"), (.title, "笔记标题")])
+                    .frame(width: 170)
                     .help("自动模式下，note.md 显示笔记标题，其他笔记显示文件名。")
             }
             LabeledContent("PDF") {
-                Picker("PDF", selection: sidebar.$pdfs) {
-                    Text("仅文档").tag(SidebarPDF.documents)
-                    Text("全部显示").tag(SidebarPDF.all)
-                    Text("不显示").tag(SidebarPDF.none)
-                }.labelsHidden().frame(width: 170)
+                OptionPicker("PDF", selection: sidebar.$pdfs,
+                             options: [(.documents, "仅文档"), (.all, "全部显示"), (.none, "不显示")])
+                    .frame(width: 170)
             }
             if sidebar.pdfs == .documents {
                 Text("隐藏 assets 和 TeX 工程目录中的 PDF 配图。")

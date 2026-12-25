@@ -242,7 +242,7 @@ extension WorkspaceView {
                                 else { Text(title) }
                             }
                         }
-                    }.fixedSize().controlSize(.small)
+                    }.optionMenu().fixedSize().controlSize(.small)
                 }
                 PDFPageControl(tab: tab, count: pdf.pageCount)
             } else if !tab.editable { Text("只读") }

@@ -303,10 +303,8 @@ private struct DashboardSettings: View {
             }
             Toggle("显示日程和提醒事项", isOn: $showAgenda)
             LabeledContent("最近打开") {
-                Picker("最近打开", selection: $count) {
-                    Text("不显示").tag(0)
-                    ForEach([3, 5, 8, 12], id: \.self) { Text("最近 \($0) 篇").tag($0) }
-                }.labelsHidden().frame(width: 170)
+                OptionPicker("最近打开", selection: $count, options: [(0, "不显示")] + [3, 5, 8, 12].map { ($0, "最近 \($0) 篇") })
+                    .frame(width: 170)
             }
         }
     }
@@ -344,9 +342,8 @@ private struct EditorSettings: View {
     var body: some View {
         SettingsGroup("打开笔记") {
             LabeledContent("默认文档模式") {
-                Picker("默认文档模式", selection: $mode) {
-                    ForEach(RenderPlanner.Mode.displayOrder, id: \.self) { Text($0.title).tag($0) }
-                }.labelsHidden().frame(width: 170)
+                OptionPicker("默认文档模式", selection: $mode, options: RenderPlanner.Mode.displayOrder.map { ($0, $0.title) })
+                    .frame(width: 170)
             }
             Text("在文档中切换模式后，这里会随之更新。仅影响之后打开的笔记，空白笔记始终以实时预览打开。").interfaceFont(.callout).foregroundStyle(.secondary)
             Toggle("打开笔记时展开属性", isOn: $expand)
@@ -360,10 +357,9 @@ private struct EditorSettings: View {
             Toggle("自动保存", isOn: $browser.autosave)
                 .help("停止输入 2 秒后保存，切换标签页或离开应用时立即保存。")
             LabeledContent("新建笔记位置") {
-                Picker("新建笔记位置", selection: $browser.newNotesAtRoot) {
-                    Text("当前文件夹").tag(false)
-                    Text("当前库根目录").tag(true)
-                }.labelsHidden().frame(width: 170)
+                OptionPicker("新建笔记位置", selection: $browser.newNotesAtRoot,
+                             options: [(false, "当前文件夹"), (true, "当前库根目录")])
+                    .frame(width: 170)
             }
             Text("从「文件」菜单或按 ⌘N 新建时使用此位置。在侧栏右键新建时使用选中的文件夹。")
                 .interfaceFont(.callout).foregroundStyle(.secondary)

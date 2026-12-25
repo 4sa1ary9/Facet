@@ -229,10 +229,8 @@ struct GeneralPreferences: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             LabeledContent("启动时打开") {
-                Picker("启动时打开", selection: $resume) {
-                    Text("控制台").tag(false)
-                    Text("上次打开的标签页").tag(true)
-                }.labelsHidden().frame(width: 170)
+                OptionPicker("启动时打开", selection: $resume, options: [(false, "控制台"), (true, "上次打开的标签页")])
+                    .frame(width: 170)
             }
             Toggle(isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: setLogin)) {
                 Text(Copy.login).frame(maxWidth: .infinity, alignment: .leading)

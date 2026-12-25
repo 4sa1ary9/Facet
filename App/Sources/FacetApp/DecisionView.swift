@@ -52,7 +52,7 @@ struct DecisionView: View {
                         Button(Copy.week) { postpone(.weekOfYear) }
                         Button(Copy.month) { postpone(.month) }
                         Button(Copy.date) { picking = true }
-                    }.fixedSize()
+                    }.menuIndicator(.hidden).fixedSize()
                     Button(Copy.change) { updating = true }
                     Button(Copy.valid) { save(nil) }.keyboardShortcut(.defaultAction)
                 }

@@ -30,9 +30,8 @@ struct AgentForm: View {
         .task(id: agent) { await model.refreshModels(agent) }
         if preferences.useAPI {
             LabeledContent("服务商") {
-                Picker("服务商", selection: $preferences.provider) {
-                    ForEach(RecordAgent.api, id: \.self) { Text($0.name).tag($0) }
-                }.labelsHidden().frame(maxWidth: Self.width)
+                OptionPicker("服务商", selection: $preferences.provider, options: RecordAgent.api.map { ($0, $0.name) })
+                    .frame(maxWidth: Self.width)
             }
             if settings {
                 KeyField(model: model, provider: agent, saved: !choice.key.isEmpty).id(agent)
@@ -47,10 +46,9 @@ struct AgentForm: View {
             }
         } else {
             LabeledContent("Agent") {
-                Picker("Agent", selection: $preferences.agent) {
-                    Text("跟随预设").tag(RecordAgent?.none)
-                    ForEach(RecordAgent.local, id: \.self) { Text($0.name).tag(Optional($0)) }
-                }.labelsHidden().frame(maxWidth: Self.width)
+                OptionPicker("Agent", selection: $preferences.agent,
+                             options: [(nil, "跟随预设")] + RecordAgent.local.map { ($0, $0.name) })
+                    .frame(maxWidth: Self.width)
             }
         }
         LabeledContent("模型") {
@@ -75,22 +73,18 @@ struct AgentForm: View {
                     }
                 }
             } label: {
-                Text(verbatim: title).lineLimit(1).truncationMode(.middle)
+                Text(verbatim: title)
             }
-            .frame(maxWidth: Self.width).help(choice.summary)
+            .optionMenu().accessibilityLabel("模型").accessibilityValue(title).frame(maxWidth: Self.width).help(choice.summary)
             .disabled(preferences.useAPI && options.isEmpty && saved.isEmpty)
         }
         LabeledContent("思考强度") {
-            Picker("思考强度", selection: Binding(
+            let saved = choice.effort.isEmpty || efforts.contains(choice.effort) ? [] : [choice.effort]
+            OptionPicker("思考强度", selection: Binding(
                 get: { choice.effort },
                 set: { preferences.efforts[agent.rawValue] = $0.isEmpty ? nil : $0 }
-            )) {
-                Text("默认").tag("")
-                if !choice.effort.isEmpty && !efforts.contains(choice.effort) {
-                    Text(choice.effort.capitalized).tag(choice.effort)
-                }
-                ForEach(efforts, id: \.self) { Text($0.capitalized).tag($0) }
-            }.labelsHidden().frame(maxWidth: Self.width).disabled(efforts.isEmpty && choice.effort.isEmpty)
+            ), options: [("", "默认")] + (saved + efforts).map { ($0, $0.capitalized) })
+            .frame(maxWidth: Self.width).disabled(efforts.isEmpty && choice.effort.isEmpty)
         }
         if let message = model.catalogErrors[agent] {
             Text(message).interfaceFont(.callout).foregroundStyle(.secondary)
@@ -120,8 +114,8 @@ private struct KeyField: View {
     var body: some View {
         LabeledContent("API Key") {
             HStack {
-                SecureField(saved ? "已保存，可输入新 Key" : "粘贴 API Key", text: $input)
-                    .textFieldStyle(.roundedBorder).onSubmit(save)
+                SecureField("API Key", text: $input, prompt: Text(saved ? "已保存，可输入新 Key" : "粘贴 API Key").foregroundStyle(.secondary))
+                    .textFieldStyle(.plain).optionField().onSubmit(save)
                 if !input.isEmpty {
                     Button("保存", action: save)
                 } else if saved {

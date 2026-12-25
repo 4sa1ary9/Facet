@@ -84,6 +84,7 @@ struct StudySettings: View {
 
 struct AgentSettings: View {
     @Bindable var model: TodayModel
+    @State private var adding: RecordAgent?
 
     var body: some View {
         SettingsGroup("使用") {
@@ -97,10 +98,23 @@ struct AgentSettings: View {
             }
             Text("登录和额度由各自的命令行工具管理。").interfaceFont(.callout).foregroundStyle(.secondary)
         }
-        SettingsGroup("API 服务商") {
-            ForEach(RecordAgent.api, id: \.self) { ProviderAccess(model: model, agent: $0) }
-            if FileManager.default.fileExists(atPath: model.keysURL.path) {
-                FileLocation(label: "API Key 存放位置", url: model.keysURL)
+        SettingsGroup("API") {
+            let remaining = RecordAgent.api.filter { !model.connected($0) }
+            let visible = RecordAgent.api.filter { !remaining.contains($0) || adding == $0 }
+            if let error = model.keyError { Text(error).foregroundStyle(.red) }
+            ForEach(visible, id: \.self) { agent in
+                ProviderAccess(model: model, agent: agent, adding: $adding)
+            }
+            if !remaining.isEmpty {
+                HStack {
+                    if visible.isEmpty { Text("尚未添加 API。").foregroundStyle(.secondary) }
+                    Spacer()
+                    Menu("添加 API") {
+                        ForEach(remaining, id: \.self) { agent in
+                            Button(agent.name) { adding = agent }
+                        }
+                    }.fixedSize().disabled(adding != nil)
+                }
             }
         }.disabled(model.busy)
     }

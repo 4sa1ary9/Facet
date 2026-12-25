@@ -14,7 +14,7 @@ struct AgentChoice: View {
             draft = preferences
             editing = true
         } label: {
-            Label(preferences.source?.title ?? "跟随预设", systemImage: "slider.horizontal.3")
+            Label(preferences.source?.name ?? "跟随预设", systemImage: "slider.horizontal.3")
         }
         .disabled(model.busy)
         .help("选择 Agent 与模型 · " + preferences.choice(preset).summary)

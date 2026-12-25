@@ -28,7 +28,7 @@ struct AgentPreferencesTests {
         model.newChat(resuming: "same")
         model.agentPreferences.efforts["deepseek"] = "high"
         for key in ["first-test-key", "second-test-key"] {
-            model.saveKey(key, for: .deepseek)
+            model.saveAPI(.init(.deepseek, key: key))
             let attributes = try fm.attributesOfItem(atPath: keys.path)
             #expect(attributes[.posixPermissions] as? Int == 0o600)
             #expect(model.agentPreferences.choice(model.preset).key == key)
@@ -42,10 +42,50 @@ struct AgentPreferencesTests {
         model.agentPreferences.selectModel("other", preset: model.preset, options: [])
         #expect(model.session == nil)
         #expect(model.agentPreferences.choice(model.preset).effort.isEmpty)
-        model.saveKey("", for: .deepseek)
-        #expect(model.agentPreferences.choice(model.preset).key.isEmpty)
         model.agentPreferences.useAPI = false
         #expect(model.agentPreferences.choice(model.preset).agent == .codex)
+        model.agentPreferences.source = .deepseek
+        model.removeAPI(.deepseek)
+        #expect(model.agentPreferences.choice(model.preset).key.isEmpty)
+        #expect(model.connection(for: .deepseek).key.isEmpty)
+    }
+
+    @Test func addAndRemoveAPIs() throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let keys = folder.appendingPathComponent("keys.json")
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let model = TodayModel(root: folder, defaults: defaults, keysURL: keys)
+        func stored() throws -> [String: String] {
+            try JSONDecoder().decode([String: String].self, from: Data(contentsOf: keys))
+        }
+
+        model.saveAPI(.init(.openai, key: "first"))
+        model.saveAPI(.init(.deepseek, key: "second"))
+        model.agentPreferences.source = .openai
+        let address = "http://localhost:8000/v1"
+        model.saveAPI(.init(.custom, key: " third ", baseURL: address + "/"))
+        #expect(model.connected(.custom))
+        #expect(defaults.string(forKey: "apiBaseURL") == address)
+        #expect(try stored()["custom"] == "third")
+        #expect(model.agentPreferences.source == .openai)
+
+        model.removeAPI(.custom)
+        #expect(!model.connected(.custom) && model.connection(for: .custom).key.isEmpty)
+        #expect(model.agentPreferences.apiBaseURL.isEmpty && defaults.string(forKey: "apiBaseURL") == "")
+        #expect(try stored() == ["openai": "first", "deepseek": "second"])
+        #expect(model.agentPreferences.source == .openai)
+
+        model.removeAPI(.openai)
+        #expect(model.agentPreferences.source == nil && !model.agentPreferences.useAPI)
+        #expect(try stored() == ["deepseek": "second"])
+        #expect(model.connection(for: .deepseek).key == "second")
+        model.saveAPI(.init(.custom, baseURL: address))
+        #expect(model.connected(.custom) && model.connection(for: .custom).key.isEmpty)
     }
 
     @Test func sourceKeepsOneSelection() {
@@ -70,11 +110,11 @@ struct AgentPreferencesTests {
         let model = TodayModel(root: folder, defaults: defaults, keysURL: folder.appendingPathComponent("keys.json"))
         model.agentPreferences.useAPI = true
         model.agentPreferences.provider = .custom
-        model.agentPreferences.apiBaseURL = "http://localhost:8000/v1"
-        model.saveKey("old-fixture", for: .custom)
+        let address = "http://localhost:8000/v1"
+        model.saveAPI(.init(.custom, key: "old-fixture", baseURL: address))
         await model.refreshModels(.custom) { old in
             #expect(old.key == "old-fixture")
-            await model.saveKey("new-fixture", for: .custom)
+            await model.saveAPI(.init(.custom, key: "new-fixture", baseURL: address))
             await model.refreshModels(.custom) { new in
                 #expect(new.key == "new-fixture")
                 return [ModelOption(id: "new", name: "New", efforts: [])]
@@ -83,7 +123,7 @@ struct AgentPreferencesTests {
         }
         #expect(model.options(for: .custom)?.map(\.id) == ["new"])
         model.newChat(resuming: "saved")
-        model.agentPreferences.apiBaseURL = "http://localhost:9000/v1"
+        model.saveAPI(.init(.custom, key: "new-fixture", baseURL: "http://localhost:9000/v1"))
         #expect(model.session == nil && model.options(for: .custom) == nil)
         #expect(defaults.string(forKey: "apiBaseURL") == "http://localhost:9000/v1")
     }

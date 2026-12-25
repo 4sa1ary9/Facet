@@ -31,7 +31,7 @@ struct InterfaceTypography: ViewModifier {
     private func fonts() -> [Font.TextStyle: Font] {
         guard !preferences.isDefault else { return [:] }
         let styles: [Font.TextStyle: NSFont.TextStyle] = [
-            .body: .body, .headline: .headline, .title2: .title2,
+            .body: .body, .headline: .headline, .title: .title1, .title2: .title2,
             .title3: .title3, .callout: .callout, .caption: .caption1
         ]
         let scale = CGFloat(preferences.size) / NSFont.preferredFont(forTextStyle: .body).pointSize

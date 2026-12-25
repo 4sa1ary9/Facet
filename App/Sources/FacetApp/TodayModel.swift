@@ -82,7 +82,7 @@ final class TodayModel {
     let root: URL
     private let defaults: UserDefaults
     private let slotsURL: URL
-    let keysURL: URL
+    private let keysURL: URL?
     private(set) var keyError: String?
     var showAgentSettings = false
     private(set) var installed: Set<RecordAgent>?
@@ -95,7 +95,6 @@ final class TodayModel {
          keysURL: URL = URL.applicationSupportDirectory.appendingPathComponent("Facet/api-keys.json"),
          slotsURL: URL = URL.applicationSupportDirectory.appendingPathComponent("Clewline/slots.json")) {
         self.slotsURL = slotsURL
-        self.keysURL = keysURL
         self.root = root
         self.defaults = defaults
         minutes = defaults.object(forKey: "studyMinutes") as? Int ?? Learning.defaultMinutes
@@ -108,32 +107,60 @@ final class TodayModel {
             provider: provider.flatMap { RecordAgent.api.contains($0) ? $0 : nil } ?? .openai,
             apiBaseURL: defaults.string(forKey: "apiBaseURL") ?? "",
             efforts: defaults.dictionary(forKey: "agentEfforts") as? [String: String] ?? [:])
-        if FileManager.default.fileExists(atPath: keysURL.path) {
-            do { preferences.keys = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: keysURL)) }
-            catch { keyError = "无法读取 API Key，请检查文件和访问权限。" }
+        do {
+            if FileManager.default.fileExists(atPath: keysURL.path) {
+                preferences.keys = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: keysURL))
+            }
+            self.keysURL = keysURL
+        } catch {
+            // 读取失败时不能用空字典覆盖其他服务商的 Key。
+            self.keysURL = nil
+            keyError = "无法读取 API Key，请检查文件和访问权限：" + (keysURL.path as NSString).abbreviatingWithTildeInPath
         }
         agentPreferences = preferences
     }
 
-    func saveKey(_ value: String, for provider: RecordAgent) {
+    @discardableResult
+    func saveAPI(_ connection: AgentSelection) -> Bool {
+        guard connection.missingAPI == nil, let url = connection.baseURL else { return false }
+        var changes = agentPreferences
+        let key = connection.key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if connection.agent == .custom { changes.apiBaseURL = url.absoluteString }
+        else if key.isEmpty { return false }
+        changes.keys[connection.agent.rawValue] = key.isEmpty ? nil : key
+        return writeAPI(changes)
+    }
+
+    func removeAPI(_ agent: RecordAgent) {
+        var changes = agentPreferences
+        changes.keys[agent.rawValue] = nil
+        if agent == .custom { changes.apiBaseURL = "" }
+        if changes.source == agent { changes.source = nil }
+        writeAPI(changes)
+    }
+
+    @discardableResult
+    private func writeAPI(_ changes: AgentPreferences) -> Bool {
+        guard let keysURL else { return false }
         let fm = FileManager.default
         let folder = keysURL.deletingLastPathComponent()
         let temp = folder.appendingPathComponent(UUID().uuidString)
         do {
-            var keys = agentPreferences.keys
-            let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            keys[provider.rawValue] = key.isEmpty ? nil : key
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
             let fd = Darwin.open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
             guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
             defer { try? fm.removeItem(at: temp) }
             let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            try file.write(contentsOf: JSONEncoder().encode(keys))
+            try file.write(contentsOf: JSONEncoder().encode(changes.keys))
             try file.close()
             guard rename(temp.path, keysURL.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
-            agentPreferences.keys = keys
+            agentPreferences = changes
             keyError = nil
-        } catch { keyError = "无法保存 API Key，请检查文件和访问权限。" }
+            return true
+        } catch {
+            keyError = "无法保存 API 配置，请检查文件和访问权限。"
+            return false
+        }
     }
 
     // 草稿打开后 Key 可能已在设置里更新，以当前保存的为准。
@@ -169,7 +196,7 @@ final class TodayModel {
     }
 
     func connected(_ agent: RecordAgent) -> Bool {
-        RecordAgent.local.contains(agent) ? installed?.contains(agent) != false : connection(for: agent).missingAPI == nil
+        RecordAgent.local.contains(agent) ? installed?.contains(agent) == true : connection(for: agent).missingAPI == nil
     }
 
     func findAgents() async {

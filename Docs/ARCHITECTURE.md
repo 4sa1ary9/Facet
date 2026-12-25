@@ -74,7 +74,7 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 | `.facet/log` 各设备追加日志 | 决策、阅读、评分、划线、暂存、建议、移动共用 `Workspace.appendLog` | WorkspaceLog 按需重放，Learning 持有本次阅读计划。设备快照可重建，手写计划独立保留。 |
 | `.facet/tracks.json` | TodayModel 按 ID 读改写，Workspace 原子保存 | Learning 每次刷新读取主线，调研队列与额外推荐标记只保留在内存。 |
 | 预设与建议 | 用户编辑 `.facet/presets`，应用只补缺失文件 | TodayModel 持有交互请求、待确认建议与会话。选文校验后直接保存候选，加入今日待办、保存自测题或写入系统提醒各有独立的用户操作。 |
-| 本机偏好和系统数据 | UserDefaults 记录外观、排版、划线样式与颜色、最近阅读、调用方式、服务商、自定义接口地址 `apiBaseURL`、各后端的模型与思考强度、模型列表与更新时间、会话 ID 和分钟预算。系统管理授权和日历 | 模型表单出现和切换后端时按小时刷新。保存 Key 或地址后立即重读，忽略旧请求的结果。地址变更或认证失败时清空列表，断网保留缓存。API 自由对话存于 Application Support/Facet/sessions，保存时清理超过 30 天未更新的会话。主题跟随 AppKit 外观。无日历权限时仍能浏览知识库。 |
+| 本机偏好和系统数据 | UserDefaults 记录外观、排版、划线样式与颜色、最近阅读、所选来源、自定义接口地址 `apiBaseURL`、各后端的模型与思考强度、模型列表与更新时间、会话 ID 和分钟预算。系统管理授权和日历 | 模型表单出现和切换来源时按小时刷新。保存 API 后立即验证并读取模型，忽略旧请求的结果。地址变更或认证失败时清空列表，断网保留缓存。API 自由对话存于 Application Support/Facet/sessions，保存时清理超过 30 天未更新的会话。主题跟随 AppKit 外观。无日历权限时仍能浏览知识库。 |
 | 可丢弃缓存 | GRDB WAL 按真实库根和相对路径索引 | 修改时间、大小和数据库行号决定复用。MCP Session 串行刷新固定范围，App 重新发现库。数据库不回写笔记。 |
 
 ## 决策记录
@@ -119,4 +119,4 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 38. **同一套专注复习界面分别展示知识点和划线。** 划线卡片从日志生成，`Highlight.gap` 还原摘录与前后文之间的换行，句中的划线才能随正文排列。每日名额按当天评分过的不同划线扣减，学习概览按天合并完成记录。
 39. **PDF 划线按文件和页内 UTF-16 偏移定位。** 来源论文用于归组和打开文档。各视图用 `highlightedSelections` 显示高亮，`ReadingPDFView` 按页绘制下划线，范围、样式或颜色变化时刷新。PDFKit 在后台线程分块绘制，下划线数据加锁共用，绘制方法不能限定在主线程。查找使用 `currentSelection`，不创建 PDF 注释。
 40. **只在推荐时检索方向。** 调研使用独立的只读 ProcessingRun。推荐请求在后台逐词检索，用发起时的方向 key 绑定主线 UUID 和方向名，落库前复核主线是否仍在进行。进度复用移动和撤销后的日志顺序。
-41. **API 与本机 Agent 在 `ProcessingRun.invoke` 分流。** App 将调用方式、预设和偏好解析为含最终地址的 `AgentSelection`，API 模式忽略预设的 Agent。界面上 `AgentForm` 只选来源（`AgentPreferences.source`）、模型和思考强度，`ProviderAccess` 只在设置里管理 Key 与地址。OpenRouter 用 `models/user` 验证 Key，其余用 `models`。预设取可用模型和 models.dev 中支持工具与文本输出的未弃用模型的交集，自定义服务沿用接口的全部模型及顺序。命令行和预设头部只接受本机 Agent。上层共用提示词、答复解码和结果校验，思考强度不参与会话标识。
+41. **API 与本机 Agent 在 `ProcessingRun.invoke` 分流。** App 将调用方式、预设和偏好解析为含最终地址的 `AgentSelection`，API 模式忽略预设的 Agent。设置和控制台共用 `AgentForm`，来源菜单只列跟随预设、已安装的本机 Agent 和已添加的 API。设置里的 `ProviderAccess` 一次保存地址和 Key，保存后再验证，验证结果不影响是否已添加。移除当前 API 时将 `AgentPreferences.source` 设为 nil，恢复跟随预设。保存和移除都在 Key 文件写入成功后一次更新偏好。OpenRouter 用 `models/user` 验证 Key，其余用 `models`。预设取可用模型和 models.dev 中支持工具与文本输出的未弃用模型的交集，自定义服务沿用接口的全部模型及顺序。命令行和预设头部只接受本机 Agent。上层共用提示词、答复解码和结果校验，思考强度不参与会话标识。

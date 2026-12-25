@@ -27,7 +27,7 @@ private enum SettingsPage: String, CaseIterable {
         case .workspace: (.notes, "externaldrive", "工作区清单、刷新索引和检查链接", "路径 目录 配置 断链 workspace.json")
         case .library: (.notes, "folder", "查看各库的文件位置和配置文件", "路径 清单 facet.yaml")
         case .study: (.learning, "clock", "时间预算、学习记录和推荐范围", "每天 分钟 知识点 课题 个人积累 复习")
-        case .agent: (.learning, "bubble.left.and.bubble.right", "选择来源和模型，管理本机 Agent 与 API 的接入", "接入 选择 调用方式 本机 Agent Claude Code Codex Antigravity OpenCode API Key 服务商 OpenAI DeepSeek 阿里云百炼 OpenRouter 自定义 接口地址 思考强度")
+        case .agent: (.learning, "bubble.left.and.bubble.right", "选择本机 Agent 或已添加的 API，设置模型和思考强度", "使用 来源 跟随预设 接入 添加 API 移除 API 本机 Agent Claude Code Codex Antigravity OpenCode API Key 显示 隐藏 复制 服务商 OpenAI DeepSeek 阿里云百炼 OpenRouter 自定义 API 接口地址 思考强度")
         case .presets: (.learning, "list.bullet.rectangle", "查看任务的权限、工具和提示词", "模型 范围 只读 重新加载")
         case .delivery: (.services, "tray.and.arrow.down", "自动处理到期投递、队列和处理状态", "投递与处理 记录库 稍后读 记忆 Agent 模型")
         case .permissions: (.services, "hand.raised", "日历和提醒事项的访问权限", "系统集成 控制台 日程 授权")
@@ -72,11 +72,11 @@ struct SettingsView: View {
             Divider()
             if let active {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 28) {
+                    VStack(alignment: .leading, spacing: 36) {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(active.rawValue).interfaceFont(.title2).fontWeight(.semibold)
+                            Text(active.rawValue).interfaceFont(.title).fontWeight(.semibold)
                                 .accessibilityAddTraits(.isHeader)
-                            Text(active.info.subtitle).foregroundStyle(.secondary)
+                            Text(active.info.subtitle).interfaceFont(.callout).foregroundStyle(.secondary)
                         }
                         detail(active)
                     }
@@ -265,12 +265,11 @@ struct SettingsGroup<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             if let title {
-                Text(title).interfaceFont(.headline).accessibilityAddTraits(.isHeader)
-                Divider()
+                Text(title).interfaceFont(.title2).fontWeight(.semibold).accessibilityAddTraits(.isHeader)
             }
-            content
+            VStack(alignment: .leading, spacing: 16) { content }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

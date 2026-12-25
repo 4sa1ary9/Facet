@@ -7,10 +7,8 @@ extension AgentSelection {
     }
 }
 
-extension RecordAgent {
-    var title: String { Self.api.contains(self) ? name + " API" : name }
-
-    fileprivate var keyPage: URL? {
+private extension RecordAgent {
+    var keyPage: URL? {
         switch self {
         case .openai: URL(string: "https://platform.openai.com/api-keys")
         case .deepseek: URL(string: "https://platform.deepseek.com/api_keys")
@@ -26,18 +24,30 @@ struct AgentForm: View {
     let model: TodayModel
     let preset: AgentPreset?
     @Binding var preferences: AgentPreferences
-    fileprivate static let width = 260.0
+    private static let width = 260.0
 
     var body: some View {
         let choice = preferences.choice(preset)
         let agent = choice.agent
         let options = model.options(for: agent) ?? []
         let efforts = options.first { $0.id == choice.model }?.efforts ?? []
-        let disabled = preferences.useAPI && !model.connected(agent)
-        let sources = RecordAgent.allCases.filter { $0 == preferences.source || model.connected($0) }
+        let disabled = !model.connected(agent)
+        let local = RecordAgent.local.filter(model.connected)
+        let api = RecordAgent.api.filter(model.connected)
+        let title = preferences.source?.name ?? "跟随预设"
         LabeledContent("来源") {
-            OptionPicker("来源", selection: $preferences.source, options: [(nil, "跟随预设")] + sources.map { ($0, $0.title) })
-                .frame(maxWidth: Self.width)
+            Menu {
+                source(nil)
+                if !local.isEmpty {
+                    Section("本机 Agent") { ForEach(local, id: \.self) { source($0) } }
+                }
+                if !api.isEmpty {
+                    Section("API") { ForEach(api, id: \.self) { source($0) } }
+                }
+            } label: {
+                Text(verbatim: title)
+            }
+            .optionMenu().accessibilityLabel("来源").accessibilityValue(title).frame(maxWidth: Self.width)
         }
         .task { await model.findAgents() }
         .task(id: agent) { await model.refreshModels(agent) }
@@ -55,11 +65,20 @@ struct AgentForm: View {
         Text(note(agent)).interfaceFont(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 
+    private func source(_ agent: RecordAgent?) -> some View {
+        Toggle(agent?.name ?? "跟随预设", isOn: Binding(
+            get: { preferences.source == agent }, set: { _ in preferences.source = agent }
+        )).toggleStyle(.automatic)
+    }
+
     private func note(_ agent: RecordAgent) -> String {
-        if !model.connected(agent) { return "\(agent.title) 尚未接入。" }
+        if !model.connected(agent) {
+            if preferences.useAPI { return "\(agent.name) 尚未添加。" }
+            return model.installed == nil ? "正在查找本机 Agent…" : "未找到 \(agent.name)。"
+        }
         if let message = model.catalogErrors[agent] { return message }
         if model.options(for: agent) == nil { return "正在读取模型…" }
-        return preferences.useAPI ? "所有预设都使用 \(agent.title)。"
+        return preferences.useAPI ? "所有预设都使用 \(agent.name)。"
             : "模型选择对所有使用 \(agent.name) 的预设生效。默认模型沿用预设或 Agent 默认值。"
     }
 
@@ -86,104 +105,137 @@ struct AgentForm: View {
 struct ProviderAccess: View {
     let model: TodayModel
     let agent: RecordAgent
-    @State private var address: String?
+    @Binding var adding: RecordAgent?
+    @State private var expanded: Bool
+    @State private var key: String
+    @State private var address: String
+    @State private var revealed = false
+    @State private var copied = false
+    @State private var confirmingRemoval = false
+
+    init(model: TodayModel, agent: RecordAgent, adding: Binding<RecordAgent?>) {
+        self.model = model
+        self.agent = agent
+        _adding = adding
+        _expanded = State(initialValue: adding.wrappedValue == agent)
+        _key = State(initialValue: model.connection(for: agent).key)
+        _address = State(initialValue: model.agentPreferences.apiBaseURL)
+    }
+
+    private var trimmedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        let connection = model.connection(for: agent)
-        let message = model.catalogErrors[agent]
-        DisclosureGroup {
+        let saved = model.connection(for: agent)
+        let added = saved.missingAPI == nil
+        let changed = key != saved.key || (agent == .custom && address != model.agentPreferences.apiBaseURL)
+        let draft = AgentSelection(agent, key: trimmedKey, baseURL: address)
+        let canSave = draft.missingAPI == nil && (draft.key != saved.key || draft.baseURL != saved.baseURL)
+        let error = model.catalogErrors[agent]
+        DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 12) {
-                KeyField(model: model, connection: connection, address: $address)
-                HStack {
-                    if let hint = hint(connection) { Text(hint) }
-                    if connection.needsKey, let page = agent.keyPage { Link("获取 API Key", destination: page) }
-                    if message != nil {
-                        Button("重试") { Task { await model.refreshModels(agent, force: true) } }.buttonStyle(.quiet)
+                if agent == .custom {
+                    LabeledContent("接口地址") {
+                        TextField("接口地址", text: $address, prompt: Text(verbatim: "https://example.com/v1").foregroundStyle(.secondary))
+                            .inputField().frame(maxWidth: 360)
                     }
-                }.interfaceFont(.callout).foregroundStyle(.secondary)
-            }.padding(.top, 10).padding(.leading, 11)
+                }
+                LabeledContent("API Key") { keyField.frame(maxWidth: 360) }
+                HStack {
+                    if added {
+                        Button("移除", role: .destructive) { confirmingRemoval = true }
+                    } else if let page = agent.keyPage {
+                        Link("获取 API Key", destination: page)
+                    }
+                    if agent == .custom && !address.isEmpty {
+                        if draft.baseURL == nil {
+                            Text("请输入 HTTPS 地址，本机可用 HTTP。").interfaceFont(.callout).foregroundStyle(.red)
+                        } else if draft.baseURL != saved.baseURL && !saved.key.isEmpty && draft.key == saved.key {
+                            Text("保存后将向新地址发送原 Key。").interfaceFont(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    if error != nil {
+                        Button("重试") { Task { await model.refreshModels(agent, force: true) } }
+                    }
+                    if !added || changed {
+                        Button("取消") {
+                            if !added { adding = nil }
+                            key = saved.key
+                            address = model.agentPreferences.apiBaseURL
+                            revealed = false
+                        }
+                    }
+                    Button("保存") { save(draft) }.disabled(!canSave)
+                }
+            }
+            .onSubmit { if canSave { save(draft) } }
+            .padding(.top, 10).padding(.leading, 11)
         } label: {
             HStack {
                 Text(agent.name)
                 Spacer()
-                Text(status(connection)).foregroundStyle(.secondary).lineLimit(1).help(message ?? "")
+                Group {
+                    if !added || changed {
+                        Text("未保存")
+                    } else if let error {
+                        Text(error).foregroundStyle(.red).help(error)
+                    } else if model.catalogRequests[agent] == nil, let options = model.options(for: agent) {
+                        Text("已接入 · \(options.count) 个模型")
+                    } else {
+                        Text("正在验证…")
+                    }
+                }.foregroundStyle(.secondary).lineLimit(1)
             }
         }
-        .task { await model.refreshModels(agent) }
-    }
-
-    private func status(_ connection: AgentSelection) -> String {
-        if connection.missingAPI != nil { return "未接入" }
-        if let message = model.catalogErrors[agent] { return message }
-        if model.catalogRequests[agent] == nil, let count = model.options(for: agent)?.count { return "已接入 · \(count) 个模型" }
-        return "正在验证…"
-    }
-
-    private func hint(_ connection: AgentSelection) -> String? {
-        if let address {
-            if AgentSelection.customURL(address) == nil { return "请输入有效的 HTTPS 地址，本机可用 HTTP。" }
-            return connection.key.isEmpty ? "保存接口地址后自动读取模型。" : "保存后将向新地址发送已保存的 API Key。"
+        .task { if added { await model.refreshModels(agent) } }
+        .onChange(of: expanded) { if !expanded { revealed = false } }
+        .alert("移除 \(agent.name)？", isPresented: $confirmingRemoval) {
+            Button("移除", role: .destructive) { model.removeAPI(agent) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(agent == .custom ? "将删除已保存的 API Key 和接口地址。" : "将删除已保存的 API Key。")
         }
-        if let message = model.keyError { return message }
-        if connection.baseURL == nil { return "填写兼容 OpenAI Responses 的接口地址。" }
-        return connection.needsKey ? "填写 API Key 后自动读取可用模型。" : nil
     }
-}
 
-private struct KeyField: View {
-    let model: TodayModel
-    let connection: AgentSelection
-    @Binding var address: String?
-    @State private var input = ""
+    private func save(_ draft: AgentSelection) {
+        guard model.saveAPI(draft) else { return }
+        if adding == agent { adding = nil }
+        key = draft.key
+        address = model.agentPreferences.apiBaseURL
+        revealed = false
+        Task { await model.refreshModels(agent, force: true) }
+    }
 
-    var body: some View {
-        let saved = !connection.key.isEmpty
-        if connection.agent == .custom {
-            let value = model.agentPreferences.apiBaseURL
-            field("接口地址", changed: address != nil, save: saveAddress) {
-                TextField("接口地址", text: Binding(get: { address ?? value }, set: { address = $0 == value ? nil : $0 }),
-                          prompt: Text("https://example.com/v1").foregroundStyle(.secondary))
+    private var keyField: some View {
+        let prompt = Text(agent == .custom ? "可选" : "粘贴 API Key").foregroundStyle(.secondary)
+        let toggle = revealed ? "隐藏 API Key" : "显示 API Key"
+        return Group {
+            if revealed {
+                TextField("API Key", text: $key, prompt: prompt)
+            } else {
+                SecureField("API Key", text: $key, prompt: prompt)
             }
         }
-        field("API Key", changed: !input.isEmpty, removable: saved, save: saveKey) {
-            let hint = saved ? "已保存，可输入新 Key" : connection.agent == .custom ? "可选" : "粘贴 API Key"
-            SecureField("API Key", text: $input, prompt: Text(hint).foregroundStyle(.secondary))
-                .disabled(connection.agent == .custom && address != nil)
-        }
-    }
-
-    private func field(_ title: String, changed: Bool, removable: Bool = false,
-                       save: @escaping () -> Void, @ViewBuilder content: () -> some View) -> some View {
-        LabeledContent(title) {
-            HStack {
-                content().inputField().onSubmit(save)
-                if changed {
-                    Button("保存", action: save)
-                } else if removable {
-                    Button("移除") { updateKey("") }
+        .autocorrectionDisabled().lineLimit(1)
+        .padding(.trailing, 52).inputField()
+        .overlay(alignment: .trailing) {
+            if !trimmedKey.isEmpty {
+                HStack(spacing: 10) {
+                    Button(toggle, systemImage: revealed ? "eye.slash" : "eye") { revealed.toggle() }
+                        .help(toggle).accessibilityLabel(toggle)
+                    Button("复制 API Key", systemImage: copied ? "checkmark" : "doc.on.doc") {
+                        NSPasteboard.general.copyText(trimmedKey)
+                        copied = true
+                    }
+                    .help("复制 API Key").accessibilityLabel("复制 API Key")
+                    .task(id: copied) {
+                        guard copied else { return }
+                        try? await Task.sleep(for: .seconds(1))
+                        copied = false
+                    }
                 }
-            }.frame(maxWidth: AgentForm.width)
-        }
-    }
-
-    private func saveAddress() {
-        guard let address, let url = AgentSelection.customURL(address) else { return }
-        model.agentPreferences.apiBaseURL = url.absoluteString
-        self.address = nil
-        Task { await model.refreshModels(.custom, force: true) }
-    }
-
-    private func saveKey() {
-        guard connection.agent != .custom || address == nil,
-              !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        updateKey(input)
-    }
-
-    private func updateKey(_ key: String) {
-        model.saveKey(key, for: connection.agent)
-        if model.keyError == nil {
-            input = ""
-            Task { await model.refreshModels(connection.agent, force: true) }
+                .labelStyle(.iconOnly).buttonStyle(.quiet).padding(.trailing, 10)
+            }
         }
     }
 }

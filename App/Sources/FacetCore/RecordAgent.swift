@@ -27,7 +27,7 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
         case .deepseek: "DeepSeek"
         case .alibabaCN: "阿里云百炼"
         case .openrouter: "OpenRouter"
-        case .custom: "自定义"
+        case .custom: "自定义 API"
         }
     }
 

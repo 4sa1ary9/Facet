@@ -58,7 +58,7 @@ struct NotePalette {
     var background: Color { Color(nsColor: colors.bgBase.nsColor) }
     var foreground: Color { Color(nsColor: colors.fgBase.nsColor) }
     var heading: Color { Color(nsColor: colors.headingColor.nsColor) }
-    var accent: Color { Color(nsColor: colors.accent.nsColor) }
+    var link: Color { Color(nsColor: colors.accent.nsColor) }
 
     init(_ theme: NoteTheme, background: String, foreground: String, heading: String, link: String,
          keyword: String, string: String, number: String, function: String, type: String) {

@@ -39,7 +39,7 @@ struct AgentForm: View {
                     Button("打开设置…") {
                         model.showAgentSettings = true
                         openSettings()
-                    }.buttonStyle(.link)
+                    }.buttonStyle(.quiet)
                 }.interfaceFont(.callout)
             }
         } else {

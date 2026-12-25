@@ -46,7 +46,6 @@ struct SettingsView: View {
     @State private var scope: SettingsSection?
     @State private var query = ""
     @FocusState private var listFocused: Bool
-    private var themes = ThemeChoice()
 
     init(browser: BrowserModel, today: TodayModel) {
         self.browser = browser
@@ -97,7 +96,7 @@ struct SettingsView: View {
         }
         .background(Color(white: scheme == .dark ? 0.095 : 1))
         .interfaceFont(.body)
-        .tint(themes.active.palette.accent)
+        .tint(.ink)
         .onChange(of: today.showAgentSettings, initial: true) {
             if today.showAgentSettings {
                 query = ""
@@ -142,10 +141,10 @@ struct SettingsView: View {
                     }.pickerStyle(.inline).labelsHidden()
                 } label: {
                     Image(systemName: scope == nil ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
-                        .foregroundStyle(scope == nil ? Color.secondary : themes.active.palette.accent)
+                        .foregroundStyle(scope == nil ? Color.secondary : .accent)
                         .frame(width: 24, height: 30)
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .buttonStyle(.quiet).menuIndicator(.hidden).fixedSize()
                 .accessibilityLabel("筛选板块").help(scope?.rawValue ?? "筛选板块")
             }
             .padding(.bottom, 10)

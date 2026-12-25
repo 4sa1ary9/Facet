@@ -85,7 +85,7 @@ struct HighlightSidebar: View {
         return Button { browser.openHighlight(mark) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Image(systemName: icon).interfaceFont(.caption)
-                    .foregroundStyle(due ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(due ? AnyShapeStyle(.accent) : AnyShapeStyle(.secondary))
                     .accessibilityLabel(mark.paused ? "已暂停" : due ? "今日待复习" : "下次复习 " + mark.due)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: mark.anchor.text).interfaceFont(.body).lineLimit(3).multilineTextAlignment(.leading)

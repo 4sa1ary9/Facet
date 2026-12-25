@@ -1,5 +1,19 @@
 import SwiftUI
 
+// 图标和操作用墨灰，进度、开关和新内容用低饱和的灰蓝。笔记里的链接仍用主题自己的颜色。
+extension ShapeStyle where Self == Color {
+    static var ink: Color { Color(light: "#4A4D54", dark: "#B9BDC6") }
+    static var accent: Color { Color(light: "#4F758E", dark: "#86A8BE") }
+}
+
+private extension Color {
+    init(light: String, dark: String) {
+        self.init(nsColor: NSColor(name: nil) {
+            NSColor(hex: $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light)
+        })
+    }
+}
+
 // 系统控件在窗口激活时用整块强调色，与界面的灰阶不搭。全应用的按钮、选项和输入框改用这里的样式。
 extension View {
     func controlStyles() -> some View {
@@ -12,6 +26,32 @@ extension View {
 
     func inputField() -> some View {
         textFieldStyle(.plain).modifier(InputField())
+    }
+}
+
+extension ButtonStyle where Self == QuietButtonStyle {
+    static var quiet: Self { QuietButtonStyle() }
+}
+
+// 图标按钮和文字操作平时没有底色，悬停时显示浅灰底。
+struct QuietButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        QuietLabel(configuration: configuration)
+    }
+}
+
+private struct QuietLabel: View {
+    let configuration: ButtonStyle.Configuration
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 6).inset(by: -4)
+        configuration.label
+            .foregroundStyle(enabled ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+            .background(.primary.opacity(!enabled ? 0 : configuration.isPressed ? 0.12 : hovered ? 0.07 : 0), in: shape)
+            .contentShape([.interaction, .focusEffect], shape)
+            .onHover { hovered = $0 }
     }
 }
 
@@ -38,7 +78,7 @@ private struct ControlLabel: View {
     @State private var hovered = false
 
     var body: some View {
-        let accented = enabled && (primary || shortcut == .defaultAction)
+        let filled = enabled && (primary || shortcut == .defaultAction)
         let level = !enabled ? 0.03 : configuration.isPressed ? 0.12 : hovered ? 0.085 : 0.05
         HStack(spacing: 0) {
             configuration.label.lineLimit(menu ? 1 : nil).truncationMode(.middle)
@@ -48,9 +88,9 @@ private struct ControlLabel: View {
                     .foregroundStyle(.secondary).opacity(enabled ? 1 : 0.5).accessibilityHidden(true)
             }
         }
-        .foregroundStyle(accented ? AnyShapeStyle(.tint) : enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
-        .modifier(ControlSurface(fill: accented ? AnyShapeStyle(.tint.opacity(level * 2.6)) : AnyShapeStyle(.primary.opacity(level)),
-                                 border: accented ? AnyShapeStyle(.tint.opacity(0.18)) : nil))
+        .foregroundStyle(filled ? AnyShapeStyle(.background) : enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+        .modifier(ControlSurface(fill: AnyShapeStyle(.primary.opacity(filled ? 0.9 - level * 2 : level)),
+                                 border: filled ? AnyShapeStyle(.clear) : nil))
         .onHover { hovered = $0 }
     }
 }
@@ -81,7 +121,7 @@ private struct InputField: ViewModifier {
 
     func body(content: Content) -> some View {
         content.focused($focused)
-            .modifier(ControlSurface(border: focused ? AnyShapeStyle(.tint.opacity(0.6)) : nil))
+            .modifier(ControlSurface(border: focused ? AnyShapeStyle(.accent.opacity(0.7)) : nil))
             .onTapGesture { focused = true }
     }
 }
@@ -198,7 +238,7 @@ struct SwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         LabeledContent {
             Button { configuration.isOn.toggle() } label: {
-                Capsule().fill(configuration.isOn ? AnyShapeStyle(.tint.opacity(0.7)) : AnyShapeStyle(.primary.opacity(0.13)))
+                Capsule().fill(configuration.isOn ? AnyShapeStyle(.accent.opacity(0.85)) : AnyShapeStyle(.primary.opacity(0.13)))
                     .frame(width: 34, height: 20)
                     .overlay(alignment: configuration.isOn ? .trailing : .leading) {
                         Circle().fill(.white).shadow(color: .black.opacity(0.2), radius: 1, y: 0.5).padding(2)
@@ -222,7 +262,7 @@ private struct CheckboxStyle: ToggleStyle {
         Button { configuration.isOn.toggle() } label: {
             HStack(spacing: 7) {
                 let shape = RoundedRectangle(cornerRadius: 4)
-                shape.fill(configuration.isOn ? AnyShapeStyle(.tint.opacity(0.7)) : AnyShapeStyle(.primary.opacity(0.05)))
+                shape.fill(configuration.isOn ? AnyShapeStyle(.accent.opacity(0.85)) : AnyShapeStyle(.primary.opacity(0.05)))
                     .strokeBorder(.primary.opacity(configuration.isOn ? 0 : 0.2))
                     .overlay {
                         if configuration.isOn {

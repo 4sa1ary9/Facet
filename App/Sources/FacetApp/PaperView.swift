@@ -110,7 +110,7 @@ private struct PaperOption: View {
                     else if writable && part == .pdf { Image(systemName: "plus").interfaceFont(.caption) }
                 }
             }
-            .foregroundStyle(missing ? Color.secondary : selected ? Color.accentColor : Color.primary)
+            .foregroundStyle(missing ? .secondary : .primary)
             .padding(.horizontal, 9).frame(height: 29)
             .background(.tint.opacity(selected ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 6))
             .background(.primary.opacity(hovering ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 6))
@@ -143,7 +143,7 @@ struct PaperComparison: View {
             }
         }
         .labelStyle(.iconOnly).menuIndicator(.hidden).fixedSize().help("在右侧分屏对照")
-        .buttonStyle(.borderless).controlSize(.small)
+        .buttonStyle(.quiet).controlSize(.small)
     }
 }
 
@@ -281,7 +281,7 @@ struct PDFPageControl: View {
                 .onChange(of: editing) { if !editing { input = String(tab.page) } }
                 .onChange(of: tab.page, initial: true) { input = String(tab.page) }
             Text("/ \(count)").monospacedDigit()
-            HStack(spacing: 0) {
+            HStack(spacing: 8) {
                 turn("上一页", "chevron.up", by: -1)
                 turn("下一页", "chevron.down", by: 1)
             }
@@ -290,9 +290,9 @@ struct PDFPageControl: View {
 
     private func turn(_ title: String, _ symbol: String, by step: Int) -> some View {
         Button { tab.page += step } label: {
-            Image(systemName: symbol).frame(width: 22, height: 22).contentShape(Rectangle())
+            Image(systemName: symbol).frame(width: 16, height: 16)
         }
-        .buttonStyle(.borderless).buttonRepeatBehavior(.enabled)
+        .buttonStyle(.quiet).buttonRepeatBehavior(.enabled)
         .disabled(!(1...count).contains(tab.page + step)).help(title).accessibilityLabel(title)
     }
 }
@@ -341,7 +341,7 @@ struct PDFFindBar: View {
                 .disabled(search.matches.isEmpty)
             Button("关闭查找", systemImage: "xmark") { tab.pdfSearch = nil }
         }
-        .buttonStyle(.borderless).labelStyle(.iconOnly)
+        .buttonStyle(.quiet).labelStyle(.iconOnly)
         .padding(.horizontal, 14).frame(maxWidth: 560, minHeight: 50)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
         .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(.separator) }

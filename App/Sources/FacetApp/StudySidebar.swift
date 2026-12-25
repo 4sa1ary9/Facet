@@ -217,7 +217,7 @@ private struct CardButton: View {
         Button { showing.toggle() } label: {
             HStack(spacing: 7) {
                 Image(systemName: icon).interfaceFont(.caption)
-                    .foregroundStyle(due ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(due ? AnyShapeStyle(.accent) : AnyShapeStyle(.secondary))
                     .accessibilityLabel(hint)
                 Text(point.title).interfaceFont(.body).lineLimit(2).multilineTextAlignment(.leading)
                 if pinned { Image(systemName: "star.fill").interfaceFont(.caption).foregroundStyle(.secondary) }
@@ -239,7 +239,7 @@ private struct CardButton: View {
                 HStack {
                     Text(point.path).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                     Spacer()
-                    if selected != nil { Text("今日待办").foregroundStyle(.tint) }
+                    if selected != nil { Text("今日待办").foregroundStyle(.accent) }
                     else if !due, let date = point.due { Text("下次复习 " + date) }
                     else {
                         Button("加入今日待办") {

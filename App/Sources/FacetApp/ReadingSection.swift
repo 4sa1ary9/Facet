@@ -22,7 +22,7 @@ struct ReadingSection: View {
                         ForEach(study.conflicts.keys.sorted(), id: \.self) { id in
                             Text(id).fontWeight(.medium)
                             ForEach((study.conflicts[id] ?? []).sorted(), id: \.self) { path in
-                                Button(path) { browser.open(path) }.buttonStyle(.borderless)
+                                Button(path) { browser.open(path) }.buttonStyle(.quiet)
                             }
                         }
                     }.dashboardCard()
@@ -111,7 +111,7 @@ struct ReadingSection: View {
                 Text("\(count) 条 · 约 \(minutes) 分钟").interfaceFont(.callout).foregroundStyle(.secondary)
             }
             Spacer()
-            Button("开始") { model.startHighlights(browser) }.buttonStyle(.borderless)
+            Button("开始") { model.startHighlights(browser) }.buttonStyle(.quiet)
         }.padding(.vertical, 5)
     }
 
@@ -135,7 +135,7 @@ struct ReadingSection: View {
                 Image(systemName: row.done ? "checkmark.circle.fill" : "circle").frame(width: 18).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 3) {
                     if let target = row.target, let path = target.path {
-                        Button(row.text) { browser.open(path, line: target.line) }.buttonStyle(.borderless)
+                        Button(row.text) { browser.open(path, line: target.line) }.buttonStyle(.quiet)
                     } else { Text(verbatim: row.text) }
                     if !row.notes.isEmpty {
                         Text(verbatim: row.notes.joined(separator: "\n")).interfaceFont(.callout).foregroundStyle(.secondary)
@@ -175,7 +175,7 @@ struct ReadingSection: View {
                     Button("放入候选区") { model.change(item, to: .add, browser: browser) }
                     LaterReadingOptions(item: item, model: model, browser: browser)
                 }.labelStyle(.iconOnly).menuIndicator(.hidden).pointerStyle(.link).help("阅读安排")
-            }.padding(.vertical, 5).buttonStyle(.borderless)
+            }.padding(.vertical, 5).buttonStyle(.quiet)
         }
     }
 

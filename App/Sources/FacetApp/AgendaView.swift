@@ -27,7 +27,7 @@ struct AgendaView: View {
                 }
             }
             if let error {
-                Button(error + "  ·  重试") { self.error = nil; refresh() }.buttonStyle(.borderless)
+                Button(error + "  ·  重试") { self.error = nil; refresh() }.buttonStyle(.quiet)
             }
         }
         .onChange(of: now, initial: true) { refresh() }
@@ -45,7 +45,7 @@ struct AgendaView: View {
                     HStack {
                         Button { finish(item) } label: {
                             Image(systemName: "circle").interfaceFont(.title3)
-                        }.buttonStyle(.borderless).pointerStyle(.link).accessibilityLabel("完成" + item.title)
+                        }.buttonStyle(.quiet).pointerStyle(.link).accessibilityLabel("完成" + item.title)
                         Text(item.title).lineLimit(2).help(item.title)
                         Spacer()
                         if item.due < Calendar.current.startOfDay(for: now) {
@@ -103,7 +103,7 @@ struct AgendaView: View {
                 Image(systemName: "gearshape")
             }.pointerStyle(.link).accessibilityLabel("系统设置 · " + name).help("在系统设置中管理" + name + "权限")
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.quiet)
         .help(type == .event ? "允许访问日历后显示今天的安排" : "允许访问提醒事项后可查看并完成到期的待办")
     }
 

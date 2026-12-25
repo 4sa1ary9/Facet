@@ -9,7 +9,6 @@ struct LearningOverview: View {
     @State private var selected: String?
     @Environment(\.calendar) private var calendar
     @Environment(\.colorScheme) private var scheme
-    private var themes = ThemeChoice()
 
     var body: some View {
         let data = study.overview(calendar: calendar)
@@ -20,7 +19,7 @@ struct LearningOverview: View {
             ZStack {
                 Circle().stroke(.primary.opacity(0.1), lineWidth: 6)
                 Circle().trim(from: 0, to: min(1, CGFloat(study.spent) / CGFloat(max(1, study.budget))))
-                    .stroke(themes.active.palette.accent, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                    .stroke(.accent, style: StrokeStyle(lineWidth: 6, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }.frame(width: 48, height: 48)
             VStack(alignment: .leading, spacing: 5) {
@@ -56,7 +55,7 @@ struct LearningOverview: View {
                                     if item.count > 0 { Text("\(item.count)").monospacedDigit().fixedSize() }
                                     UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3)
                                         .fill(item.count == 0 ? Color.gray.opacity(0.35)
-                                              : themes.active.palette.accent.opacity(isToday ? 1 : 0.55))
+                                              : Color.accent.opacity(isToday ? 1 : 0.55))
                                         .frame(width: 8, height: height)
                                     Text(isToday ? "今" : weekday(item.date)).fontWeight(isToday ? .semibold : .regular)
                                         .foregroundStyle(isToday ? .primary : .secondary).padding(.top, 2)
@@ -77,7 +76,7 @@ struct LearningOverview: View {
     }
 
     private var historyButton: some View {
-        Button("全部记录") { showingHistory = true }.buttonStyle(.borderless).fixedSize()
+        Button("全部记录") { showingHistory = true }.buttonStyle(.quiet).fixedSize()
     }
 
     private func dateLabel(_ date: Date) -> String {
@@ -107,9 +106,8 @@ struct LearningOverview: View {
 
     private func cell(_ item: Learning.Day) -> some View {
         let label = "\(dateLabel(item.date)) · 完成 \(item.count) 项"
-        let accent = themes.active.palette.accent
         let opacity = scheme == .dark ? [0, 0.30, 0.51, 0.74, 1.0] : [0, 0.24, 0.48, 0.73, 1.0]
-        let color = item.count == 0 ? Color.gray.opacity(0.18) : accent.opacity(opacity[item.level])
+        let color = item.count == 0 ? Color.gray.opacity(0.18) : Color.accent.opacity(opacity[item.level])
         let square = RoundedRectangle(cornerRadius: 2).fill(color)
             .overlay {
                 if item.id == study.day { RoundedRectangle(cornerRadius: 2).stroke(.primary, lineWidth: 1) }
@@ -176,7 +174,7 @@ struct CompletedRows: View {
             browser.resume(path, line: point?.line)
         } label: {
             Text(study.link(path, point: point).title).multilineTextAlignment(.leading)
-        }.buttonStyle(.borderless).foregroundStyle(.tint).help(path)
+        }.buttonStyle(.quiet).help(path)
     }
 }
 
@@ -206,7 +204,7 @@ private struct HistorySheet: View {
                         Divider()
                     }
                     if !showAll && historyDays > 0 && dates.count > historyDays {
-                        Button("显示更早的记录") { showAll = true }.buttonStyle(.borderless)
+                        Button("显示更早的记录") { showAll = true }.buttonStyle(.quiet)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }

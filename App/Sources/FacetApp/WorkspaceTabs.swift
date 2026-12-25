@@ -198,7 +198,7 @@ extension WorkspaceView {
         if let path = model.readingTarget(for: tab), let study = today.learning {
             DocumentCompletion(path: path, study: study, model: today, browser: model, document: tab)
                 .labelStyle(.titleAndIcon).controlSize(.regular)
-                .tint(themes.active.palette.accent)
+                .tint(.ink)
         }
     }
 
@@ -212,7 +212,7 @@ extension WorkspaceView {
                 let corner = CGRect(x: proxy.size.width - 190, y: proxy.size.height - 62, width: 190, height: 62)
                 let covered = tab.highlightButton?.frame(in: proxy.size).intersects(corner) == true
                 TaskCompletion(task: task, tasks: tasks, tab: tab, model: today, browser: model)
-                    .tint(themes.active.palette.accent)
+                    .tint(.ink)
                     .padding(18)
                     .opacity(covered ? 0 : 1).allowsHitTesting(!covered)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)

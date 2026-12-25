@@ -54,8 +54,8 @@ struct WorkspaceView: View {
             if files { libraryMenu } else { Spacer(minLength: 0) }
             Toggle(isOn: Binding(get: { model.focusOnly }, set: { model.focusOnly = $0 })) {
                 Label("专注区", systemImage: "scope").labelStyle(.iconOnly)
-                    .foregroundStyle(model.focusOnly ? themes.active.palette.accent : Color.secondary)
-                    .workspaceTab(background: themes.active.palette.accent.opacity(model.focusOnly ? 0.16 : 0))
+                    .foregroundStyle(model.focusOnly ? Color.ink : .secondary)
+                    .workspaceTab(background: .primary.opacity(model.focusOnly ? 0.085 : 0))
             }
             .toggleStyle(.button).buttonStyle(.plain)
             .help("只看专注区和今日待办")
@@ -84,7 +84,7 @@ struct WorkspaceView: View {
         } detail: {
             behindPicker(panes).overlay {
                 if let mode = model.picker {
-                    LinkPicker(model: model, mode: mode, accent: themes.active.palette.accent)
+                    LinkPicker(model: model, mode: mode)
                         .frame(maxWidth: 580, maxHeight: 488)
                         .background {
                             RoundedRectangle(cornerRadius: 16)
@@ -143,7 +143,7 @@ struct WorkspaceView: View {
         .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
         .toolbar(id: "Facet.workspace") { actions }
         .windowToolbarFullScreenVisibility(.visible)
-        .tint(themes.active.palette.accent)
+        .tint(.ink)
         .focusedSceneValue(model)
         .windowDismissBehavior(!model.autosave && model.hasDrafts ? .disabled : .automatic)
         .background(WindowCloseButton(model: model))
@@ -474,6 +474,9 @@ private struct NoteList: View {
                 Text("M↓").font(.system(size: 9, weight: .semibold, design: .rounded))
                     .foregroundStyle(.secondary)
             }.help(name + "\n" + url.path).tag(url.path)
+                .background(PlainListSelection())
+                .listRowBackground(RoundedRectangle(cornerRadius: 7).padding(.horizontal, 10)
+                    .foregroundStyle(.primary.opacity(model.file?.path == url.path ? 0.1 : 0)))
         }
     }
 
@@ -494,6 +497,19 @@ private struct NoteList: View {
     @concurrent private static func contents(of library: FacetCore.Library, pdfs: SidebarPDF) async throws -> [String: [URL]] {
         try library.sidebarTree(pdfs: pdfs)
     }
+}
+
+// 系统列表的选中行在窗口激活时是整块蓝色。去掉后由行背景显示浅灰选中，与其他侧栏一致。
+private struct PlainListSelection: NSViewRepresentable {
+    final class Anchor: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            (enclosingScrollView?.documentView as? NSTableView)?.selectionHighlightStyle = .none
+        }
+    }
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func updateNSView(_ view: Anchor, context: Context) {}
 }
 
 private struct NewItems: View {

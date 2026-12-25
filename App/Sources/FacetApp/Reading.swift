@@ -153,7 +153,7 @@ struct AppearancePreferences: View {
                         .font(Font(EditorTheme.cssFont(families: [style.family], size: 14, weight: 600)))
                         .foregroundStyle(palette.heading)
                     Spacer()
-                    Text("原文 ↗").interfaceFont(.caption).foregroundStyle(palette.accent)
+                    Text("原文 ↗").interfaceFont(.caption).foregroundStyle(palette.link)
                 }
                 HStack(spacing: 0) {
                     Text("let ").foregroundStyle(Color(nsColor: palette.syntax["keyword"]!))

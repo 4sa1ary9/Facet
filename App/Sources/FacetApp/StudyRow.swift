@@ -358,7 +358,7 @@ struct StudyRow: View {
                     }
                 }
             }
-        }.padding(.vertical, 5).buttonStyle(.borderless)
+        }.padding(.vertical, 5).buttonStyle(.quiet)
         // 悬停底色向两侧各留 6 pt，内容仍与分隔线对齐。
         .padding(.horizontal, 6).modifier(StudyRowBackground(selected: false)).padding(.horizontal, -6)
         .onChange(of: browser.revision) { if answer != nil { refreshPreview() } }
@@ -390,7 +390,7 @@ struct StudyAnswer: View {
                 if answer.truncated || clipped {
                     HStack {
                         Text("…").foregroundStyle(.secondary)
-                        Button("打开全文") { browser.resume(answer.path, line: answer.line, taskID: taskID) }.buttonStyle(.borderless)
+                        Button("打开全文") { browser.resume(answer.path, line: answer.line, taskID: taskID) }.buttonStyle(.quiet)
                     }
                 }
             }

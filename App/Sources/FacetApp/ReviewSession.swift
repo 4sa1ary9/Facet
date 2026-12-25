@@ -289,7 +289,7 @@ struct ReviewSessionView: View {
             let number = min(session.position + 1, session.count)
             HStack(spacing: 12) {
                 Text("\(number) / \(session.count)").monospacedDigit()
-                ProgressView(value: Double(number), total: Double(session.count))
+                ProgressView(value: Double(number), total: Double(session.count)).tint(.accent)
                     .progressViewStyle(.linear).accessibilityLabel("复习进度")
                 if let point = session.current {
                     Button("打开笔记  O") { model.openReviewPoint(point, browser: browser) }
@@ -299,7 +299,7 @@ struct ReviewSessionView: View {
                 }
                 Button("退出  Esc") { model.review = nil }
             }
-            .buttonStyle(.borderless).frame(maxWidth: 760).padding(.horizontal, 16).workspaceHeader()
+            .buttonStyle(.quiet).frame(maxWidth: 760).padding(.horizontal, 16).workspaceHeader()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let point = session.current { card(point) }
@@ -411,12 +411,12 @@ struct ReviewSessionView: View {
                         let point = session.queue[score.position]
                         Button { model.openReviewPoint(point, browser: browser) } label: {
                             Text(point.title).multilineTextAlignment(.leading)
-                        }.buttonStyle(.borderless)
+                        }.buttonStyle(.quiet)
                     } else {
                         let mark = session.marks[score.position]
                         Button { browser.openHighlight(mark) } label: {
                             Text(verbatim: mark.anchor.text).lineLimit(2).multilineTextAlignment(.leading)
-                        }.buttonStyle(.borderless)
+                        }.buttonStyle(.quiet)
                     }
                     Spacer()
                     if score.grade == .again { Text("忘了") }

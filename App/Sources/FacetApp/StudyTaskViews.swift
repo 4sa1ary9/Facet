@@ -61,7 +61,7 @@ struct StageTag: View {
 
     var body: some View {
         let (name, hint, style): (String, String, AnyShapeStyle) = switch stage {
-        case .fresh: ("new", "之前没有学过", AnyShapeStyle(.tint))
+        case .fresh: ("new", "之前没有学过", AnyShapeStyle(.accent))
         case .ongoing: ("continue", "读过一部分，还没读完", AnyShapeStyle(.secondary))
         case .review: ("review", "之前学过或读完过", AnyShapeStyle(.secondary))
         }
@@ -141,7 +141,7 @@ struct StudyGroups<Row: View>: View {
                     Text("整组加入")
                 }
             }
-            .buttonStyle(.borderless).pointerStyle(.link)
+            .buttonStyle(.quiet).pointerStyle(.link)
             .disabled(limit != nil).help(limit ?? "将这 \(group.count) 项加入今日待办")
             Spacer()
             Text("共 \(group.reduce(0) { $0 + study.manualMinutes(for: $1) }) 分钟")
@@ -257,7 +257,7 @@ struct RelatedTaskSheet: View {
             }
             Button("解除关联") {
                 error = model.updateStudy(browser, "解除关联", undoable: false) { try $0.separate(task, from: source) }.error
-            }.buttonStyle(.borderless).help("只解除关联，保留各自的任务")
+            }.buttonStyle(.quiet).help("只解除关联，保留各自的任务")
         }
     }
 }

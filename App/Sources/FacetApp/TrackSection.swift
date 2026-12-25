@@ -27,7 +27,7 @@ struct TrackSection: View {
                             }
                         }
                     }
-                    .menuStyle(.borderlessButton).labelStyle(.iconOnly).menuIndicator(.hidden).fixedSize()
+                    .buttonStyle(.quiet).labelStyle(.iconOnly).menuIndicator(.hidden).fixedSize()
                 }
             }
             if creating {
@@ -98,7 +98,7 @@ private struct TrackRow: View {
                         .disabled(model.research?.id == track.id || queued)
                     Button("结束主线") { model.endTrack(track.id, browser: browser) }
                 }
-                .menuStyle(.borderlessButton).labelStyle(.iconOnly).menuIndicator(.hidden).fixedSize()
+                .buttonStyle(.quiet).labelStyle(.iconOnly).menuIndicator(.hidden).fixedSize()
                 .popover(isPresented: $editing) { TrackEditor(track: track, model: model, browser: browser) }
             }
             if let error = model.researchErrors[track.id] {
@@ -146,7 +146,7 @@ private struct TrackRow: View {
                             let text = ([topic.title, gap] + track.sources.map(\.url)).joined(separator: "\n")
                             NSPasteboard.general.copyText(text)
                             browser.message = "已复制补充需求"
-                        }.labelStyle(.iconOnly).buttonStyle(.borderless).help("复制补充需求")
+                        }.labelStyle(.iconOnly).buttonStyle(.quiet).help("复制补充需求")
                     } else {
                         Text(count > 0 ? "已学 \(count) 项" : "未开始").foregroundStyle(.secondary).fixedSize()
                     }
@@ -159,7 +159,7 @@ private struct TrackRow: View {
             ForEach(track.sources.indices, id: \.self) { i in
                 let source = track.sources[i]
                 if let link = source.link {
-                    Link(destination: link) { Text(verbatim: source.title).multilineTextAlignment(.leading) }.buttonStyle(.link).help(source.url)
+                    Link(destination: link) { Text(verbatim: source.title).multilineTextAlignment(.leading).foregroundStyle(.accent) }.buttonStyle(.quiet).help(source.url)
                 }
             }
         }

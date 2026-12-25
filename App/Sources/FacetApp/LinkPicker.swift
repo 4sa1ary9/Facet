@@ -91,7 +91,6 @@ struct LinkPicker: View {
 
     let model: BrowserModel
     let mode: PickerMode
-    let accent: Color
     @FocusState private var focused: Bool
     @State private var query = ""
     @State private var selection: TextSelection?
@@ -190,7 +189,7 @@ struct LinkPicker: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.leading, CGFloat(item.level) * 14)
                             .padding(.horizontal, 12).padding(.vertical, 7)
-                            .background(i == selected ? accent.opacity(0.13) : .clear,
+                            .background(i == selected ? Color.primary.opacity(0.085) : .clear,
                                         in: RoundedRectangle(cornerRadius: 7))
                             .contentShape(Rectangle())
                         }
@@ -228,7 +227,7 @@ struct LinkPicker: View {
     private func highlight(_ string: String) -> Text {
         var value = AttributedString(string)
         if !term.isEmpty, let match = value.range(of: term, options: .caseInsensitive) {
-            value[match].foregroundColor = accent
+            value[match].foregroundColor = .accent
             value[match].inlinePresentationIntent = .stronglyEmphasized
         }
         return Text(value)

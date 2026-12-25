@@ -128,7 +128,7 @@ struct AgentResult: View {
                     Button("放弃") { model.discardProposal() }
                 }.disabled(model.busy)
             }
-        }.buttonStyle(.borderless).frame(maxWidth: .infinity, alignment: .leading)
+        }.buttonStyle(.quiet).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func reply(_ turn: Turn) -> some View {
@@ -178,7 +178,7 @@ struct AgentSidebar: View {
                 Button("新对话", systemImage: "square.and.pencil") { model.newChat() }
                     .disabled(model.busy).help("新对话")
             }
-            .buttonStyle(.borderless).labelStyle(.iconOnly).padding(.horizontal, 14).workspaceHeader()
+            .buttonStyle(.quiet).labelStyle(.iconOnly).padding(.horizontal, 14).workspaceHeader()
             ScrollViewReader { reader in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
@@ -262,7 +262,7 @@ struct AgentSidebar: View {
                     browser.composerSelection = NSRange(location: question.utf16.count, length: 0)
                     DispatchQueue.main.async { browser.focusComposer() }
                 }
-                .buttonStyle(.borderless).multilineTextAlignment(.leading)
+                .buttonStyle(.quiet).multilineTextAlignment(.leading)
             }
         }
     }

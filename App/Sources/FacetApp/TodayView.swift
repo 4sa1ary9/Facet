@@ -57,7 +57,7 @@ struct TodayView: View {
         }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now = $0 }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in now = .now }
-        .tint(themes.active.palette.accent)
+        .tint(.ink)
         .background(themes.active.isDark ? themes.active.palette.background : Color.clear)
         .frame(minWidth: 370, minHeight: 350)
         .sheet(isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })) {
@@ -141,7 +141,7 @@ struct TodayView: View {
             }.menuStyle(.borderlessButton).fixedSize().disabled(model.busy)
                 .pointerStyle(model.busy ? .default : .link)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.quiet)
         .padding(.horizontal, 18)
     }
 
@@ -156,7 +156,7 @@ struct TodayView: View {
                         Spacer()
                         Text(Copy.working).foregroundStyle(.secondary)
                         Text(run.startedAt, style: .timer).monospacedDigit().foregroundStyle(.secondary)
-                        Button("停止", action: model.stopProcessing).buttonStyle(.borderless)
+                        Button("停止", action: model.stopProcessing).buttonStyle(.quiet)
                     }
                 }
                 ForEach(items) { row in
@@ -311,7 +311,7 @@ private struct TodayRow: View {
             ForEach(row.actions, id: \.title) { action in
                 Button(action.title, systemImage: action.symbol, action: action.perform)
                     .disabled(action.disabled).pointerStyle(action.disabled ? .default : .link).help(action.title)
-            }.labelStyle(.iconOnly).buttonStyle(.borderless)
+            }.labelStyle(.iconOnly).buttonStyle(.quiet)
         }
         .padding(.vertical, 4)
     }

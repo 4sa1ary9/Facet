@@ -58,7 +58,7 @@ struct CandidateSection: View {
                     enteringTopic = true
                 }
             }
-            .menuStyle(.borderlessButton).labelStyle(.iconOnly).menuIndicator(.hidden)
+            .buttonStyle(.quiet).labelStyle(.iconOnly).menuIndicator(.hidden)
             .fixedSize().disabled(model.busy || role == nil).help("更多推荐方式")
         }
         if model.choosingTopic, let role {
@@ -91,7 +91,7 @@ struct CandidateSection: View {
         let stage = item.stage(in: study.plan)
         return HStack(alignment: .firstTextBaseline, spacing: 9) {
             Button("加入今日待办", systemImage: "plus.circle") { addToToday([item.id]) }
-                .labelStyle(.iconOnly).buttonStyle(.borderless).interfaceFont(.title3)
+                .labelStyle(.iconOnly).buttonStyle(.quiet).interfaceFont(.title3)
                 .pointerStyle(.link).help("加入今日待办")
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -160,7 +160,7 @@ struct CandidateSection: View {
                 if article.automatic != true { Button("移除阅读安排") { model.change(article, to: .dismiss, browser: browser) } }
             }
         }
-        .menuStyle(.borderlessButton).labelStyle(.iconOnly).menuIndicator(.hidden)
+        .buttonStyle(.quiet).labelStyle(.iconOnly).menuIndicator(.hidden)
         .fixedSize().pointerStyle(.link).help("候选操作")
     }
 

@@ -32,7 +32,7 @@ struct ReadingOverlay: View {
                             resumed = false
                             clip.scroll(to: .zero)
                             tab.editor.scrollView.reflectScrolledClipView(clip)
-                        }.buttonStyle(.borderless)
+                        }.buttonStyle(.quiet)
                     }
                     .interfaceFont(.callout).padding(.horizontal, 14).padding(.vertical, 7)
                     .background(.regularMaterial, in: Capsule()).padding(.top, 10)

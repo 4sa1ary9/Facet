@@ -12,9 +12,9 @@ let maxPasteImageSize = 5 * 1024 * 1024
 public struct PastePayload {
     public var plain: String?
     public var html: String?
-    /// First image item: data, `File.type` subtype ("png", "jpeg"...), `File.name`.
-    public var image: (data: Data, format: String, name: String)?
-    public init(plain: String? = nil, html: String? = nil, image: (data: Data, format: String, name: String)? = nil) {
+    /// First image item, retaining the type of the bytes that will be saved.
+    public var image: (data: Data, type: UTType, name: String)?
+    public init(plain: String? = nil, html: String? = nil, image: (data: Data, type: UTType, name: String)? = nil) {
         self.plain = plain; self.html = html; self.image = image
     }
 
@@ -27,8 +27,8 @@ public struct PastePayload {
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
             for u in urls {
                 guard let t = UTType(filenameExtension: u.pathExtension), t.conforms(to: .image),
-                      let mime = t.preferredMIMEType, let data = try? Data(contentsOf: u) else { continue }
-                p.image = (data, String(mime.split(separator: "/").last ?? "png"), u.lastPathComponent)
+                      let data = try? Data(contentsOf: u) else { continue }
+                p.image = (data, t, u.lastPathComponent)
                 return p
             }
             if !urls.isEmpty { return p }
@@ -37,12 +37,12 @@ public struct PastePayload {
         // expose images alongside web content (HTML/RTF from a text copy).
         let hasWebContent = pb.types?.contains(where: { $0 == .html || $0 == .rtf || $0 == .rtfd }) == true
         if !hasWebContent {
-            if let d = pb.data(forType: .png) { p.image = (d, "png", "image.png") }
-            else if let d = pb.data(forType: NSPasteboard.PasteboardType("public.jpeg")) { p.image = (d, "jpeg", "image.jpeg") }
+            if let d = pb.data(forType: .png) { p.image = (d, .png, "image.png") }
+            else if let d = pb.data(forType: NSPasteboard.PasteboardType("public.jpeg")) { p.image = (d, .jpeg, "image.jpeg") }
             else if let d = pb.data(forType: .tiff), let rep = NSBitmapImageRep(data: d),
                     let png = rep.representation(using: .png, properties: [:]) {
                 // WebKit hands TIFF clipboard images to the page as PNG
-                p.image = (png, "png", "image.png")
+                p.image = (png, .png, "image.png")
             }
         }
         return p
@@ -62,7 +62,7 @@ extension EditorFeatures {
     public func paste(_ p: PastePayload) {
         if pasteFrontmatter(p) { return }
         if pasteLinkOverSelection(p) { return }
-        if let img = p.image { pasteImage(img.data, format: img.format, name: img.name); return }
+        if let img = p.image { pasteImage(img.data, type: img.type, name: img.name); return }
         if pasteRichText(p) { return }
         pastePlain(p.plain ?? "")
     }
@@ -110,9 +110,14 @@ extension EditorFeatures {
     /// `handleImagePaste`: save under `attachments/`, insert `![name](dest)` on its own
     /// line and put the caret on the next line, so the image renders right away
     /// (with the caret on its line it would stay as source).
-    func pasteImage(_ data: Data, format: String, name: String) {
-        guard data.count <= maxPasteImageSize, let path = editor.savePastedImage?(data, format) else { return }
-        let md = "![\(name)](\(LinkPaths.formatMarkdownDestination(path)))"
+    func pasteImage(_ data: Data, type: UTType, name: String) {
+        guard data.count <= maxPasteImageSize, type.conforms(to: .image),
+              let ext = type.preferredFilenameExtension,
+              let path = editor.savePastedImage?(data, type == .jpeg ? "jpg" : ext) else { return }
+        // A Finder name can close a Markdown label, start an Obsidian comment or span lines.
+        let label = name.replacing("\\", with: "&#92;").replacing("[", with: "&#91;")
+            .replacing("]", with: "&#93;").replacing("%%", with: "&#37;&#37;").replacing(#/\R/#, with: " ")
+        let md = "![\(label)](\(LinkPaths.formatMarkdownDestination(path)))"
         editor.run { t in
             let sel = t.state.selection.main
             let lineStart = t.state.doc.lineAt(sel.from).from == sel.from

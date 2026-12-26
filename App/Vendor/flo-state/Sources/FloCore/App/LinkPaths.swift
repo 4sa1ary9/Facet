@@ -2,23 +2,7 @@ import Foundation
 
 /// Port of `src/lib/paths.ts`. String semantics follow JS (UTF-16 indices).
 public enum LinkPaths {
-    static let windowsAbsolute = #"^[A-Za-z]:[\\/]"#
     static let markdownEscapable = Set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~ \t")
-
-    private static func rangeLoc(_ r: NSRange) -> Int { r.location == NSNotFound ? -1 : r.location }
-
-    public static func getParentDir(_ path: String) -> String {
-        let normalized = path.replacingOccurrences(of: "\\", with: "/") as NSString
-        let lastSlash = rangeLoc(normalized.range(of: "/", options: .backwards))
-        if lastSlash <= 0 { return "/" }
-        return normalized.substring(to: lastSlash)
-    }
-
-    /// `decodeURIComponent`, falling back to the input on malformed escapes.
-    public static func decodeLinkPath(_ path: String) -> String {
-        guard path.contains("%") else { return path }
-        return path.removingPercentEncoding ?? path
-    }
 
     static func unescapeMarkdownDestination(_ path: String) -> String {
         var result = ""
@@ -52,67 +36,5 @@ public enum LinkPaths {
         guard AppRegex.test(destination, "[\(AppRegex.ws.dropFirst().dropLast())<>]") else { return destination }
         let escaped = destination.replacingOccurrences(of: "<", with: "%3C").replacingOccurrences(of: ">", with: "%3E")
         return "<\(escaped)>"
-    }
-
-    public static func normalizePath(_ path: String) -> String {
-        let normalized = path.replacingOccurrences(of: "\\", with: "/")
-        let isWindowsAbsolute = AppRegex.test(normalized, windowsAbsolute)
-        let hasLeadingSlash = normalized.hasPrefix("/")
-        var stack: [String] = []
-        for part in normalized.components(separatedBy: "/") {
-            if part.isEmpty || part == "." { continue }
-            if part == ".." {
-                if let last = stack.last, last != ".." {
-                    if isWindowsAbsolute || hasLeadingSlash || !AppRegex.test(last, windowsAbsolute) {
-                        stack.removeLast()
-                        continue
-                    }
-                }
-                if !isWindowsAbsolute && !hasLeadingSlash { stack.append(part) }
-                continue
-            }
-            stack.append(part)
-        }
-        if isWindowsAbsolute {
-            let drive = stack.first ?? "undefined" // JS: `${undefined}` when `..` popped the drive
-            let rest = stack.dropFirst()
-            return rest.isEmpty ? "\(drive)/" : "\(drive)/\(rest.joined(separator: "/"))"
-        }
-        if hasLeadingSlash { return stack.isEmpty ? "/" : "/" + stack.joined(separator: "/") }
-        return stack.joined(separator: "/")
-    }
-
-    public static func resolveImagePath(_ imageSrc: String, markdownDir: String) -> String {
-        let src = normalizeMarkdownDestination(imageSrc)
-        if src.hasPrefix("http://") || src.hasPrefix("https://") { return src }
-        let local = decodeLinkPath(src)
-        if local.hasPrefix("/") { return local }
-        var dir = markdownDir
-        if dir.hasSuffix("/") { dir.removeLast() }
-        return "\(dir)/\(local)"
-    }
-}
-
-public enum WikiLinkResolver {
-    /// `resolveWikiImage`.
-    public static func resolveImage(
-        _ target: String,
-        workspaceRoot: String?,
-        currentFilePath: String?,
-        fileExists: (String) -> Bool,
-        findFileByName: (String, String) -> String?
-    ) -> String? {
-        let noteDir = (currentFilePath?.isEmpty == false) ? LinkPaths.getParentDir(currentFilePath!) : nil
-        let root = (workspaceRoot?.isEmpty == false) ? AppRegex.replace(workspaceRoot!, "/$", "") : nil
-        var candidates: [String] = []
-        func push(_ base: String?) {
-            guard let base = base, !base.isEmpty else { return }
-            let p = LinkPaths.normalizePath("\(base)/\(target)")
-            if !candidates.contains(p) { candidates.append(p) }
-        }
-        if target.contains("/") { push(root); push(noteDir) } else { push(noteDir); push(root) }
-        for c in candidates where fileExists(c) { return c }
-        if let root = root, !target.contains("/") { return findFileByName(root, target) }
-        return nil
     }
 }

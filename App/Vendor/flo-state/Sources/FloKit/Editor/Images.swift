@@ -36,13 +36,9 @@ final class LoadedImage {
     }
 }
 
-/// Resolves markdown image sources and `![[embeds]]` against the open note,
-/// with a per-path cache (fold/image.ts + image-src-resolver.ts +
-/// wiki-link-extension.ts resolveEmbed).
+/// The host resolves links. Keep decoded images per absolute path and PDF page.
 final class ImageStore {
     var resolvePath: ((EditorController.LinkClick) -> URL?)?
-    var documentPath: String?
-    var workspaceRoot: String?
     private var cache: [String: LoadedImage?] = [:]
 
     func invalidate() { cache.removeAll() }
@@ -81,33 +77,12 @@ final class ImageStore {
         return result
     }
 
-    /// `![alt](src)`
-    func resolve(markdownSource src: String) -> LoadedImage? {
-        if let resolvePath { return resolvePath(.href(src)).flatMap { load(absolutePath: $0.path, pageNumber: WikiLinks.pdfPage(in: src) ?? 1) } }
-        guard let doc = documentPath else { return nil }
-        if src.hasPrefix("http://") || src.hasPrefix("https://") || src.hasPrefix("data:") { return nil }
-        let path = LinkPaths.resolveImagePath(src, markdownDir: LinkPaths.getParentDir(doc))
-        return load(absolutePath: path)
-    }
-
-    /// `![[target]]`
-    func resolve(embed target: String) -> LoadedImage? {
-        if let resolvePath { return resolvePath(.wiki(target)).flatMap { load(absolutePath: $0.path, pageNumber: WikiLinks.pdfPage(in: target) ?? 1) } }
-        let fm = FileManager.default
-        let path = WikiLinkResolver.resolveImage(target, workspaceRoot: workspaceRoot, currentFilePath: documentPath,
-                                                 fileExists: { fm.fileExists(atPath: $0) },
-                                                 findFileByName: { root, name in Self.find(name, under: root) })
-        return path.flatMap { load(absolutePath: $0) }
-    }
-
-    private static func find(_ name: String, under root: String) -> String? {
-        guard let e = FileManager.default.enumerator(atPath: root) else { return nil }
-        while let rel = e.nextObject() as? String {
-            let last = (rel as NSString).lastPathComponent
-            if last.hasPrefix(".") { e.skipDescendants(); continue }
-            if last == name { return (root as NSString).appendingPathComponent(rel) }
+    func resolve(_ link: EditorController.LinkClick) -> LoadedImage? {
+        guard let url = resolvePath?(link) else { return nil }
+        switch link {
+        case .href(let target), .wiki(let target):
+            return load(absolutePath: url.path, pageNumber: WikiLinks.pdfPage(in: target) ?? 1)
         }
-        return nil
     }
 }
 

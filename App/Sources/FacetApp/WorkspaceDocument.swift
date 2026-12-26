@@ -44,8 +44,7 @@ final class WorkspaceDocument: Identifiable {
     func relocate(to url: URL, in destination: FacetCore.Library) {
         library = destination
         file = url
-        editor.workspaceRoot = destination.root.path
-        editor.documentPath = url.path
+        editor.reloadImages()
         trackFile()
     }
 

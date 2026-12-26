@@ -141,6 +141,11 @@ final class AttributeApplier {
     var showFoldToggles = true
     let images = ImageStore()
     var tables = TableCache()
+
+    func invalidateImages() {
+        images.invalidate()
+        tables = TableCache()
+    }
     /// Text column width (the CSS line box width images are clamped to).
     var columnWidth: CGFloat = 734
 
@@ -352,7 +357,7 @@ final class AttributeApplier {
                 storage.addAttribute(.floWidget, value: WidgetBox(w, width: quoteIndent + markerX + CGFloat(depth) * RenderPlanner.listUnitCh * ch),
                                      range: NSRange(location: w.from, length: 1))
             case .image(let src, _, let width, let block):
-                guard let img = images.resolve(markdownSource: src) else { continue }
+                guard let img = images.resolve(.href(src)) else { continue }
                 let size = WidgetBox.imageSize(img, explicitWidth: width, block: block, columnWidth: columnWidth)
                 let box = WidgetBox(w, width: size.width)
                 box.image = img; box.size = size
@@ -402,7 +407,7 @@ final class AttributeApplier {
                                       range: NSRange(location: w.from + visible.location, length: visible.length))
             case .wikiLink(let display, true) where w.to > w.from:
                 let box: WidgetBox
-                if let img = images.resolve(embed: display) {
+                if let img = images.resolve(.wiki(display)) {
                     let raw = String(decoding: state_units[(w.from + 3)..<(w.to - 2)], as: UTF16.self)
                     let alias = WikiLinks.splitAlias(raw).alias
                     let width = alias.flatMap(Int.init)

@@ -58,7 +58,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
     public var onSelectionChanged: ((EditorState) -> Void)?
     /// A click on a rendered link / URL (`href`) or wiki link (`wiki` = inner text).
     public var onLinkClick: ((LinkClick) -> Void)?
-    package var savePastedImage: ((_ data: Data, _ format: String) -> String?)?
+    package var savePastedImage: ((_ data: Data, _ fileExtension: String) -> String?)?
     public var resolveImage: ((LinkClick) -> URL?)? {
         get { applier.images.resolvePath }
         set { applier.images.resolvePath = newValue }
@@ -465,14 +465,9 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         return state.doc.line(1).text == "---"
     }
 
-    public func load(_ text: String, selection: EditorSelection? = nil, documentPath: String? = nil,
-                     foldProperties: Bool = false) {
-        if let documentPath {
-            applier.images.documentPath = documentPath
-            applier.images.invalidate()
-        }
+    public func load(_ text: String, selection: EditorSelection? = nil, foldProperties: Bool = false) {
+        applier.invalidateImages()
         imageRects.removeAll()
-        applier.tables = TableCache()
         let t = Text(text)
         let properties = HeadingSections.properties(t)
         // Opening an expanded note should not start an edit on its YAML delimiter.
@@ -531,16 +526,6 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         textView.typingAttributes = attrs
     }
 
-    /// The open note's absolute path (image and embed resolution, paste target).
-    public var documentPath: String? {
-        get { applier.images.documentPath }
-        set { applier.images.documentPath = newValue; applier.images.invalidate(); if plan != nil { lineSigs = []; render(force: true) } }
-    }
-    public var workspaceRoot: String? {
-        get { applier.images.workspaceRoot }
-        set { applier.images.workspaceRoot = newValue }
-    }
-    /// Drop cached image sizes (an attachment changed on disk).
     /// Last drawn rect of each image widget (keyed by source position); see ImageResize.swift.
     var imageRects: [Int: ImageHit] = [:]
     var checkboxRects: [Int: CGRect] = [:]
@@ -556,13 +541,13 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
     }()
 
     public func reloadImages() {
+        // Source mode has no image widgets, but the next preview needs fresh images.
+        applier.invalidateImages()
         guard let plan else { return }
         for widget in plan.widgets where widget.includesImage {
             forceLines.insert(state.doc.lineAt(widget.from).number - 1)
         }
         guard !forceLines.isEmpty else { return }
-        applier.images.invalidate()
-        applier.tables = TableCache()
         render()
     }
 

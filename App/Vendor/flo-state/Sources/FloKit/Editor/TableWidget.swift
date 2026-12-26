@@ -171,7 +171,7 @@ final class TableLayout {
                     var link = c
                     if wiki { link.wiki = target } else { link.href = target }
                     link.color = theme.accent
-                    guard let image = wiki ? images.resolve(embed: target) : images.resolve(markdownSource: target) else {
+                    guard let image = images.resolve(wiki ? .wiki(target) : .href(target)) else {
                         append(alt, link)
                         continue
                     }

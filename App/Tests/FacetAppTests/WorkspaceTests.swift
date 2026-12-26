@@ -138,7 +138,7 @@ struct WorkspaceTests {
         #expect(browser.editable)
         let tab = browser.active
         tab.setMode(.source)
-        tab.editor.features.paste(PastePayload(image: (Data([1]), "png", "图片")))
+        tab.editor.features.paste(PastePayload(image: (Data([1]), .png, "图片")))
         #expect(!tab.modified && !fm.fileExists(atPath: file.deletingLastPathComponent().appendingPathComponent("attachments").path))
         let view = tab.editor.textView
         view.insertText("补充", replacementRange: NSRange(location: tab.editor.state.doc.length, length: 0))
@@ -1279,6 +1279,56 @@ struct WorkspaceTests {
 }
 
 extension WorkspaceTests {
+    @Test func finderImageKeepsItsFormatAndOneWorkingLink() async throws {
+        let fm = FileManager.default
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
+        let root = base.appendingPathComponent("Knowledge")
+        let folder = root.appendingPathComponent("books/wiki")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer {
+            pasteboard.releaseGlobally()
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        let note = folder.appendingPathComponent("笔记.md")
+        let source = base.appendingPathComponent("图[二]%%\n示例.gif")
+        let bytes = try #require(Data(base64Encoded: "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="))
+        try bytes.write(to: source)
+        try Data().write(to: note)
+        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        browser.openNote(note)
+        #expect(pasteboard.writeObjects([source as NSURL]))
+        browser.editor.features.paste(pasteboard, plain: false)
+        browser.save()
+        let attachments = folder.appendingPathComponent("attachments")
+        let filename = try #require(fm.contentsOfDirectory(atPath: attachments.path).first)
+        let target = attachments.appendingPathComponent(filename)
+        #expect(target.pathExtension == "gif")
+        #expect(try Data(contentsOf: target) == bytes)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        let index = try #require(browser.index)
+        let links = try index.links("books/wiki/笔记.md").outgoing
+        #expect(links.count == 1 && links.first?.embed == true)
+        #expect(links.first?.path == "books/wiki/attachments/" + target.lastPathComponent)
+        let images = browser.editor.applier.images
+        let link = EditorController.LinkClick.href("attachments/" + filename)
+        #expect(images.resolve(link)?.url == target)
+        #expect(images.resolve(.wiki(filename))?.url == target)
+
+        browser.active.setMode(.source)
+        let replacement = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 3, pixelsHigh: 2,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        try #require(replacement.representation(using: .gif, properties: [:])).write(to: target)
+        browser.editor.reloadImages()
+        browser.active.setMode(.preview)
+        #expect(images.resolve(link)?.pixelSize == CGSize(width: 3, height: 2))
+    }
+
     @Test func imagePasteChecksTheCurrentWorkspaceBeforeInserting() throws {
         let fm = FileManager.default
         let name = UUID().uuidString
@@ -1301,7 +1351,7 @@ extension WorkspaceTests {
         browser.openNote(note)
         browser.active.setMode(.source)
         let bytes = Data([1, 2, 3])
-        let image = PastePayload(image: (bytes, "jpeg", "截图"))
+        let image = PastePayload(image: (bytes, .jpeg, "截图"))
         try fm.createSymbolicLink(at: attachments, withDestinationURL: outside)
         browser.editor.features.paste(image)
         #expect(try fm.contentsOfDirectory(atPath: outside.path).isEmpty)

@@ -199,9 +199,9 @@ final class BrowserModel {
             self.follow(click, from: tab.path)
         }
         editor.resolveImage = { [weak self, weak tab] in self?.resolveImage($0, from: tab?.path) }
-        editor.savePastedImage = { [weak self, weak tab] data, format in
+        editor.savePastedImage = { [weak self, weak tab] data, fileExtension in
             guard let self, let tab, tab.editor.textView.isEditable, let file = tab.file, let library = tab.library else { return nil }
-            do { return try Workspace(self.root).savePastedImage(data, format: format, beside: file, in: library) }
+            do { return try Workspace(self.root).savePastedImage(data, fileExtension: fileExtension, beside: file, in: library) }
             catch { self.message = error.localizedDescription; return nil }
         }
         editor.openImageFile = { [weak self, weak tab] url in
@@ -209,8 +209,8 @@ final class BrowserModel {
             self.focus(tab)
             self.openAttachment(url)
         }
-        editor.features.wikiCompletions = { [weak self] query, limit in
-            guard let self, self.defaults.object(forKey: DefaultsKey.wikiSuggestions) as? Bool != false else { return [] }
+        editor.features.wikiCompletions = { [weak self, weak tab] query, limit in
+            guard let self, tab?.file != nil, self.defaults.object(forKey: DefaultsKey.wikiSuggestions) as? Bool != false else { return [] }
             return self.completions(query, limit: limit)
         }
     }
@@ -406,13 +406,12 @@ final class BrowserModel {
             expanded.insert(folder.path)
             folder.deleteLastPathComponent()
         }
-        editor.workspaceRoot = library.root.path
         editor.features.closeFind()
         tab.invalidateOutline()
         let folded = tab.mode != .source && (position?.propertiesFolded ?? !defaults.bool(forKey: DefaultsKey.expandProperties))
         tab.usesCRLF = text.contains("\r\n")
         let normalized = tab.usesCRLF ? text.replacingOccurrences(of: "\r\n", with: "\n") : text
-        editor.load(normalized, documentPath: url.path, foldProperties: folded)
+        editor.load(normalized, foldProperties: folded)
         tab.acceptSavedText(data)
         tab.dismissHighlight()
         tab.syncHighlights(studyModel?.learning, reloaded: true)

@@ -217,7 +217,7 @@ extension EditorFeatures {
         if !query.isEmpty && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return nil }
         if Self.isInsideCode(state, matchFrom) { return nil }
         if !state.selection.main.empty { return nil }
-        guard editor.workspaceRoot != nil, let search = wikiCompletions else { return nil }
+        guard let search = wikiCompletions else { return nil }
         let options = search(query, 20)
         guard !options.isEmpty else { return nil }
         return CompletionResultSet(options: options, from: matchFrom + 2)

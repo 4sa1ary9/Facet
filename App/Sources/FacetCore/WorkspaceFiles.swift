@@ -171,17 +171,13 @@ extension Workspace {
         try data.write(to: url, options: .atomic)
     }
 
-    package func savePastedImage(_ data: Data, format: String, beside note: URL, in opened: Library) throws -> String {
+    package func savePastedImage(_ data: Data, fileExtension ext: String, beside note: URL, in opened: Library) throws -> String {
         guard let library = library(matching: opened), note.pathExtension.lowercased() == "md",
               library.allowsEditing(note, workspace: root),
               try note.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
             throw FacetError("当前笔记已移动或不允许添加附件。")
         }
-        let ext = switch format {
-        case "jpeg", "jpg": "jpg"
-        case "webp": "webp"
-        default: "png"
-        }
+        guard ext.wholeMatch(of: #/[A-Za-z0-9]+/#) != nil else { throw FacetError("图片扩展名无效。") }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = .gmt

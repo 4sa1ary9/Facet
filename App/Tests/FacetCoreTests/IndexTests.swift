@@ -545,12 +545,12 @@ struct IndexTests {
     }
 
     @Test func quickOpenRanksTitlesAliasesPathsAndFuzzyMatches() {
-        func note(_ file: String, _ title: String, aliases: [String] = []) -> LinkDestination {
-            LinkDestination(library: "llm", relative: file + ".md", title: title, aliases: aliases)
+        func note(_ file: String, _ title: String, aliases: [String] = [], kind: LinkDestination.Kind = .wiki) -> LinkDestination {
+            LinkDestination(kind: kind, library: "llm", relative: file + ".md", title: title, aliases: aliases)
         }
         let exact = note("wiki/机制", "注意力")
         let recent = note("wiki/新文", "注意力")
-        let raw = note("raw/归档", "注意力")
+        let raw = note("raw/归档", "注意力", kind: .raw)
         let prefix = note("wiki/前缀", "注意力机制")
         let contains = note("wiki/包含", "多头注意力机制")
         let alias = note("wiki/别名", "Attention", aliases: ["模型", "注意力"])
@@ -571,7 +571,7 @@ struct IndexTests {
             try "# LoRA".write(to: file, atomically: true, encoding: .utf8)
             let index = try Index(workspace: root, databaseURL: db)
             let note = try #require(index.destinations.first { $0.path == "agent/LoRA.md" })
-            let raw = LinkDestination(library: "sources", relative: "raw/lora.md", title: "面试题", aliases: [])
+            let raw = LinkDestination(kind: .raw, library: "sources", relative: "raw/lora.md", title: "面试题", aliases: [])
             let exact = try #require(note.matchScore("lora") { _ in nil })
             let filename = try #require(raw.matchScore("lora") { _ in nil })
             #expect(exact > filename)
@@ -608,6 +608,47 @@ struct IndexTests {
             #expect(!library.allowsEditing(library.root.appendingPathComponent("raw/原文.md"), workspace: workspace.root))
             let records = try #require(workspace.records)
             #expect(!records.allowsEditing(records.root.appendingPathComponent("记录.md"), workspace: workspace.root))
+        }
+    }
+
+    @Test func nestedLibrariesShareRawProtectionAndSearchPriority() throws {
+        try withWorkspace { root, db in
+            func write(_ path: String, _ text: String) throws {
+                let url = root.appendingPathComponent(path)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(text.utf8).write(to: url)
+            }
+            try write(".facet/workspace.json", #"{"libraries":[{"path":"books"},{"path":"books/ai"}]}"#)
+            try write("books/facet.yaml", "facet: 1\nlayers:\n  raw: {path: ai/archive}\n")
+            try write("books/ai/facet.yaml", "facet: 1\nlayers:\n  raw: {path: sources/web}\n")
+            let paths = ["raw/一.md", "sources/web/二.md", "archive/三.md"]
+            for path in paths { try write("books/ai/" + path, "# 同题") }
+            try write("books/笔记.md", "# 同题")
+            let index = try Index(workspace: root, databaseURL: db)
+            let workspace = index.workspace
+            for path in paths {
+                let file = try workspace.file("books/ai/" + path)
+                for library in workspace.libraries {
+                    #expect(!library.allowsEditing(file, workspace: workspace.root))
+                    #expect(throws: FacetError.self) {
+                        try workspace.saveNote(Data(), at: file, in: library, replacing: Data("# 同题".utf8))
+                    }
+                }
+                #expect(throws: FacetError.self) {
+                    try workspace.saveDraftCopy(Data(), to: file.deletingLastPathComponent().appendingPathComponent("新文.md"))
+                }
+                #expect(try String(contentsOf: file, encoding: .utf8) == "# 同题")
+            }
+            let recent = ["books/ai/sources/web/二.md", "ai/archive/三.md"]
+            let matches = LinkDestination.quickOpen("同题", in: index.destinations, recent: recent) { _ in nil }
+            #expect(matches.first?.item.path == "books/笔记.md")
+            #expect(try Set(workspace.rawFiles().keys) == Set(paths.map { "books/ai/" + $0 }))
+
+            try write("books/RAW/大小写.md", "# 同题")
+            let updated = try Index(workspace: root, databaseURL: db, reusing: index)
+            let raw = try #require(updated.destinations.first { $0.path == "books/RAW/大小写.md" })
+            #expect(raw.kind == .raw)
+            #expect(updated.documents[raw.path]?.isRaw == true)
         }
     }
 

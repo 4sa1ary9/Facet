@@ -242,12 +242,14 @@ extension Index {
 }
 
 package struct LinkDestination: Sendable {
+    package enum Kind: Sendable { case raw, wiki, paper, note, attachment }
+    package let kind: Kind
     package let library: String
     package let relative: String
     package let title: String
     package let aliases: [String]
     package var path: String { library + "/" + relative }
-    package var isNote: Bool { relative.lowercased().hasSuffix(".md") }
+    package var isNote: Bool { kind != .attachment }
 
     package static func quickOpen(_ query: String, in items: [Self], recent: [String],
                                   fuzzy: (String) -> Int?) -> [(item: Self, alias: String?)] {
@@ -275,7 +277,7 @@ package struct LinkDestination: Sendable {
                 score = best.1
                 if best.0 >= 2 { alias = labels[best.0] }
             }
-            let raw = item.relative.hasPrefix("raw/") ? 1 : 0
+            let raw = item.kind == .raw ? 1 : 0
             let rank = (tier, raw, recent.firstIndex(of: path) ?? .max, -score)
             results.append((item, alias, rank))
         }
@@ -306,12 +308,18 @@ package struct LinkDestination: Sendable {
 
 extension Index {
     package var destinations: [LinkDestination] {
-        var items = documents.values.map {
-            LinkDestination(library: $0.library.id, relative: $0.relative, title: $0.note.title, aliases: $0.note.aliases)
+        var items = documents.values.map { doc in
+            let kind: LinkDestination.Kind
+            if doc.isRaw { kind = .raw }
+            else if doc.isWiki { kind = .wiki }
+            else if doc.library.isPaper(doc.relative) { kind = .paper }
+            else { kind = .note }
+            return LinkDestination(kind: kind, library: doc.library.id, relative: doc.relative,
+                                   title: doc.note.title, aliases: doc.note.aliases)
         }
         for (key, path) in graph.assets where key == path {
             let parts = path.split(separator: "/", maxSplits: 1)
-            items.append(LinkDestination(library: String(parts[0]), relative: String(parts[1]),
+            items.append(LinkDestination(kind: .attachment, library: String(parts[0]), relative: String(parts[1]),
                                          title: (path as NSString).lastPathComponent, aliases: []))
         }
         return items.sorted { $0.path < $1.path }

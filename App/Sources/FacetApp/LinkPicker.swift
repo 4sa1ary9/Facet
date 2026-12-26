@@ -56,6 +56,17 @@ enum PickerMode: String, CaseIterable {
     }
 }
 
+private extension LinkDestination.Kind {
+    var icon: String {
+        switch self {
+        case .raw: "archivebox"
+        case .wiki: "rectangle.stack"
+        case .paper: "books.vertical"
+        case .note, .attachment: "doc.text"
+        }
+    }
+}
+
 private struct ResultRow: Sendable {
     let title: String
     let detail: String
@@ -64,13 +75,6 @@ private struct ResultRow: Sendable {
     var level = 0
     var snippet: String?
     var alias: String?
-
-    var icon: String {
-        if path.contains("/raw/") { return "archivebox" }
-        if path.contains("/wiki/") { return "rectangle.stack" }
-        if path.hasSuffix("/note.md") { return "books.vertical" }
-        return "doc.text"
-    }
 
     static func note(_ item: LinkDestination) -> Self {
         Self(title: item.title, detail: item.path, path: item.path)
@@ -166,7 +170,7 @@ struct LinkPicker: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 7) {
                                     if mode == .notes || mode == .fullText {
-                                        Image(systemName: item.icon).foregroundStyle(.secondary).frame(width: 18)
+                                        Image(systemName: (model.notes[item.path]?.kind ?? .note).icon).foregroundStyle(.secondary).frame(width: 18)
                                     }
                                     highlight(item.title).fontWeight(.medium).lineLimit(mode == .outline ? 2 : 1)
                                     if mode == .notes || mode == .fullText {

@@ -56,6 +56,14 @@ package struct Library: Sendable {
     package let id: String
     package let root: URL
     let manifest: Manifest
+    fileprivate(set) var protectedRawPaths = Set<String>()
+
+    init(id: String, root: URL, manifest: Manifest) {
+        self.id = id
+        self.root = root
+        self.manifest = manifest
+        protectedRawPaths = Set(declaredRawDirectories.map { $0.path.lowercased() })
+    }
 
     func layer(_ name: String) -> String { manifest.layers?[name]?.path ?? name }
 
@@ -128,7 +136,7 @@ package struct Workspace: Sendable {
 
         var ids = Set<String>()
         var roots = Set<String>()
-        libraries = try sources.map { source in
+        let discovered = try sources.map { source in
             let path = (source.path as NSString).expandingTildeInPath
             let dir = URL(fileURLWithPath: path, isDirectory: true, relativeTo: root).standardizedFileURL.resolvingSymlinksInPath()
             guard roots.insert(dir.path).inserted else { throw FacetError("库目录“\(dir.path)”重复，请检查 workspace.json。") }
@@ -154,6 +162,15 @@ package struct Workspace: Sendable {
             let library = Library(id: id, root: dir, manifest: manifest)
             guard Set(library.modes.keys).isDisjoint(with: (manifest.scopes ?? [:]).keys) else {
                 throw FacetError("库“\(id)”的模式与专题重名，请修改 facet.yaml。")
+            }
+            return library
+        }
+        // 同一物理路径可由父库或子库打开，不能随选中的库改变原始资料的写入权限。
+        libraries = discovered.map { source in
+            var library = source
+            for other in discovered where source.root.path(relativeTo: other.root) != nil
+                || other.root.path(relativeTo: source.root) != nil {
+                library.protectedRawPaths.formUnion(other.protectedRawPaths)
             }
             return library
         }

@@ -41,7 +41,7 @@ extension Library {
     package func allowsOrganizing(_ url: URL, workspace: URL) -> Bool {
         if url.hasDirectoryPath {
             return allowsCreatingNote(in: url, workspace: workspace)
-                && !rawDirectories.contains { $0.path.lowercased().hasPrefix(url.path.lowercased() + "/") }
+                && !protectedRawPaths.contains { $0.hasPrefix(url.path.lowercased() + "/") }
         }
         return url.pathExtension.lowercased() == "md" && allowsEditing(url, workspace: workspace)
     }

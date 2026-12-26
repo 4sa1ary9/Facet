@@ -14,6 +14,7 @@ public struct Entry: Encodable {
 extension Document {
     static func isGuide(_ name: String) -> Bool { name == "AGENTS.md" || name == "README.md" }
     var isGuide: Bool { Self.isGuide(url.lastPathComponent) }
+    var isRaw: Bool { library.protectsRawFile(url) }
     var isWiki: Bool { relative.hasPrefix(library.layer("wiki") + "/") && !isGuide }
 
     struct Card {

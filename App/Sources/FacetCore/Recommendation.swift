@@ -363,8 +363,6 @@ extension Learning {
 }
 
 private extension Document {
-    var isRaw: Bool { library.rawDirectories.contains { url.path(relativeTo: $0) != nil } }
-
     // 索引和待读清单只供 Agent 参考，不当作文章推荐。
     var isTrackArticle: Bool {
         library.modes["paper"]?.matches(relative) == true && !isRaw && !["INDEX.md", "toread.md"].contains(url.lastPathComponent)

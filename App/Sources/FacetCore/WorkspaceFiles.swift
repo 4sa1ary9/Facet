@@ -69,14 +69,14 @@ extension Library {
         root.appendingPathComponent(String(path.dropFirst(id.count + 1)))
     }
 
-    var rawDirectories: Set<URL> {
+    var declaredRawDirectories: Set<URL> {
         [root.appendingPathComponent("raw", isDirectory: true),
          root.appendingPathComponent(layer("raw"), isDirectory: true).standardizedFileURL]
     }
 
     func protectsRawFile(_ url: URL) -> Bool {
         let path = url.path.lowercased()
-        return rawDirectories.contains { path.hasPrefix($0.path.lowercased() + "/") }
+        return protectedRawPaths.contains { path.hasPrefix($0 + "/") }
     }
 
     package func writableFolder(in workspace: URL) -> String? {
@@ -265,7 +265,7 @@ extension Workspace {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
         var files = [String: RawFile]()
         for (library, folder) in writableLibraries {
-            for raw in library.rawDirectories {
+            for raw in library.declaredRawDirectories {
                 guard let layer = raw.path(relativeTo: library.root) else { throw FacetError.denied }
                 let path = folder + "/" + layer
                 let directory = try file(path)

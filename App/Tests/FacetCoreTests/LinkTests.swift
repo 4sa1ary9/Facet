@@ -6,6 +6,44 @@ private let tool = "agent/wiki/工具.md"
 private let model = "llm/wiki/模型 A.md"
 
 struct LinkTests {
+    @Test func recordLinksFollowVisibleLibraryOrder() throws {
+        try withWorkspace { root, db in
+            let config = root.appendingPathComponent(".facet/workspace.json")
+            try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let parent = #"{"path":"agent"}"#
+            let child = #"{"path":"agent/wiki","id":"topics"}"#
+            let source = "records/2026/12/入口.md"
+            let link = "[[agent/wiki/工具#工具]]"
+            let embed = "![[agent/wiki/图.png]]"
+            try Data((link + "\n" + embed).utf8).write(to: root.appendingPathComponent(source))
+            try Data().write(to: root.appendingPathComponent("agent/wiki/图.png"))
+            try Data("facet: 1\nscopes:\n  markdown: {include: ['wiki/*.md']}\n".utf8)
+                .write(to: root.appendingPathComponent("agent/facet.yaml"))
+
+            func index(_ libraries: [String], scope: String? = nil) throws -> Index {
+                try """
+                {"libraries":[{"path":"records"},\(libraries.joined(separator: ","))],
+                 "scopes":{"child":["records","topics"],"parent":["records","agent"],
+                           "mixed":["records","agent:markdown","topics"]}}
+                """.write(to: config, atomically: true, encoding: .utf8)
+                return try Index(workspace: root, scope: scope, databaseURL: db)
+            }
+            let nested = "topics/工具.md"
+            #expect(try index([parent, child]).resolve(link, from: source).path == tool)
+            #expect(try index([child, parent]).resolve(link, from: source).path == nested)
+            let scoped = try index([parent, child], scope: "child")
+            #expect(try scoped.resolve(link, from: source).path == nested)
+            #expect(try scoped.links(nested).incoming.contains { $0.path == source })
+            #expect(try scoped.resolve("[[agent/索引]]", from: source).status == .outOfScope)
+            #expect(try index([child, parent], scope: "parent").resolve(link, from: source).path == tool)
+            #expect(try index([child, parent], scope: "records").resolve(link, from: source).status == .outOfScope)
+            let mixed = try index([parent, child], scope: "mixed")
+            #expect(try mixed.resolve(link, from: source).path == tool)
+            #expect(try mixed.resolve(embed, from: source).path == "topics/图.png")
+            #expect(try mixed.resolve("[[agent/wiki/缺页]]", from: source).status == .broken)
+        }
+    }
+
     @Test func recordsOnlyAllowResultLinkRewrites() throws {
         try withWorkspace { root, db in
             let path = "records/2026/12/入口.md"

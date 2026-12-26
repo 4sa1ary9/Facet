@@ -217,7 +217,7 @@ private struct MovePlan {
 
     private mutating func rewriteNotes() throws -> LinkGraph {
         let graph = index.graph
-        let folders = Dictionary(uniqueKeysWithValues: ids.map { ($1, $0) })
+        let folders = ids.map { ($1, $0) }
         var assets = [String: String]()
         for (key, actual) in graph.assets {
             if key != actual && project(actual) != actual { throw FacetError("移动目标涉及符号链接：\(key)") }
@@ -238,7 +238,7 @@ private struct MovePlan {
                 notes[new] = doc.note
             }
         }
-        let rules = folders.mapValues { _ in Rule.all }
+        let rules = Dictionary(uniqueKeysWithValues: ids.values.map { ($0, Rule.all) })
         let projected = LinkGraph(folders: folders, rules: rules, notes: notes, assets: assets)
 
         for (key, doc) in index.documents {

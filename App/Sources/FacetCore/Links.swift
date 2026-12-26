@@ -10,6 +10,7 @@ public struct ResolvedLink: Encodable, Sendable {
     public let embed: Bool
     public let status: LinkStatus
     public let line: Int?
+    fileprivate var hasMatch: Bool { path != nil || status == .ambiguous }
     public var library: String? { path.map { String($0.prefix { $0 != "/" }) } }
     public var relative: String? { path.map { String($0.drop { $0 != "/" }.dropFirst()) } }
 }
@@ -43,14 +44,16 @@ public struct LinkCheck: Encodable, Sendable {
 // 路径以库 ID 开头。预演时用移动后的路径和笔记构造同一张表，不访问尚不存在的文件。
 struct LinkGraph: Sendable {
     let folders: [String: String]
+    private let orderedFolders: [(String, String)]
     private let rules: [String: Rule]
     let notes: [String: Note]
     let assets: [String: String]
     private var paths = [String: Set<String>]()
     private var names = [String: Set<String>]()
 
-    init(folders: [String: String], rules: [String: Rule], notes: [String: Note], assets: [String: String]) {
-        self.folders = folders
+    init(folders: [(String, String)], rules: [String: Rule], notes: [String: Note], assets: [String: String]) {
+        self.folders = Dictionary(uniqueKeysWithValues: folders)
+        orderedFolders = folders
         self.rules = rules
         self.notes = notes
         self.assets = assets
@@ -151,8 +154,15 @@ struct LinkGraph: Sendable {
             return lookup(String(parts[0].dropFirst()), Array(parts.dropFirst()))
         }
         guard let id = origin.first else { return lookup(parts[0], Array(parts.dropFirst())) }
-        if folders[id] == Workspace.recordsDirectory, let library = folders.first(where: { target.hasPrefix($0.value + "/") }) {
-            return lookup(library.key, Array(parts.dropFirst(library.value.split(separator: "/").count)))
+        if folders[id] == Workspace.recordsDirectory {
+            // 记录用真实路径。父子库可能同时覆盖该文件，按工作区顺序取范围内的第一个。
+            var failure: LinkStatus?
+            for (library, folder) in orderedFolders where target.hasPrefix(folder + "/") {
+                let edge = lookup(library, Array(parts.dropFirst(folder.split(separator: "/").count)))
+                if edge.hasMatch { return edge }
+                if failure == nil || edge.status == .broken { failure = edge.status }
+            }
+            if let failure { return result(failure) }
         }
         let relative = target.hasPrefix("./") || target.hasPrefix("../")
         if relative || link.markdown {
@@ -160,10 +170,10 @@ struct LinkGraph: Sendable {
             if relative || nearby.status != .broken { return nearby }
         }
         let local = lookup(id, parts)
-        if local.path != nil || local.status == .ambiguous { return local }
+        if local.hasMatch { return local }
         if !link.markdown, origin.count > 2 {
             let nearby = lookup(id, parts, base: Array(origin.dropFirst().dropLast()))
-            if nearby.path != nil || nearby.status == .ambiguous { return nearby }
+            if nearby.hasMatch { return nearby }
         }
         if parts.count == 1, let hits = names[(id + "/" + target).lowercased()] { return unique(hits) }
         // 兼容旧笔记中带库 ID 的完整路径。同库路径优先。

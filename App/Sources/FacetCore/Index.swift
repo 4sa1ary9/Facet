@@ -37,9 +37,9 @@ public struct Index: Sendable {
         let scan = try cache.scan(selection, previous: reusable?.documents ?? [:])
         documents = scan.documents
         stats = scan.stats
-        let folders = Dictionary(uniqueKeysWithValues: workspace.libraries.map {
+        let folders = workspace.libraries.map {
             ($0.id, $0.root.path(relativeTo: workspace.root) ?? $0.root.path)
-        })
+        }
         graph = LinkGraph(folders: folders, rules: rules, notes: documents.mapValues(\.note), assets: scan.assets)
         (connections, diagnostics) = graph.analyze()
     }

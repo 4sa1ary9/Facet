@@ -137,6 +137,6 @@ CLI 输出 JSON，MCP 返回含 JSON 的文本，调用失败时标记 `isError`
 | `list` | 可传 `library`、`mode`，`filter` 默认 `libraries`，也支持 `papers`、`cards`、`wiki`、`documents`。项目题卡片用 `block` 读取结论，`answer` 给出所属三级标题和行号区间，将 `answer.line` 传给 `read` 可展开完整答案。 |
 | `today` | 按本机日期从日志取范围内已加入待办的文章和知识点，仅返回链接与完成状态。题块链接带块 ID。重复 ID 的知识点暂停显示。候选、愿望、已转入后续阅读的未读或部分阅读、计划外直接读完及推荐理由均不返回。再读取 `.facet/plans/YYYY-MM-DD.md` 的手写清单，`text` 为勾选项，`notes` 为缩进子行。手写项至少含一个 wikilink，所有链接都须带库 ID 且在范围内，例如 `- [x] [[computer-vision/wiki/topology-metrics/clDice#核心理解]]`。没有计划时返回空列表。 |
 
-`records/` 的 `title`、`conclusion`、`reason`、`options`、`source`、`url` 参与全文检索，正文为空也能搜到。解析失败的 YAML 仍按成对的 `---` 跳过。Obsidian `%% … %%` 注释不参与分块和链接解析，`read` 保留原文。
+实际库目录名为 `records` 时，`title`、`conclusion`、`reason`、`options`、`source`、`url` 参与全文检索，正文为空也能搜到。外部接入的同名库可以检索这些字段，决策召回和记录处理只认工作区根下的 `records/`。解析失败的 YAML 仍按成对的 `---` 跳过。Obsidian `%% … %%` 注释不参与分块和链接解析，`read` 保留原文。
 
 `index`、`check`、`mv` 与 `process` 只在 CLI 提供。学习状态查询在 M2b，`ingest` 在 M3。

@@ -151,7 +151,7 @@ struct LinkGraph: Sendable {
             return lookup(String(parts[0].dropFirst()), Array(parts.dropFirst()))
         }
         guard let id = origin.first else { return lookup(parts[0], Array(parts.dropFirst())) }
-        if folders[id] == "records", let library = folders.first(where: { target.hasPrefix($0.value + "/") }) {
+        if folders[id] == Workspace.recordsDirectory, let library = folders.first(where: { target.hasPrefix($0.value + "/") }) {
             return lookup(library.key, Array(parts.dropFirst(library.value.split(separator: "/").count)))
         }
         let relative = target.hasPrefix("./") || target.hasPrefix("../")
@@ -214,7 +214,7 @@ extension LinkGraph {
     }
 
     func recordTarget(_ link: Link) -> String? {
-        guard let records = folders.first(where: { $0.value == "records" }) else { return nil }
+        guard let records = folders.first(where: { $0.value == Workspace.recordsDirectory }) else { return nil }
         guard !link.target.isEmpty else { return nil }
         return resolve(link, from: records.key).path
     }

@@ -128,7 +128,7 @@ struct AgentTools {
     private func writableFile(_ path: String) throws -> (url: URL, createOnly: Bool) {
         let relative = path.hasPrefix("/") ? URL(fileURLWithPath: path).path(relativeTo: workspace.root) : path
         guard let relative, !path.contains("\0"), !path.split(separator: "/").contains(".."),
-              !relative.lowercased().split(separator: "/").contains(where: { $0.hasPrefix(".") || $0 == "records" })
+              !relative.lowercased().split(separator: "/").contains(where: { $0.hasPrefix(".") || $0 == Workspace.recordsDirectory })
         else { throw FacetError.denied }
         let url = try workspace.file(relative)
         guard url.pathExtension.lowercased() == "md", !["agents.md", "claude.md"].contains(url.lastPathComponent.lowercased()),

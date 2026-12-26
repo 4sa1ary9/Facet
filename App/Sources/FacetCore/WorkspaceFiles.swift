@@ -82,14 +82,18 @@ extension Library {
     package func writableFolder(in workspace: URL) -> String? {
         guard let folder = root.path(relativeTo: workspace),
               !folder.lowercased().split(separator: "/").contains(where: {
-                  $0.hasPrefix(".") || $0 == "raw" || $0 == "records"
+                  $0.hasPrefix(".") || $0 == "raw" || $0 == Workspace.recordsDirectory
               }) else { return nil }
         return folder
     }
 
+    func isRecords(in workspace: URL) -> Bool {
+        root.path == workspace.appendingPathComponent(Workspace.recordsDirectory).path
+    }
+
     package func allowsTextEditing(_ url: URL, workspace: URL) -> Bool {
         if allowsEditing(url, workspace: workspace) { return true }
-        guard root.path == workspace.appendingPathComponent("records").path,
+        guard isRecords(in: workspace),
               let path = url.path(relativeTo: root),
               path.wholeMatch(of: #/[0-9]{4}/[0-9]{2}/[^/.][^/]*\.[mM][dD]/#) != nil,
               (try? root.checkedFile(path))?.path == url.path else { return false }
@@ -132,7 +136,10 @@ extension Workspace {
         }
 
         package func includesRecords(_ path: String) -> Bool {
-            workspace.contains { path == $0 + "/records" || path.hasPrefix($0 + "/records/") }
+            workspace.contains {
+                let records = $0 + "/" + Workspace.recordsDirectory
+                return path == records || path.hasPrefix(records + "/")
+            }
         }
 
         package func includesStudy(_ path: String) -> Bool {
@@ -255,7 +262,7 @@ extension Workspace {
     func knowledgeLink(for path: String) throws -> String {
         let url = try file(path)
         guard Self.isLinkable(path), url.pathExtension.lowercased() == "md",
-              !path.lowercased().split(separator: "/").contains(where: { $0 == "raw" || $0 == "records" }),
+              !path.lowercased().split(separator: "/").contains(where: { $0 == "raw" || $0 == Workspace.recordsDirectory }),
               libraries.contains(where: { $0.allowsEditing(url, workspace: root) }),
               (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
         else { throw FacetError("未找到生成的笔记，或保存位置不在允许写入的知识库内，请检查后重新投递。") }

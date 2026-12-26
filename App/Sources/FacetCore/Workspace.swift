@@ -97,6 +97,8 @@ package struct Library: Sendable {
 
 package struct Workspace: Sendable {
     package static let defaultPath = "~/Documents/Knowledge"
+    static let recordsDirectory = "records"
+    static let recordsPrefix = recordsDirectory + "/"
     package static let metadataDirectory = ".facet"
     package static let configPath = metadataDirectory + "/workspace.json"
     static let processingPath = metadataDirectory + "/processing.json"
@@ -112,7 +114,7 @@ package struct Workspace: Sendable {
     package let root: URL
     let explicitLibraries: Bool
     package let slots: [String: String]
-    var records: Library? { libraries.first { $0.root.path == root.appendingPathComponent("records").path } }
+    var records: Library? { libraries.first { $0.isRecords(in: root) } }
 
     private struct Config: Decodable {
         struct Source: Decodable { let path: String; let id: String? }

@@ -89,8 +89,9 @@ struct IndexCache: Sendable {
 
             func store(_ url: URL, in library: Library, path relative: String, date: Double, size: Int) throws -> (Int64, Note) {
                 let filename = url.deletingPathExtension().lastPathComponent
+                // 同一物理库在不同工作区共享索引，字段解析不依赖库 ID 或召回权限。
                 let markdown = Markdown(try String(contentsOf: url, encoding: .utf8), filename: filename,
-                                        record: library.root.lastPathComponent == "records")
+                                        record: library.root.lastPathComponent == Workspace.recordsDirectory)
                 let note = markdown.note
                 try db.execute(sql: """
                     INSERT OR REPLACE INTO document(root,path,modified,size,metadata) VALUES (?,?,?,?,?)

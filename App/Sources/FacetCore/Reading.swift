@@ -10,7 +10,8 @@ extension Workspace {
         let url = try file(Self.readingPath)
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         return try String(contentsOf: url, encoding: .utf8).split(whereSeparator: \.isNewline).compactMap { line in
-            guard let match = line.firstMatch(of: /^- \[ \] \[\[(records\/[^\]#|]+)\]\]/) else { return nil }
+            guard let match = line.prefixMatch(of: /- \[ \] \[\[([^\/]+\/[^\]#|]+)\]\]/),
+                  match.1.hasPrefix(Self.recordsPrefix) else { return nil }
             let path = String(match.1) + (match.1.hasSuffix(".md") ? "" : ".md")
             let link = line.firstMatch(of: /https?:\/\/[^\s>]+/).flatMap { URL(string: String($0.0)) }
             return ReadingItem(line: String(line), title: records[path]?.title ?? path, path: path, url: link)

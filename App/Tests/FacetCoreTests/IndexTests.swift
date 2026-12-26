@@ -440,6 +440,36 @@ struct IndexTests {
         }
     }
 
+    @Test func sharedRecordIndexKeepsRecallLocalToWorkspace() throws {
+        try withWorkspace { root, db in
+            let fm = FileManager.default
+            let external = root.deletingLastPathComponent().appendingPathComponent("Archive")
+            for workspace in [root, external] {
+                try fm.createDirectory(at: workspace.appendingPathComponent(".facet"), withIntermediateDirectories: true)
+            }
+            try #"{"libraries":[{"path":"records","id":"journal"}]}"#
+                .write(to: root.appendingPathComponent(".facet/workspace.json"), atomically: true, encoding: .utf8)
+            try #"{"libraries":[{"path":"../Knowledge/records","id":"records"}]}"#
+                .write(to: external.appendingPathComponent(".facet/workspace.json"), atomically: true, encoding: .utf8)
+
+            let remote = try Index(workspace: external, scope: "records", databaseURL: db)
+            let hit = try #require(remote.search("CodeMirror").first)
+            #expect(hit.path.hasPrefix("records/"))
+            #expect(!remote.canRecall)
+            #expect(throws: FacetError.self) { try remote.recall("CodeMirror") }
+            let file = try remote.fileURL(for: hit.path)
+            #expect(!remote.libraries[0].allowsTextEditing(file, workspace: remote.workspace.root))
+
+            let local = try Index(workspace: root, scope: "journal", databaseURL: db, reusing: remote)
+            #expect(local.stats.updated == 0)
+            #expect(local.canRecall)
+            let decision = try #require(local.recall("CodeMirror").first)
+            #expect(decision.path.hasPrefix("journal/"))
+            #expect(try local.fileURL(for: decision.path) == file)
+            #expect(local.libraries[0].allowsTextEditing(file, workspace: local.workspace.root))
+        }
+    }
+
     @Test func recordFieldsAndRefresh() throws {
         try withWorkspace { root, db in
             var index = try Index(workspace: root, scope: "records", databaseURL: db)

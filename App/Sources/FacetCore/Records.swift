@@ -104,8 +104,8 @@ package struct Record: Sendable {
 
 extension Workspace {
     func record(_ path: String) throws -> Record {
-        guard records != nil, path.hasPrefix("records/"), path.lowercased().hasSuffix(".md"),
-              !Record.isAttachment(String(path.dropFirst("records/".count))) else { throw FacetError.denied }
+        guard records != nil, path.hasPrefix(Self.recordsPrefix), path.lowercased().hasSuffix(".md"),
+              !Record.isAttachment(String(path.dropFirst(Self.recordsPrefix.count))) else { throw FacetError.denied }
         return try Record(path: path, source: String(contentsOf: file(path), encoding: .utf8))
     }
 
@@ -119,14 +119,14 @@ extension Workspace {
 
     func scan(hints: inout [String]) throws -> [Record] {
         guard let records else {
-            if explicitLibraries { hints.append("未启用记录库，请在 \(Workspace.configPath) 的 libraries 中加入 records。") }
+            if explicitLibraries { hints.append("未启用记录库，请在 \(Workspace.configPath) 的 libraries 中加入 \(Self.recordsDirectory)。") }
             return []
         }
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
         var items = [Record]()
         try records.root.forEachDescendant(keys: keys) { url, relative in
             guard url.pathExtension.lowercased() == "md", !Record.isAttachment(relative) else { return }
-            let path = "records/" + relative
+            let path = Self.recordsPrefix + relative
             do {
                 let info = try url.resourceValues(forKeys: keys)
                 guard info.isRegularFile == true, info.isSymbolicLink != true else { return }

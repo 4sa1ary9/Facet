@@ -107,7 +107,7 @@ private struct MovePlan {
         for (src, dst) in moves {
             let from = try validatePath(src), to = try validatePath(dst)
             guard Workspace.isLinkable(dst) else { throw FacetError("目标路径不能包含 #、|、[、] 或换行：\(dst)") }
-            guard !contains("records", src.lowercased()), !contains("records", dst.lowercased()) else {
+            guard !contains(Workspace.recordsDirectory, src.lowercased()), !contains(Workspace.recordsDirectory, dst.lowercased()) else {
                 throw FacetError("记录库由 Clewline 管理，无法移动：\(src) → \(dst)")
             }
             for path in [src.lowercased(), dst.lowercased()] {
@@ -243,7 +243,7 @@ private struct MovePlan {
 
         for (key, doc) in index.documents {
             let new = project(key)
-            let record = graph.physical(key).lowercased().hasPrefix("records/")
+            let record = graph.physical(key).lowercased().hasPrefix(Workspace.recordsPrefix)
             let changes = doc.note.links.compactMap { link -> (Link, String)? in
                 guard let old = graph.resolve(link, from: key).path, !link.target.isEmpty else { return nil }
                 let target = project(old)

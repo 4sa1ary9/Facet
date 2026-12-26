@@ -56,13 +56,11 @@ public struct Decision: Encodable, Sendable {
 }
 
 extension Index {
-    public var canRecall: Bool {
-        guard let records = workspace.records else { return false }
-        return rules[records.id] != nil
-    }
+    private var scopedRecords: Library? { libraries.first { $0.isRecords(in: workspace.root) } }
+    public var canRecall: Bool { scopedRecords != nil }
 
     public func recall(_ query: String, limit: Int = QueryLimits.defaultLimit) throws -> [Decision] {
-        guard canRecall, let records = workspace.records else { throw FacetError("当前范围未包含记录库（records），无法召回决策。") }
+        guard let records = scopedRecords else { throw FacetError("当前范围未包含记录库（records），无法召回决策。") }
         let allowed = documents.values.filter {
             $0.library.id == records.id && $0.note.type == "decision" && !Record.isAttachment($0.relative)
         }
@@ -70,7 +68,7 @@ extension Index {
         let states = try workspace.reviews()
         return try hits.compactMap { hit in
             let doc = try document(hit.path)
-            let record = try workspace.record("records/" + doc.relative)
+            let record = try workspace.record(Workspace.recordsPrefix + doc.relative)
             guard record["type"] == "decision" else { return nil }
             let state = states[record.path]
             return Decision(path: hit.path, title: record.title, conclusion: record["conclusion"],

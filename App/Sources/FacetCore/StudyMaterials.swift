@@ -2,6 +2,7 @@ import Foundation
 
 package struct MaterialRequest: Identifiable, Sendable {
     package let id: String
+    let file: String
     package let finish: Bool
     package let canRecordTime: Bool
     let initial: Set<String>
@@ -76,7 +77,7 @@ extension Learning {
             try rate(point.id, grade: grade, at: at)
         } else {
             guard let latest = today.first(where: { $0.matchesAssignment(task) }),
-                  latest.point?.title == task.point?.title, !latest.needsGrade else {
+                  latest.point?.matchesSource(task.point) ?? (task.point == nil), !latest.needsGrade else {
                 throw FacetError("待办已变化，请重新确认。")
             }
             let request = try material(latest.path, finish: true, pointID: latest.point?.id)
@@ -94,6 +95,7 @@ extension Learning {
             let request = try material(plan.canonical(path), finish: true, pointID: pointID)
             try confirm(request, chosen: pointID.map { [$0] } ?? [], at: at)
         case .unplanned:
+            try index.checkStudySources([], material: plan.canonical(path))
             var plan = plan
             try plan.finish(path, at: at, points: [])
         case .completed, .read: break
@@ -130,7 +132,7 @@ extension Learning {
 
     package func material(_ path: String, finish: Bool, pointID: String? = nil) throws -> MaterialRequest {
         let path = plan.primaryPath(path)
-        guard paths.contains(path) else { throw FacetError("请先打开已索引的工作区笔记。") }
+        guard let file = plan.files[path] else { throw FacetError("请先打开已索引的工作区笔记。") }
         let target = plan.canonical(path)
         let task = finish ? assignment(for: target, pointID: pointID) : nil
         if let task, task.article != nil, task.needsGrade {
@@ -158,7 +160,7 @@ extension Learning {
                 $0.due == nil && ($0.path == target || $0.pins.contains(path))
             }.map(\.id))
         }
-        return MaterialRequest(id: path, finish: finish, canRecordTime: finish && canRecordTime(target, pointID: pointID),
+        return MaterialRequest(id: path, file: file, finish: finish, canRecordTime: finish && canRecordTime(target, pointID: pointID),
                                initial: initial, suggested: suggested,
                                separate: finish ? independentTasks(target, pointID: pointID) : [], pointID: pointID,
                                day: day, target: target, task: task, preselected: preselected, points: points)
@@ -167,7 +169,7 @@ extension Learning {
     package func confirm(_ request: MaterialRequest, chosen: Set<String>, actualMinutes: Int? = nil, at: Date = .now) throws {
         // 资料已删除时仍可解除旧关联，不能新增关联或确认读完。
         if request.finish || !chosen.isSubset(of: request.initial) {
-            guard let file = plan.files[request.id], plan.valid(file) else {
+            guard plan.targets[request.file] == request.id, plan.valid(request.file) else {
                 throw FacetError("资料已移动或删除，请重新选择。")
             }
         }
@@ -206,7 +208,8 @@ extension Learning {
 
     private func updatePins(_ path: String, from initial: Set<String>, to chosen: Set<String>,
                             displayed: [String: StudyPoint], at: Date) throws {
-        let changed = try checkedPoints(chosen.symmetricDifference(initial), displayed: displayed)
+        let changed = try checkedPoints(chosen.symmetricDifference(initial), displayed: displayed,
+                                        material: chosen.isSubset(of: initial) ? nil : path)
         guard changed.allSatisfy({ $0.pins.contains(path) == initial.contains($0.id) }) else {
             throw FacetError("参考资料关联已变化，请重新选择。")
         }
@@ -216,21 +219,21 @@ extension Learning {
         try plan.appendLog(events)
     }
 
-    private func checkedPoints(_ ids: Set<String>, displayed: [String: StudyPoint]) throws -> [StudyPoint] {
+    private func checkedPoints(_ ids: Set<String>, displayed: [String: StudyPoint], material: String?) throws -> [StudyPoint] {
         let selected = try ids.sorted().map { id in
-            guard let point = points[id], let original = displayed[id],
-                  original.title == point.title, original.path == point.path else {
+            guard let point = points[id], point.matchesSource(displayed[id]) else {
                 throw FacetError("知识点已变化，请重新选择。")
             }
             return point
         }
-        try index.checkStudySources(selected)
+        try index.checkStudySources(selected, material: material)
         return selected
     }
 
     func learn(_ ids: Set<String>, request: MaterialRequest? = nil, actualMinutes: Int? = nil, at: Date = .now) throws {
         guard day == localDay(at) else { throw FacetError("日期已过，请重新规划。") }
-        let fresh = try checkedPoints(ids, displayed: request?.points ?? points).filter { $0.due == nil }
+        let selectedPoints = try checkedPoints(ids, displayed: request?.points ?? points, material: request?.id)
+        let fresh = selectedPoints.filter { $0.due == nil }
         let item = request?.task?.article
         let events = fresh.map { point in
             let id = point.id

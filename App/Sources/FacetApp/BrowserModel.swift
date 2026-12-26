@@ -12,7 +12,7 @@ final class BrowserModel {
     var activeOnRight = false
     var library: FacetCore.Library? { active.library }
     var file: URL? { active.file }
-    var path: String? { active.path }
+    var path: String? { currentPath(of: active) }
     var isPDF: Bool { active.pdf != nil && active.missingPart == nil }
     var isNote: Bool { file != nil && active.pdf == nil && active.missingPart == nil }
     var editable: Bool { active.editable && active.missingPart == nil }
@@ -179,9 +179,12 @@ final class BrowserModel {
         editor.onLinkClick = { [weak self, weak tab] click in
             guard let self, let tab else { return }
             self.focus(tab)
-            self.follow(click, from: tab.path)
+            self.follow(click, from: self.currentPath(of: tab))
         }
-        editor.resolveImage = { [weak self, weak tab] in self?.resolveImage($0, from: tab?.path) }
+        editor.resolveImage = { [weak self, weak tab] click in
+            guard let self, let tab else { return nil }
+            return self.resolveImage(click, from: self.currentPath(of: tab))
+        }
         editor.savePastedImage = { [weak self, weak tab] data, fileExtension in
             guard let self, let tab, tab.editor.textView.isEditable, let file = tab.file, let library = tab.library else { return nil }
             do { return try Workspace(self.root).savePastedImage(data, fileExtension: fileExtension, beside: file, in: library) }

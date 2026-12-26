@@ -60,7 +60,7 @@ extension BrowserModel {
     }
 
     private func rememberReadingLine(_ tab: WorkspaceDocument) {
-        guard let path = tab.path else { return }
+        guard let path = currentPath(of: tab) else { return }
         if tab.pdf != nil {
             func savePage(_ page: Int?, paper: String?) {
                 let keys = pdfPageKeys(path, paper: paper)
@@ -85,10 +85,14 @@ extension BrowserModel {
     }
 
     func displays(_ path: String, in document: WorkspaceDocument? = nil) -> Bool {
-        let tab = document ?? active
-        if tab.path == path { return true }
-        guard let file = tab.file else { return false }
+        guard let file = (document ?? active).file else { return false }
         return libraries.library(for: path)?.documentPath(for: file) == path
+    }
+
+    // 改绑库 ID 后仍要保留原草稿。其旧路径可能已指向新库的另一份文件。
+    func currentPath(of tab: WorkspaceDocument) -> String? {
+        guard let path = tab.path, displays(path, in: tab) else { return nil }
+        return path
     }
 
     func resume(_ path: String, line: Int? = nil, taskID: String? = nil) {
@@ -129,7 +133,7 @@ extension BrowserModel {
     }
 
     func title(of tab: WorkspaceDocument) -> String {
-        guard let path = tab.path else { return "控制台" }
+        guard let path = currentPath(of: tab) else { return tab.file?.lastPathComponent ?? "控制台" }
         if let paper = paper(for: tab) { return paper.title }
         // 新建的文件要等索引更新后才会出现在论文目录中。
         if refreshing, let source = tab.paperPath, let paper = papersByPath[source] { return paper.title }
@@ -139,14 +143,14 @@ extension BrowserModel {
     var title: String { title(of: active) }
 
     func paper(for tab: WorkspaceDocument) -> Paper? {
-        guard let path = tab.path else { return nil }
+        guard let path = currentPath(of: tab) else { return nil }
         let matches = papers(containing: path)
         if tab.pdf == nil || matches.count == 1 { return matches.first }
         return matches.first { $0.path == tab.paperPath }
     }
 
     func paperChoices(for document: WorkspaceDocument) -> [Paper] {
-        guard document.pdf != nil, let path = document.path, let tab = tabs.first(where: { $0.current === document }),
+        guard document.pdf != nil, let path = currentPath(of: document), let tab = tabs.first(where: { $0.current === document }),
               tab.documents.count == 1 else { return [] }
         return papers(containing: path)
     }
@@ -168,7 +172,7 @@ extension BrowserModel {
 
     func readingTarget(for tab: WorkspaceDocument) -> String? {
         guard tab.missingPart == nil else { return nil }
-        return tab.pdf == nil ? tab.path : paper(for: tab)?.path
+        return tab.pdf == nil ? currentPath(of: tab) : paper(for: tab)?.path
     }
 
     var readingTarget: String? { readingTarget(for: active) }
@@ -205,7 +209,7 @@ extension BrowserModel {
     var canGoBack: Bool { !history.back.isEmpty }
     var canGoForward: Bool { !history.forward.isEmpty }
     func visit(_ tab: WorkspaceDocument) -> Visit? {
-        guard let path = tab.path else { return nil }
+        guard let path = currentPath(of: tab) else { return nil }
         let editor = tab.editor
         let anchor = editor.scrollAnchor()
         return Visit(path: path, paperPath: tab.paperPath, offset: anchor?.offset, dy: anchor?.dy ?? 0, page: tab.pdf == nil ? nil : tab.page,
@@ -223,9 +227,13 @@ extension BrowserModel {
 
     func saveTabs() {
         // 索引完成前只有初始控制台，此时退出不能覆盖上次会话。
-        guard index != nil, let active = tabs.firstIndex(where: { $0 === activeTab }) else { return }
-        let session = TabSession(documents: tabs.dropFirst().compactMap { visit($0.current) }, active: active,
-                                 companion: tabs.firstIndex { $0 === companionTab }, activeOnRight: activeOnRight)
+        guard index != nil else { return }
+        // 已脱离工作区的草稿不参与恢复，活动标签和分屏下标也按实际保存的顺序计算。
+        let entries = tabs.dropFirst().compactMap { tab in visit(tab.current).map { (tab, $0) } }
+        let saved = [tabs[0]] + entries.map(\.0)
+        let other = saved.firstIndex { $0 === companionTab }
+        let active = saved.firstIndex { $0 === activeTab } ?? other ?? 0
+        let session = TabSession(documents: entries.map(\.1), active: active, companion: other, activeOnRight: activeOnRight)
         do { defaults.set(try PropertyListEncoder().encode(session), forKey: tabsKey) }
         catch { message = "无法保存标签页。\(error.localizedDescription)" }
     }

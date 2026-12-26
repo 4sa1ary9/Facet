@@ -34,7 +34,7 @@ struct Rule: Decodable, Sendable, Equatable {
 
 struct Manifest: Decodable, Sendable {
     struct Layer: Decodable { let path: String; let unit: String? }
-    struct Card: Decodable { let from: String; let back: String?; let block: String? }
+    struct Card: Decodable, Equatable { let from: String; let back: String?; let block: String? }
     var facet: Int?
     var id: String?
     var description: String?

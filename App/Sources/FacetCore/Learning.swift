@@ -34,6 +34,7 @@ package struct StudyPoint: Identifiable, Sendable {
     var ignored = false
     package var advice: Advice?
     package let id, title, path, topic: String
+    let file: URL
     package let line: Int?
     package let block: String?
     let back: String?
@@ -55,6 +56,10 @@ package struct StudyPoint: Identifiable, Sendable {
     package var minutes = 0
     package var assignment: PlannedReading?
     package var library: String { String(topic.prefix { $0 != "/" }) }
+
+    func matchesSource(_ other: StudyPoint?) -> Bool {
+        id == other?.id && path == other?.path && file == other?.file && title == other?.title && back == other?.back
+    }
 }
 
 package struct ReviewSourceError: LocalizedError {
@@ -158,7 +163,7 @@ package struct Learning: Sendable {
                     conflicts[id]?.insert(path)
                     continue
                 }
-                var point = StudyPoint(id: id, title: card.title, path: path, topic: topic,
+                var point = StudyPoint(id: id, title: card.title, path: path, topic: topic, file: doc.url,
                     line: card.block?.line, block: card.block?.id, back: card.back, answerLine: card.answer?.line,
                     knowledge: knowledge, career: career)
                 if let block = card.block {
@@ -296,7 +301,7 @@ package struct Learning: Sendable {
 
     package func containsReview(_ point: StudyPoint) -> Bool {
         reviews.contains {
-            $0.title == point.title && $0.due == point.due &&
+            $0.matchesSource(point) && $0.due == point.due &&
                 StudyTask(point: $0).matchesAssignment(StudyTask(point: point))
         }
     }
@@ -308,8 +313,7 @@ package struct Learning: Sendable {
     func rate(_ id: String, grade: Grade, at: Date = .now) throws {
         guard day == localDay(at), let item = selected.first(where: { $0.id == id }), item.due != nil
         else { throw FacetError.denied }
-        do { try index.checkStudySources([item]) }
-        catch { throw ReviewSourceError(cause: error) }
+        try index.checkReviewSource(item)
         let event = PointEvent(type: .review, at: at, id: id, rating: grade,
                                minutes: item.assignment == nil ? item.minutes : 0)
         try record([event], finishing: item.assignment, at: at)
@@ -326,18 +330,42 @@ package struct Learning: Sendable {
 }
 
 extension Index {
-    // 文件监听可能尚未更新索引。一次确认多题时，每份原文只读一次。
-    package func checkStudySources(_ points: [StudyPoint]) throws {
-        for (path, selected) in Dictionary(grouping: points, by: \.path) {
-            let doc = try document(path)
-            let source = try String(contentsOf: doc.url, encoding: .utf8)
-            let note = Markdown(source, filename: doc.url.deletingPathExtension().lastPathComponent).note
-            let cards = Dictionary(grouping: note.cards(in: doc.library, relative: doc.relative)) { doc.cardID($0) }
-            for point in selected {
-                guard note.id == doc.note.id, let matches = cards[point.id],
-                      matches.count == 1, matches.first?.title == point.title else {
-                    throw FacetError("知识点已变化，请重新选择。")
-                }
+    // 读取工作区失败时保留复习队列。只有当前题目失效时才跳过。
+    package func checkReviewSource(_ point: StudyPoint) throws {
+        let current = try Workspace(workspace.root)
+        do { try checkStudyFile(point.path, points: [point], in: current) }
+        catch { throw ReviewSourceError(cause: error) }
+    }
+
+    // 文件监听可能尚未更新索引。一次确认多题时，清单和每份原文只读一次。
+    func checkStudySources(_ points: [StudyPoint], material: String?) throws {
+        var files = Dictionary(grouping: points, by: \.path)
+        if let material, files[material] == nil { files[material] = [] }
+        guard !files.isEmpty else { return }
+        let current = try Workspace(workspace.root)
+        for (path, selected) in files {
+            try checkStudyFile(path, points: selected, in: current)
+        }
+    }
+
+    private func checkStudyFile(_ path: String, points: [StudyPoint], in current: Workspace) throws {
+        let doc = try document(path)
+        guard let library = current.library(matching: doc.library),
+              current.libraries.document(at: doc.url)?.path == workspace.libraries.document(at: doc.url)?.path else {
+            throw FacetError("知识库已变化，请刷新后重新选择。")
+        }
+        guard !points.isEmpty else { return }
+        // 规则变化也可能让同库的其他笔记产生同 ID 卡片，需由新快照重新判定冲突。
+        guard library.wikiPrefix == doc.library.wikiPrefix, library.cardRules == doc.library.cardRules else {
+            throw FacetError("卡片规则已变化，请刷新后重新选择。")
+        }
+        let source = try String(contentsOf: doc.url, encoding: .utf8)
+        let note = Markdown(source, filename: doc.url.deletingPathExtension().lastPathComponent).note
+        let cards = Dictionary(grouping: note.cards(in: library, relative: doc.relative)) { doc.cardID($0) }
+        for point in points {
+            guard point.file == doc.url, note.id == doc.note.id, let matches = cards[point.id], matches.count == 1,
+                  let card = matches.first, card.title == point.title, card.back == point.back else {
+                throw FacetError("知识点已变化，请重新选择。")
             }
         }
     }

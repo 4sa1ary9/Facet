@@ -171,8 +171,8 @@ extension Learning {
         return (result, history)
     }
 
-    package func highlights(for path: String) -> [UUID: Highlight] {
-        guard index.documents[path] != nil || index.graph.assets[path] != nil else { return [:] }
+    package func highlights(for url: URL) -> [UUID: Highlight] {
+        guard let path = index.libraries.document(at: url)?.path else { return [:] }
         let file = index.graph.physical(index.graph.assets[path] ?? path)
         return marks.filter { $0.value.path != nil && $0.value.file == file }
     }

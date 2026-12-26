@@ -91,6 +91,54 @@ extension WorkspaceTests {
         #expect(browser.highlightTags(study) == ["algorithm", "cv", "llm"])
     }
 
+    @Test func reboundLibraryKeepsTheDraftSeparateFromTheNewStudyFile() async throws {
+        let config = app.root.appendingPathComponent(".facet/workspace.json")
+        try fm.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+        for folder in ["A", "B"] {
+            let wiki = app.root.appendingPathComponent(folder + "/wiki")
+            try fm.createDirectory(at: wiki, withIntermediateDirectories: true)
+            try Data("# 同名\n\(folder)".utf8).write(to: wiki.appendingPathComponent("同名.md"))
+            try Data("# 另一篇".utf8).write(to: wiki.appendingPathComponent("另一篇.md"))
+        }
+        func bind(_ folder: String) throws {
+            try Data(#"{"libraries":[{"path":"\#(folder)","id":"topics"}]}"#.utf8).write(to: config)
+        }
+        try bind("A")
+        app.defaults.set(false, forKey: DefaultsKey.autosave)
+        let browser = app.browser()
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        let path = "topics/wiki/同名.md"
+        try #require(browser.open(path))
+        let draft = browser.active
+        draft.editor.textView.insertText("草稿", replacementRange: NSRange(location: 0, length: 0))
+        try bind("B")
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        #expect(draft.conflict && draft.modified && browser.readingTarget == nil)
+        #expect(!browser.displays(path, in: draft))
+        browser.resume(path)
+        #expect(browser.active !== draft && browser.editor.text.hasSuffix("B"))
+        #expect(browser.readingTarget == path && draft.editor.text.hasPrefix("草稿"))
+        let model = app.today()
+        model.refreshStudy(browser)
+        let range = (browser.editor.text as NSString).range(of: "同名")
+        browser.editor.textView.setSelectedRange(range)
+        browser.toggleHighlight(browser.active, range: range)
+        #expect(browser.active.highlights.count == 1 && draft.highlights.isEmpty)
+        let other = "topics/wiki/另一篇.md"
+        try #require(browser.open(other))
+        browser.activate(draft)
+        #expect(browser.path == nil && browser.recent.first == other)
+        browser.resume(path)
+        browser.saveTabs()
+        app.defaults.set(true, forKey: DefaultsKey.resumeOnLaunch)
+        let restored = app.browser()
+        restored.refresh()
+        while restored.refreshing { await Task.yield() }
+        #expect(restored.tabs.count == 3 && restored.path == path && restored.editor.text.hasSuffix("B"))
+    }
+
     @Test func nestedLibraryTabKeepsHighlightsAndTasks() async throws {
         try app.copyFixtures()
         let config = app.root.appendingPathComponent(".facet/workspace.json")
@@ -283,7 +331,18 @@ extension WorkspaceTests {
         #expect(model.review?.position == 1 && model.review?.answer == nil)
         #expect(model.review?.scores.isEmpty == true && browser.message?.contains("跳过") == true)
         let last = try #require(model.review?.current)
+        let manifest = app.root.appendingPathComponent("a/facet.yaml")
+        try Data("facet: 2\n".utf8).write(to: manifest)
         model.revealReview(browser)
+        #expect(model.review?.current?.id == last.id && model.review?.answer == nil)
+        #expect(browser.message?.contains("版本不受支持") == true)
+        try fm.removeItem(at: manifest)
+        model.revealReview(browser)
+        try Data("facet: 2\n".utf8).write(to: manifest)
+        model.gradeReview(.good, browser: browser)
+        #expect(model.review?.current?.id == last.id && model.review?.answer != nil)
+        #expect(model.review?.scores.isEmpty == true)
+        try fm.removeItem(at: manifest)
         model.gradeReview(.good, browser: browser)
         #expect(model.review?.current == nil && model.review?.scores.count == 1)
         try press("z", flags: [.command, .option])

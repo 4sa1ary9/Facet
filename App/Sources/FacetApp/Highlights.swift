@@ -43,8 +43,8 @@ struct HighlightPlacement {
 
 extension WorkspaceDocument {
     func syncHighlights(_ study: Learning?, reloaded: Bool = false) {
-        guard let path else { return }
-        let marks = study?.highlights(for: path) ?? [:]
+        guard let file else { return }
+        let marks = study?.highlights(for: file) ?? [:]
         var ranges = [UUID: NSRange]()
         for (id, mark) in marks {
             if !reloaded, highlights[id]?.anchor == mark.anchor {

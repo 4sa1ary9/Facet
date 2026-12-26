@@ -174,10 +174,11 @@ extension TodayModel {
         guard let point = review?.current, review?.answer == nil, let index = browser.index else { return }
         checkReview(browser)
         guard review?.current?.id == point.id else { return }
-        do {
-            try index.checkStudySources([point])
-            try review?.reveal(index.excerpt(StudyTask(point: point), readingLine: nil))
-        } catch { skipReview(point, error: error, browser: browser) }
+        do { try index.checkReviewSource(point) }
+        catch let error as ReviewSourceError { return skipReview(point, error: error, browser: browser) }
+        catch { browser.message = error.localizedDescription; return }
+        do { try review?.reveal(index.excerpt(StudyTask(point: point), readingLine: nil)) }
+        catch { skipReview(point, error: error, browser: browser) }
     }
 
     func skipReview(_ point: StudyPoint, error: Error, browser: BrowserModel) {

@@ -350,10 +350,110 @@ struct LearningTests {
                 }
                 #expect(try index.today(at: start + 1).items.map(\.text) == (inWiki ? ["[[\(file)]]"] : []))
             }
-            try check([parent, child], prefix: "agent/wiki/")
-            try check([child, parent], prefix: "topics/")
+            let llm = #"{"path":"llm"}"#
+            try check([parent, child, llm], prefix: "agent/wiki/")
+            let previous = try Learning(Index(workspace: root, databaseURL: db), at: start + 6)
+            let task = try #require(previous.today.first { $0.id == card })
+            let request = try previous.material(file, finish: false)
+            try check([child, parent, llm], prefix: "topics/")
+            #expect(throws: FacetError.self) { try previous.complete(task, at: start + 7) }
+            #expect(previous.plan.lastWrite == nil)
+            let reordered = try Learning(Index(workspace: root, databaseURL: db), at: start + 8)
+            try reordered.confirm(reordered.material(file, finish: false), chosen: [model], at: start + 8)
+            let pinned = try Learning(reordered.index, at: start + 9)
+            #expect(pinned.points[model]?.pins == ["topics/工具.md"])
+            #expect(throws: FacetError.self) { try pinned.confirm(request, chosen: [model], at: start + 9) }
+            #expect(pinned.plan.lastWrite == nil)
             try check([parent, child], scope: "topics", prefix: "topics/")
             try check([child, parent], scope: "agent", prefix: "agent/wiki/")
+        }
+    }
+
+    @Test func changingTheRootOfAnExistingLibraryInvalidatesOpenStudyActions() throws {
+        try withWorkspace { root, db in
+            let config = root.appendingPathComponent(".facet/workspace.json")
+            try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: root.appendingPathComponent("llm"), to: root.appendingPathComponent("second"))
+            func bind(_ folder: String) throws {
+                try Data(#"{"libraries":[{"path":"\#(folder)","id":"llm"},{"path":"agent"}]}"#.utf8).write(to: config)
+            }
+            try bind("llm")
+            let index = try Index(workspace: root, databaseURL: db)
+            let study = try Learning(index, at: start)
+            let pinned = try study.material(note, finish: false)
+            let material = try study.material("llm/wiki/模型 A.md", finish: false)
+            try study.learn([model], at: start)
+            let next = start + 86400
+            try Learning(index, at: next).generate([model], at: next)
+            let before = try Learning(index, at: next)
+            let point = try #require(before.reviews.first { $0.id == model })
+            try bind("second")
+            #expect(throws: FacetError.self) {
+                try before.finishDocument("llm/notes/资料.md", status: .unplanned, at: next)
+            }
+            #expect(before.plan.lastWrite == nil)
+            for snapshot in [index, try Index(workspace: root, databaseURL: db)] {
+                let current = try Learning(snapshot, at: next)
+                #expect(throws: FacetError.self) { try current.confirm(pinned, chosen: [model], at: next) }
+                #expect(throws: FacetError.self) { try current.confirm(material, chosen: ["agent:wiki/工具.md"], at: next) }
+                #expect(throws: (any Error).self) { try current.complete(StudyTask(point: point), grade: .good, at: next) }
+                #expect(current.plan.lastWrite == nil)
+            }
+        }
+    }
+
+    @Test func changesToCardRulesInvalidateOpenStudyActions() throws {
+        try withWorkspace { root, db in
+            let file = root.appendingPathComponent("llm/facet.yaml")
+            let index = try Index(workspace: root, databaseURL: db)
+            try Learning(index, at: start).addToToday(model, at: start)
+            let initial = try Learning(index, at: start)
+            let task = try #require(initial.today.first { $0.id == model })
+            let request = try initial.material(task.path, finish: true, pointID: model)
+            let alternate = "facet: 1\ncards:\n  - {from: wiki, back: 另一节}\n"
+            for config in ["facet: 1\ncards: []\n", "facet: 1\nid: renamed\n", alternate] {
+                try Data(config.utf8).write(to: file)
+                #expect(throws: FacetError.self) { try initial.confirm(request, chosen: [model], at: start + 1) }
+                #expect(initial.plan.lastWrite == nil)
+            }
+            let changed = try Learning(Index(workspace: root, databaseURL: db), at: start + 2)
+            #expect(changed.points[model]?.back == "另一节")
+            #expect(throws: FacetError.self) { try changed.confirm(request, chosen: [model], at: start + 2) }
+            #expect(throws: FacetError.self) { try changed.complete(task, at: start + 2) }
+            #expect(changed.plan.lastWrite == nil)
+
+            try FileManager.default.removeItem(at: file)
+            try initial.complete(task, at: start + 3)
+            let next = start + 86400
+            try Learning(index, at: next).generate([model], at: next)
+            let study = try Learning(index, at: next)
+            let point = try #require(study.reviews.first { $0.id == model })
+            try Data(alternate.utf8).write(to: file)
+            #expect(throws: ReviewSourceError.self) { try study.complete(StudyTask(point: point), grade: .good, at: next + 1) }
+            #expect(study.plan.lastWrite == nil)
+            let refreshed = try Learning(Index(workspace: root, databaseURL: db), at: next + 2)
+            #expect(!refreshed.containsReview(point))
+            try FileManager.default.removeItem(at: file)
+            try study.complete(StudyTask(point: point), grade: .good, at: next + 3)
+            #expect(try Learning(index, at: next + 4).reviews.isEmpty)
+        }
+    }
+
+    @Test func changedCardRulesCanMakeAnotherNoteClaimTheSameID() throws {
+        try withWorkspace { root, db in
+            let original = "llm/wiki/原始.md", other = "llm/notes/副本.md"
+            let id = "llm:stable"
+            for path in [original, other] {
+                try Data("---\nid: stable\n---\n# 题目".utf8).write(to: root.appendingPathComponent(path))
+            }
+            let study = try Learning(Index(workspace: root, databaseURL: db), at: start)
+            #expect(study.points[id]?.path == original)
+            let config = "facet: 1\ncards:\n  - {from: wiki, back: 核心理解}\n  - {from: notes, back: 核心理解}\n"
+            try Data(config.utf8).write(to: root.appendingPathComponent("llm/facet.yaml"))
+            #expect(throws: FacetError.self) { try study.learn([id], at: start) }
+            #expect(study.plan.lastWrite == nil)
+            let latest = try Learning(Index(workspace: root, databaseURL: db), at: start)
+            #expect(latest.conflicts[id] == [original, other])
         }
     }
 

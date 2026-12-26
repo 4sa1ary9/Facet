@@ -14,21 +14,13 @@ struct Proposal {
     let day: String
 }
 
-private struct CachedModels: Codable {
-    let options: [ModelOption]
-    var updated: Date
-}
-
 @Observable @MainActor
 final class TodayModel {
     let root: URL
     private let defaults: UserDefaults
     private let slotsURL: URL
     var showAgentSettings = false
-    private(set) var installed: Set<RecordAgent>?
-    private var catalogs = [RecordAgent: CachedModels]()
-    private(set) var catalogRequests = [RecordAgent: UUID]()
-    private(set) var catalogErrors = [RecordAgent: String]()
+    let catalogs: AgentCatalogs
 
     init(root: URL = URL(expandingTildeIn: ProcessInfo.processInfo.environment["FACET_WORKSPACE"] ?? Workspace.defaultPath),
          defaults: UserDefaults = .standard,
@@ -38,69 +30,20 @@ final class TodayModel {
         self.root = root
         self.defaults = defaults
         minutes = defaults.object(forKey: "studyMinutes") as? Int ?? Learning.defaultMinutes
+        catalogs = AgentCatalogs(defaults: defaults)
         agents = AgentConfiguration(defaults: defaults, keysURL: keysURL)
     }
 
-    private func catalogKey(_ agent: RecordAgent) -> String {
-        (agent.isLocal ? "modelCatalog." : "availableModels.") + agent.rawValue
-    }
-
-    private func invalidateModels(_ agent: RecordAgent, discard: Bool) {
-        catalogRequests[agent] = nil
-        catalogErrors[agent] = nil
-        let key = catalogKey(agent)
-        if discard {
-            catalogs[agent] = nil
-            defaults.removeObject(forKey: key)
-        } else if var cached = catalogs[agent] {
-            cached.updated = .distantPast
-            catalogs[agent] = cached
-            defaults.set(try? JSONEncoder().encode(cached), forKey: key)
-        }
-    }
-
-    func options(for agent: RecordAgent) -> [ModelOption]? { catalogs[agent]?.options }
-
     func connected(_ agent: RecordAgent) -> Bool {
-        agent.isLocal ? installed?.contains(agent) == true : agents.connection(for: agent).missingAPI == nil
-    }
-
-    func findAgents() async {
-        installed = await Task.detached(priority: .utility) { Set(RecordAgent.local.filter { $0.executable != nil }) }.value
+        agent.isLocal ? catalogs.installed?.contains(agent) == true : agents.connection(for: agent).missingAPI == nil
     }
 
     func refreshModels(_ agent: RecordAgent, force: Bool = false,
                        load: @escaping @Sendable (AgentSelection) async throws -> [ModelOption] = ModelCatalog.load) async {
+        // 任务开始时才读取连接，避免把表单显示时的旧 Key 或地址带进新请求。
         let selection = agents.connection(for: agent)
         guard agent.isLocal || selection.missingAPI == nil else { return }
-        let key = catalogKey(agent)
-        if catalogs[agent] == nil, let data = defaults.data(forKey: key) {
-            catalogs[agent] = try? JSONDecoder().decode(CachedModels.self, from: data)
-        }
-        if !force {
-            if catalogRequests[agent] != nil { return }
-            if let cached = catalogs[agent], cached.updated.timeIntervalSinceNow > -3600 { return }
-        }
-        let id = UUID()
-        catalogRequests[agent] = id
-        catalogErrors[agent] = nil
-        let result = await Task.detached(priority: .utility) { try await load(selection) }.result
-        guard catalogRequests[agent] == id else { return }
-        catalogRequests[agent] = nil
-        do {
-            let cached = CachedModels(options: try result.get(), updated: .now)
-            defaults.set(try JSONEncoder().encode(cached), forKey: key)
-            catalogs[agent] = cached
-        } catch {
-            if agent.isLocal {
-                catalogErrors[agent] = catalogs[agent] == nil ? "暂时无法读取模型列表。" : "更新失败，显示上次的模型列表。"
-            } else if error is URLError {
-                catalogErrors[agent] = "无法连接，请检查网络。"
-            } else {
-                invalidateModels(agent, discard: true)
-                catalogErrors[agent] = error.localizedDescription
-            }
-        }
+        await catalogs.refresh(agent, force: force) { try await load(selection) }
     }
 
     private(set) var inbox = Inbox()
@@ -137,12 +80,7 @@ final class TodayModel {
     private(set) var session: String?
     var agents: AgentConfiguration {
         didSet {
-            for agent in RecordAgent.api {
-                let old = oldValue.connection(for: agent), new = agents.connection(for: agent)
-                if old.baseURL != new.baseURL || old.key != new.key {
-                    invalidateModels(agent, discard: old.baseURL != new.baseURL || new.key.isEmpty)
-                }
-            }
+            catalogs.connectionsChanged(from: oldValue, to: agents)
             if agents.choice(preset).changesChat(from: oldValue.choice(preset)) { newChat() }
             let old = oldValue.choice(recordsPreset), new = agents.choice(recordsPreset)
             if old.agent != new.agent || old.key != new.key || old.baseURL != new.baseURL || old.model.isEmpty != new.model.isEmpty { refresh() }

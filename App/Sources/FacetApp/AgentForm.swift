@@ -29,7 +29,7 @@ struct AgentForm: View {
     var body: some View {
         let choice = model.agents.choice(preset, using: preferences)
         let agent = choice.agent
-        let options = model.options(for: agent) ?? []
+        let options = model.catalogs[agent].options ?? []
         let efforts = options.first { $0.id == choice.model }?.efforts ?? []
         let disabled = !model.connected(agent)
         let local = RecordAgent.local.filter(model.connected)
@@ -49,7 +49,7 @@ struct AgentForm: View {
             }
             .optionMenu().accessibilityLabel("来源").accessibilityValue(title).frame(maxWidth: Self.width)
         }
-        .task { await model.findAgents() }
+        .task { await model.catalogs.findAgents() }
         .task(id: agent) { await model.refreshModels(agent) }
         LabeledContent("模型") {
             modelPicker(choice, options: options).frame(maxWidth: Self.width).disabled(disabled)
@@ -74,10 +74,10 @@ struct AgentForm: View {
     private func note(_ agent: RecordAgent) -> String {
         if !model.connected(agent) {
             if preferences.useAPI { return "\(agent.name) 尚未添加，请切换来源或在设置中添加。" }
-            return model.installed == nil ? "正在查找本机 Agent…" : "未找到 \(agent.name)。"
+            return model.catalogs.installed == nil ? "正在查找本机 Agent…" : "未找到 \(agent.name)。"
         }
-        if let message = model.catalogErrors[agent] { return message }
-        if model.options(for: agent) == nil { return "正在读取模型…" }
+        if let message = model.catalogs[agent].error { return message }
+        if model.catalogs[agent].options == nil { return "正在读取模型…" }
         return preferences.useAPI ? "所有预设都使用 \(agent.name)。"
             : "模型选择对所有使用 \(agent.name) 的预设生效。默认模型沿用预设或 Agent 默认值。"
     }
@@ -130,7 +130,7 @@ struct ProviderAccess: View {
         let changed = key != saved.key || (agent == .custom && address != model.agents.apiBaseURL)
         let draft = AgentSelection(agent, key: trimmedKey, baseURL: address)
         let canSave = draft.missingAPI == nil && (draft.key != saved.key || draft.baseURL != saved.baseURL)
-        let error = model.catalogErrors[agent]
+        let error = model.catalogs[agent].error
         DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 12) {
                 if agent == .custom {
@@ -179,7 +179,7 @@ struct ProviderAccess: View {
                         Text("未保存")
                     } else if let error {
                         Text(error).foregroundStyle(.red).help(error)
-                    } else if model.catalogRequests[agent] == nil, let options = model.options(for: agent) {
+                    } else if !model.catalogs[agent].loading, let options = model.catalogs[agent].options {
                         Text("已接入 · \(options.count) 个模型")
                     } else {
                         Text("正在验证…")

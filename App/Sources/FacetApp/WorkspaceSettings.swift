@@ -93,7 +93,7 @@ struct AgentSettings: View {
         SettingsGroup("本机 Agent") {
             ForEach(RecordAgent.local, id: \.self) { agent in
                 LabeledContent(agent.name) {
-                    Text(model.installed.map { $0.contains(agent) ? "已安装" : "未找到" } ?? "正在查找…").foregroundStyle(.secondary)
+                    Text(model.catalogs.installed.map { $0.contains(agent) ? "已安装" : "未找到" } ?? "正在查找…").foregroundStyle(.secondary)
                 }
             }
             Text("登录和额度由各自的命令行工具管理。").interfaceFont(.callout).foregroundStyle(.secondary)

@@ -133,6 +133,36 @@ struct AgentPreferencesTests {
         #expect(preferences.source == nil && preferences.backend(nil) == .claude)
     }
 
+    @Test func keyChangeExpiresAnUnopenedCatalogAndOfflineKeepsLastSuccess() async throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let keys = folder.appendingPathComponent("keys.json")
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let first = TodayModel(root: folder, defaults: defaults, keysURL: keys)
+        first.agents.saveAPI(.init(.openai, key: "first"))
+        await first.refreshModels(.openai) { _ in [.init(id: "one", name: "One", efforts: [])] }
+        let editor = TodayModel(root: folder, defaults: defaults, keysURL: keys)
+        editor.agents.saveAPI(.init(.openai, key: "second"))
+        let next = TodayModel(root: folder, defaults: defaults, keysURL: keys)
+        await next.refreshModels(.openai) { selection in
+            #expect(selection.key == "second")
+            throw URLError(.notConnectedToInternet)
+        }
+        #expect(next.catalogs[.openai].error != nil)
+        #expect(next.catalogs[.openai].options?.map(\.id) == ["one"])
+        await next.refreshModels(.openai) { _ in [.init(id: "two", name: "Two", efforts: [])] }
+        #expect(next.catalogs[.openai].error == nil)
+        #expect(next.catalogs[.openai].options?.map(\.id) == ["two"])
+        await next.refreshModels(.openai) { _ in Issue.record("同一小时重复加载"); return [] }
+        await next.refreshModels(.openai, force: true) { _ in throw FacetError("认证失败") }
+        #expect(next.catalogs[.openai].options == nil && next.catalogs[.openai].error == "认证失败")
+        #expect(defaults.data(forKey: "availableModels.openai") == nil)
+    }
+
     @Test func newEndpointAndLateCatalog() async throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -156,10 +186,23 @@ struct AgentPreferencesTests {
             }
             return [ModelOption(id: "old", name: "Old", efforts: [])]
         }
-        #expect(model.options(for: .custom)?.map(\.id) == ["new"])
+        #expect(model.catalogs[.custom].options?.map(\.id) == ["new"])
+        model.agents.saveAPI(.init(.custom, baseURL: address))
+        await model.refreshModels(.custom) { selection in
+            #expect(selection.key.isEmpty)
+            throw URLError(.notConnectedToInternet)
+        }
+        #expect(model.catalogs[.custom].options?.map(\.id) == ["new"])
         model.newChat(resuming: "saved")
         model.agents.saveAPI(.init(.custom, key: "new-fixture", baseURL: "http://localhost:9000/v1"))
-        #expect(model.session == nil && model.options(for: .custom) == nil)
+        #expect(model.session == nil && model.catalogs[.custom].options == nil)
         #expect(defaults.string(forKey: "apiBaseURL") == "http://localhost:9000/v1")
+        await model.refreshModels(.custom) { _ in
+            await MainActor.run { model.agents.removeAPI(.custom) }
+            return [.init(id: "late", name: "Late", efforts: [])]
+        }
+        await model.refreshModels(.custom) { _ in Issue.record("移除后的来源不能重新发起请求"); return [] }
+        #expect(model.catalogs[.custom].options == nil && !model.catalogs[.custom].loading)
+        #expect(defaults.data(forKey: "availableModels.custom") == nil)
     }
 }

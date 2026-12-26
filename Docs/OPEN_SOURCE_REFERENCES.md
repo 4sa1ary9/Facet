@@ -29,7 +29,7 @@
 | [swift-argument-parser](https://github.com/apple/swift-argument-parser) 1.8.2 | `facet` 子命令 | M1，已编译并实测 |
 | [Yams](https://github.com/jpsim/Yams) 6.3.0 | 解析 frontmatter 与 `facet.yaml` | M1，清单与笔记 fixture 通过 |
 | [MCP swift-sdk](https://github.com/modelcontextprotocol/swift-sdk/tree/1.0.0-rc.2) 1.0.0-rc.2 | stdio 服务端 | M1，macOS 15 起，原生接受嵌套 experimental |
-| [swift-markdown-ui](https://github.com/gonzalezreal/swift-markdown-ui) 2.4.1 + [Highlightr](https://github.com/raspu/Highlightr) 2.3.0 | AI 回复、卡片背面等短内容的渲染 | Caby 已验证。MarkdownUI 已进入维护期，后继是 [Textual](https://github.com/gonzalezreal/textual)；长文档的阅读与编辑用 §2.1 选定的组件 |
+| [swift-markdown-ui](https://github.com/gonzalezreal/swift-markdown-ui) 2.4.1 + [Highlightr](https://github.com/raspu/Highlightr) 2.3.0 | 短内容渲染候选 | Caby 已验证。Facet 未引入这两项依赖，Agent 回复和复习预览由 `StudyPreview` 复用 FloKit。MarkdownUI 的后继项目为 [Textual](https://github.com/gonzalezreal/textual) |
 | [bitbemol/swift-fsrs](https://github.com/bitbemol/swift-fsrs/tree/cfcec4ea380c77c44f654743cc979bcd6b24ed83) | FSRS-6 重放 | 上游无版本标签，按完整 revision 固定。Hard 差异见 §4 |
 | [FloKit](https://github.com/Altimor/flo-state/tree/5e36d50) | 阅读与编辑 | M2a 以两个本地 SwiftPM target 接入 FacetApp，主窗口验收见 §4 |
 

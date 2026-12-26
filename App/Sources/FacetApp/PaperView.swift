@@ -148,23 +148,53 @@ struct PaperComparison: View {
 }
 
 final class ReadingPDFView: PDFView {
-    struct Mark: Equatable {
+    private struct Mark: Equatable {
         let page: Int
         let range: NSRange
         let style: Highlight.Style
         let color: Highlight.Color
     }
 
-    var marks = [UUID: Mark]()
+    private var marks = [UUID: Mark]()
     typealias Underlines = [PDFPage: [(id: UUID, rect: CGRect, color: NSColor)]]
     // PDFKit 在后台线程分块绘制页面，绘制和主线程共用这份数据，所以加锁。
     private let lock = NSLock()
     nonisolated(unsafe) private var lines = Underlines()
-    nonisolated var underlines: Underlines {
-        get { lock.withLock { lines } }
-        set { lock.withLock { lines = newValue } }
-    }
+    nonisolated var underlines: Underlines { lock.withLock { lines } }
     var multipleClick = false
+
+    func show(_ pdf: PDFDocument, highlightsFrom tab: WorkspaceDocument) {
+        let replaced = document !== pdf
+        if replaced { document = pdf }
+        var drawings = [UUID: Mark]()
+        for (id, range) in tab.highlightRanges {
+            guard let mark = tab.highlights[id], let page = mark.page else { continue }
+            drawings[id] = .init(page: page, range: range, style: mark.style, color: mark.color)
+        }
+        guard replaced || drawings != marks else { return }
+        marks = drawings
+        var next = Underlines()
+        var selections = [PDFSelection]()
+        for (id, mark) in drawings {
+            guard let page = pdf.page(at: mark.page - 1), let selection = page.selection(for: mark.range) else { continue }
+            // PDF 页面在深色模式下仍是白底。
+            let color = mark.color.ink(dark: false, line: mark.style == .underline)
+            if mark.style == .underline {
+                for line in selection.selectionsByLine() {
+                    next[page, default: []].append((id, line.bounds(for: page), color))
+                }
+            } else {
+                selection.color = color
+                selections.append(selection)
+            }
+        }
+        // 后台绘制只能看到完整的一批下划线。
+        lock.withLock { lines = next }
+        // 查找使用 currentSelection，保留它的选中状态和导航位置。
+        highlightedSelections = selections
+        // annotationsChanged(on:) 不会重绘没有注释的页面。
+        needsDisplay = true
+    }
 
     nonisolated override func draw(_ page: PDFPage, to context: CGContext) {
         // 父类实现可在后台线程调用，只是 SDK 随 NSView 标成了主线程。
@@ -215,9 +245,7 @@ struct PaperPDF: NSViewRepresentable {
         let page = tab.page
         context.coordinator.updating = true
         defer { context.coordinator.updating = false }
-        let replaced = view.document !== document
-        if replaced { view.document = document }
-        tab.drawPDFHighlights(in: view, replaced: replaced)
+        view.show(document, highlightsFrom: tab)
         guard let target = document.page(at: page - 1), view.currentPage !== target else { return }
         view.go(to: target)
     }

@@ -36,36 +36,6 @@ extension WorkspaceDocument {
         return highlight(at: span.range, page: span.page)
     }
 
-    func drawPDFHighlights(in view: ReadingPDFView, replaced: Bool = false) {
-        guard let pdf else { return }
-        var drawings = [UUID: ReadingPDFView.Mark]()
-        for (id, range) in highlightRanges {
-            guard let mark = highlights[id], let page = mark.page else { continue }
-            drawings[id] = .init(page: page, range: range, style: mark.style, color: mark.color)
-        }
-        guard replaced || drawings != view.marks else { return }
-        view.marks = drawings
-        view.underlines.removeAll()
-        var selections = [PDFSelection]()
-        for (id, mark) in drawings {
-            guard let page = pdf.page(at: mark.page - 1), let selection = page.selection(for: mark.range) else { continue }
-            // PDF 页面在深色模式下仍是白底。
-            let color = mark.color.ink(dark: false, line: mark.style == .underline)
-            if mark.style == .underline {
-                for line in selection.selectionsByLine() {
-                    view.underlines[page, default: []].append((id, line.bounds(for: page), color))
-                }
-            } else {
-                selection.color = color
-                selections.append(selection)
-            }
-        }
-        // 查找使用 currentSelection，保留它的选中状态和导航位置。
-        view.highlightedSelections = selections
-        // annotationsChanged(on:) 不会重绘没有注释的页面。
-        view.needsDisplay = true
-    }
-
     func showPDFHighlightButton() {
         dismissHighlight()
         guard let view = pdfView, let selection = view.currentSelection, let page = selection.pages.first else { return }

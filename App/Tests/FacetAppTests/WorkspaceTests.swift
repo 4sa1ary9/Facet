@@ -335,25 +335,32 @@ struct WorkspaceTests {
         let view = ReadingPDFView()
         view.document = pdf
         view.currentSelection = first
-        tab.drawPDFHighlights(in: view)
+        view.show(pdf, highlightsFrom: tab)
         #expect(view.highlightedSelections?.count == 2 && view.currentSelection?.string == first.string)
         let notice = browser.notice?.id
         browser.formatHighlight(mark, color: .green)
-        tab.drawPDFHighlights(in: view)
+        view.show(pdf, highlightsFrom: tab)
         let recolored = try #require(view.highlightedSelections?.first { $0.pages.first === page })
         #expect(recolored.color == Highlight.Color.green.ink(dark: false, line: false))
         #expect(browser.notice?.id == notice && browser.highlightColor == .green)
         browser.formatHighlight(mark, style: .underline)
-        tab.drawPDFHighlights(in: view)
+        view.show(pdf, highlightsFrom: tab)
         #expect(view.highlightedSelections?.count == 1 && view.currentSelection?.string == first.string)
         #expect(view.underlines[page]?.first?.color == Highlight.Color.green.ink(dark: false, line: true))
         // PDFKit 在后台线程分块绘制页面，覆盖的绘制方法不能限定在主线程。
-        let bitmap = try #require(CGContext(data: nil, width: 100, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
-                                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        nonisolated(unsafe) let tile = (page, bitmap)
-        await Task.detached { view.draw(tile.0, to: tile.1) }.value
+        let rendered = await withCheckedContinuation { continuation in
+            let finish: @convention(block) @Sendable (Bool) -> Void = { continuation.resume(returning: $0) }
+            view.performSelector(inBackground: #selector(ReadingPDFView.drawTestTile(_:)), with: finish)
+        }
+        #expect(rendered)
+        let other = try #require(model.learning?.marks.values.first { $0.page == 1 })
+        browser.formatHighlight(other, style: .underline)
+        view.show(pdf, highlightsFrom: tab)
+        #expect(view.underlines.count == 2 && view.highlightedSelections?.isEmpty == true)
         model.undoStudy(browser)
         #expect(tab.highlightRanges == [mark.id: range])
+        view.show(pdf, highlightsFrom: tab)
+        #expect(view.underlines.count == 1 && view.underlines[page]?.first?.id == mark.id)
         try #require(browser.open(path, paperSource: papers[1]))
         #expect(browser.active !== tab && browser.active.highlightRanges[mark.id] == range)
         browser.openHighlight(mark)
@@ -2133,5 +2140,16 @@ extension WorkspaceTests {
         #expect(again.active.page == 2 && again.readingTarget == other.path)
         again.associate(again.active, with: paper)
         #expect(again.active.page == 3 && again.readingTarget == paper.path)
+    }
+}
+
+private extension ReadingPDFView {
+    @objc nonisolated func drawTestTile(_ finish: @escaping @Sendable (Bool) -> Void) {
+        guard let page = underlines.keys.first,
+              let bitmap = CGContext(data: nil, width: 300, height: 400, bitsPerComponent: 8, bytesPerRow: 0,
+                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return finish(false) }
+        draw(page, to: bitmap)
+        finish(!Thread.isMainThread)
     }
 }

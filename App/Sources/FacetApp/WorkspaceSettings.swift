@@ -50,7 +50,7 @@ struct LibrarySettings: View {
 struct StudySettings: View {
     let browser: BrowserModel
     let model: TodayModel
-    @AppStorage(DefaultsKey.historyDays) private var days = 0
+    private var preferences = StudyPreferences()
 
     var body: some View {
         SettingsGroup("时间与记录") {
@@ -62,11 +62,14 @@ struct StudySettings: View {
             Text("控制台和 Agent 选文共用这个预算。调整预算会重新计算剩余时间，保留已安排的任务。")
                 .interfaceFont(.callout).foregroundStyle(.secondary)
             LabeledContent("学习记录") {
-                OptionPicker("学习记录", selection: $days, options: [(0, "全部")] + [7, 14, 30].map { ($0, "最近 \($0) 个学习日") })
+                OptionPicker("学习记录", selection: preferences.$historyDays, options: [(StudyPreferences.allDays, "全部")] + [7, 14, 30].map { ($0, "最近 \($0) 个学习日") })
                     .frame(width: 170)
             }
-            Button("恢复默认设置") { model.minutes = Learning.defaultMinutes; days = 0 }
-                .disabled(model.minutes == Learning.defaultMinutes && days == 0)
+            Button("恢复默认设置") {
+                model.minutes = Learning.defaultMinutes
+                preferences.historyDays = StudyPreferences.allDays
+            }
+            .disabled(model.minutes == Learning.defaultMinutes && preferences.historyDays == StudyPreferences.allDays)
         }
         SettingsGroup("推荐范围") {
             ForEach(StudyArea.allCases, id: \.self) { area in

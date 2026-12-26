@@ -8,7 +8,6 @@ enum DefaultsKey {
     static let appearance = "appearance"
     static let automatic = "automatic"
     static let resumeOnLaunch = "resumeOnLaunch"
-    static let showReadingProgress = "showReadingProgress"
     static let expandProperties = "expandProperties"
     static let highlightStyle = "highlightStyle"
     static let highlightColor = "highlightColor"
@@ -17,15 +16,9 @@ enum DefaultsKey {
     static let autosave = "autosave"
     static let newNotesAtRoot = "newNotesAtRoot"
     static let sidebarVisible = "sidebarVisible"
-    static let sidebarWidth = "sidebarWidth"
     static let dailyRecommendation = "dailyRecommendation"
-    static let showAgenda = "showAgenda"
     static let reminderRange = "reminderRange"
     static let eventRange = "eventRange"
-    static let recentCount = "recentCount"
-    static let historyDays = "historyDays"
-    static let checkSpelling = "checkSpelling"
-    static let textReplacement = "textReplacement"
 }
 
 extension RenderPlanner.Mode {
@@ -66,8 +59,22 @@ enum SidebarNames: String {
 }
 
 struct SidebarPreferences: DynamicProperty {
+    static let standardWidth = 240.0
+    static let minimumWidth: CGFloat = 190
+
+    static func clampedWidth(_ value: CGFloat, available: CGFloat) -> CGFloat {
+        max(minimumWidth, min(value, available, 450))
+    }
+
+    @AppStorage("sidebarWidth") var width = standardWidth
     @AppStorage("sidebarPDF") var pdfs = SidebarPDF.documents
     @AppStorage("sidebarNames") var names = SidebarNames.automatic
+}
+
+struct EditorPreferences: DynamicProperty {
+    @AppStorage("showReadingProgress") var showProgress = true
+    @AppStorage("checkSpelling") var checkSpelling = false
+    @AppStorage("textReplacement") var textReplacement = true
 }
 
 struct ReadingStyle: Equatable {
@@ -235,13 +242,13 @@ private struct ReadingSample: View {
 }
 
 struct ReadingPreferences: View {
-    @AppStorage(DefaultsKey.showReadingProgress) private var showProgress = true
+    private var editor = EditorPreferences()
     @Binding var style: ReadingStyle
 
     var body: some View {
         ReadingSample(style: style)
         SettingsGroup("正文布局") {
-            Toggle("显示阅读进度", isOn: $showProgress)
+            Toggle("显示阅读进度", isOn: editor.$showProgress)
             LabeledContent("行距") {
                 OptionPicker("行距", selection: $style.lineHeight,
                              options: [(1.45, "紧凑"), (ReadingStyle.regularLineHeight, "适中"), (1.9, "宽松")])

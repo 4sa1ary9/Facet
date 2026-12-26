@@ -455,6 +455,7 @@ extension TodayModel {
     }
 
     var readingPreset: AgentPreset? { presets.first { $0.id == "reading" && $0.output == .picks } }
+    nonisolated static let defaultDailyRecommendation = true
     private var attemptKey: String { "recommendationAttempt:" + root.path }
 
     func recommendIfNeeded(_ browser: BrowserModel, executable: URL? = nil) {
@@ -466,7 +467,7 @@ extension TodayModel {
             return
         }
         guard !learning.recommendedToday,
-              defaults.object(forKey: DefaultsKey.dailyRecommendation) as? Bool != false,
+              defaults.object(forKey: DefaultsKey.dailyRecommendation) as? Bool ?? Self.defaultDailyRecommendation,
               defaults.string(forKey: attemptKey) != learning.day else { return }
         send(role, browser: browser, input: .automatic, executable: executable)
     }

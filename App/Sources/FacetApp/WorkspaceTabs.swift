@@ -389,8 +389,7 @@ private struct PaneFocus: NSViewRepresentable {
 private struct EditorView<Footer: View>: NSViewRepresentable {
     let editor: EditorController
     @ViewBuilder let footer: Footer
-    @AppStorage(DefaultsKey.checkSpelling) private var checkSpelling = false
-    @AppStorage(DefaultsKey.textReplacement) private var textReplacement = true
+    private var preferences = EditorPreferences()
 
     func makeCoordinator() -> NSHostingView<Footer> {
         let view = NSHostingView(rootView: footer)
@@ -417,8 +416,10 @@ private struct EditorView<Footer: View>: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.rootView = footer
         let text = editor.textView
-        if text.checksSpelling != checkSpelling { text.checksSpelling = checkSpelling }
-        if text.isAutomaticTextReplacementEnabled != textReplacement { text.isAutomaticTextReplacementEnabled = textReplacement }
+        if text.checksSpelling != preferences.checkSpelling { text.checksSpelling = preferences.checkSpelling }
+        if text.isAutomaticTextReplacementEnabled != preferences.textReplacement {
+            text.isAutomaticTextReplacementEnabled = preferences.textReplacement
+        }
     }
 
     private final class Host: NSView {

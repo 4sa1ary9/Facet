@@ -4,7 +4,7 @@ import SwiftUI
 struct ReadingOverlay: View {
     let tab: WorkspaceDocument
     let browser: BrowserModel
-    @AppStorage(DefaultsKey.showReadingProgress) private var showProgress = true
+    private var preferences = EditorPreferences()
     @State private var progress: CGFloat?
     @State private var room = false
     @State private var headings = [Heading]()
@@ -19,7 +19,7 @@ struct ReadingOverlay: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .top) {
-                if showProgress, let progress {
+                if preferences.showProgress, let progress {
                     Rectangle().fill(.tint.opacity(0.55))
                         .frame(width: proxy.size.width * progress, height: 2)
                         .frame(maxWidth: .infinity, alignment: .leading)

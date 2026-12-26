@@ -182,11 +182,13 @@ private struct HistorySheet: View {
     let study: Learning
     let browser: BrowserModel
     @Environment(\.dismiss) private var dismiss
-    @AppStorage(DefaultsKey.historyDays) private var historyDays = 0
+    private var preferences = StudyPreferences()
     @State private var showAll = false
 
     var body: some View {
         let dates = study.recordedDays
+        let limit = preferences.historyDays
+        let visible = dates.prefix(showAll || limit == StudyPreferences.allDays ? dates.count : limit)
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("学习记录 · \(dates.count) 天").interfaceFont(.title3).fontWeight(.semibold)
@@ -198,12 +200,12 @@ private struct HistorySheet: View {
                     if dates.isEmpty {
                         Text("读完文章、学完知识点或完成复习后，记录会显示在这里。").foregroundStyle(.secondary)
                     }
-                    ForEach(dates.prefix(showAll || historyDays == 0 ? dates.count : historyDays), id: \.self) { date in
+                    ForEach(visible, id: \.self) { date in
                         Text(date).interfaceFont(.headline)
                         CompletedRows(study: study, browser: browser, date: date) { dismiss() }
                         Divider()
                     }
-                    if !showAll && historyDays > 0 && dates.count > historyDays {
+                    if visible.count < dates.count {
                         Button("显示更早的记录") { showAll = true }.buttonStyle(.quiet)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)

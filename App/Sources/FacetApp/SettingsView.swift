@@ -296,19 +296,17 @@ struct FileLocation: View {
 }
 
 private struct DashboardSettings: View {
-    @AppStorage(DefaultsKey.recentCount) private var count = 5
-    @AppStorage(DefaultsKey.dailyRecommendation) private var dailyRecommendation = true
-    @AppStorage(DefaultsKey.showAgenda) private var showAgenda = true
+    private var preferences = StudyPreferences()
 
     var body: some View {
         SettingsGroup("控制台") {
-            Toggle(isOn: $dailyRecommendation) {
+            Toggle(isOn: preferences.$dailyRecommendation) {
                 Text("每天首次打开控制台时让 Agent 推荐")
                 Text("每天调用一次当前选用的 Agent。").foregroundStyle(.secondary).interfaceFont(.callout)
             }
-            Toggle("显示日程和提醒事项", isOn: $showAgenda)
+            Toggle("显示日程和提醒事项", isOn: preferences.$showAgenda)
             LabeledContent("最近打开") {
-                OptionPicker("最近打开", selection: $count, options: [(0, "不显示")] + [3, 5, 8, 12].map { ($0, "最近 \($0) 篇") })
+                OptionPicker("最近打开", selection: preferences.$recentCount, options: [(0, "不显示")] + [3, 5, 8, 12].map { ($0, "最近 \($0) 篇") })
                     .frame(width: 170)
             }
         }
@@ -317,14 +315,15 @@ private struct DashboardSettings: View {
 
 private struct ToolbarSettings: View {
     @Bindable var browser: BrowserModel
-    @AppStorage(DefaultsKey.sidebarWidth) private var width = 240.0
+    private var sidebar = SidebarPreferences()
 
     var body: some View {
         SettingsGroup("工作台") {
             Toggle("显示侧栏", isOn: $browser.showsSidebar)
             LabeledContent("侧栏宽度") {
-                Text("\(Int(width)) 点").monospacedDigit()
-                Button("恢复默认") { width = 240 }.disabled(width == 240)
+                Text("\(Int(sidebar.width)) 点").monospacedDigit()
+                Button("恢复默认") { sidebar.width = SidebarPreferences.standardWidth }
+                    .disabled(sidebar.width == SidebarPreferences.standardWidth)
             }
             Button("自定义工具栏…") {
                 guard let window = NSApp.windows.first(where: { $0.toolbar?.allowsUserCustomization == true }) else { return }
@@ -341,8 +340,7 @@ private struct EditorSettings: View {
     @AppStorage(DefaultsKey.noteMode) private var mode = RenderPlanner.Mode.live
     @AppStorage(DefaultsKey.expandProperties) private var expand = false
     @AppStorage(DefaultsKey.wikiSuggestions) private var suggestions = true
-    @AppStorage(DefaultsKey.checkSpelling) private var spelling = false
-    @AppStorage(DefaultsKey.textReplacement) private var replacement = true
+    private var editor = EditorPreferences()
 
     var body: some View {
         SettingsGroup("打开笔记") {
@@ -355,8 +353,8 @@ private struct EditorSettings: View {
         }
         SettingsGroup("输入") {
             Toggle("输入 [[ 时自动补全双向链接", isOn: $suggestions)
-            Toggle("正文拼写检查", isOn: $spelling)
-            Toggle("使用 macOS 文本替换", isOn: $replacement)
+            Toggle("正文拼写检查", isOn: editor.$checkSpelling)
+            Toggle("使用 macOS 文本替换", isOn: editor.$textReplacement)
         }
         SettingsGroup("文件") {
             Toggle("自动保存", isOn: $browser.autosave)

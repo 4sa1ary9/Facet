@@ -20,6 +20,14 @@ private struct Row: Identifiable {
     var actions: [Action]
 }
 
+struct StudyPreferences: DynamicProperty {
+    static let allDays = 0
+    @AppStorage(DefaultsKey.dailyRecommendation) var dailyRecommendation = TodayModel.defaultDailyRecommendation
+    @AppStorage("showAgenda") var showAgenda = true
+    @AppStorage("recentCount") var recentCount = 5
+    @AppStorage("historyDays") var historyDays = allDays
+}
+
 struct TodayView: View {
     let model: TodayModel
     let browser: BrowserModel
@@ -27,9 +35,7 @@ struct TodayView: View {
     var sidePanel = false
     @State private var recentExpanded = true
     @State private var now = Date()
-    @AppStorage(DefaultsKey.dailyRecommendation) private var dailyRecommendation = true
-    @AppStorage(DefaultsKey.showAgenda) private var showAgenda = true
-    @AppStorage(DefaultsKey.recentCount) private var recentCount = 5
+    private var preferences = StudyPreferences()
     private var themes = ThemeChoice()
     @FocusState private var selection: String?
     @State private var decision: Record?
@@ -38,7 +44,7 @@ struct TodayView: View {
         guard NSApp.isActive, !browser.refreshing, !model.busy, model.readingPreset != nil,
               let day = model.learning?.day else { return nil }
         if model.recommendAfterResearch { return "research-" + day }
-        return dailyRecommendation ? day : nil
+        return preferences.dailyRecommendation ? day : nil
     }
 
     var body: some View {
@@ -68,7 +74,7 @@ struct TodayView: View {
     private var dashboard: some View {
         let sections = groups()
         return GeometryReader { proxy in
-            let showSidebar = showAgenda || !sections.urgent.isEmpty || !sections.other.isEmpty || (recentCount > 0 && !browser.recent.isEmpty)
+            let showSidebar = preferences.showAgenda || !sections.urgent.isEmpty || !sections.other.isEmpty || (preferences.recentCount > 0 && !browser.recent.isEmpty)
             let width = proxy.size.width
             let wide = !sidePanel && browser.companion == nil && width >= 850 && showSidebar
             // 主栏在正中，侧栏占右侧余下的位置。窗口较窄时并排，优先保证主栏宽度。
@@ -185,9 +191,9 @@ struct TodayView: View {
     }
 
     @ViewBuilder private func sidebar(_ sections: [Card]) -> some View {
-        if showAgenda { AgendaView(now: now) }
+        if preferences.showAgenda { AgendaView(now: now) }
         cards(sections)
-        let recent = browser.recent.compactMap { browser.notes[$0] }.prefix(max(0, recentCount))
+        let recent = browser.recent.compactMap { browser.notes[$0] }.prefix(max(0, preferences.recentCount))
         if !recent.isEmpty {
             DisclosureGroup("最近打开", isExpanded: $recentExpanded) {
                 ForEach(recent, id: \.path) { item in

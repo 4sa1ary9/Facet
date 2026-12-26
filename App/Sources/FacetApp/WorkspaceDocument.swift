@@ -166,11 +166,15 @@ final class WorkspaceDocument: Identifiable {
     private func scheduleAutosave() {
         autosaveTask?.cancel()
         guard onAutosave != nil, needsAutosave else { return }
+        // 从编辑时刻计时，主线程排队不应再延长两秒。
+        let delay = Duration.seconds(2)
+        let deadline = ContinuousClock.now + delay
         autosaveTask = Task { [weak self] in
-            // 输入法取消组字时不一定再发正文变更通知。
-            repeat {
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            } while self?.composing == true && !Task.isCancelled
+            do {
+                try await Task.sleep(until: deadline, clock: .continuous)
+                // 输入法取消组字时不一定再发正文变更通知。
+                while self?.composing == true { try await Task.sleep(for: delay) }
+            } catch { return }
             if !Task.isCancelled { self?.autosaveIfNeeded() }
         }
     }

@@ -28,6 +28,8 @@ flowchart LR
 
 自有源码在 `App/Sources`。公开的检索接口属于 `Index`，同包的界面和命令用 `package` 接口，文件格式、数据库行、进程细节留在模块内。两个可执行程序互不调用。三个测试目标通过 `FacetFixtures` 包内资源读取 [样本库](../App/Tests/FacetFixtures/Fixtures) 和[预录 Agent](../App/Tests/FacetFixtures/fake-agent)。只读请求可以直接查样本，有写入的测试先复制到各自临时目录。假 Agent 在临时工作区运行，脚本留在资源包。生产目标禁止导入测试资源。FacetCoreTests 用 FSRS 检查排期，不依赖编辑器或窗口。FacetCLITests 导入 FacetCLI、MCP 和 ArgumentParser，覆盖范围与传输协议。FacetAppTests 的 `RenderPlannerTests` 用 FloCore 验证渲染和表格源码，原生交互用例直接使用 FloKit。`AppTestWorkspace` 为每个测试分别创建偏好域、临时知识库位置、库外索引、Key 和 Clewline 队列配置路径。同一用例重开窗口复用这些路径，保留真实的 FSEvents 通知。
 
+`LearningTests` 统一配置学习用例的日期与知识点 ID。评分、日志、撤销与移动在主文件，来源核验和资料选择在 `+Sources`，候选和预算在 `+Candidates`。`ReadingPlanTests` 以文档路径和跨年日期验证阅读状态，论文与名额在 `+Papers`，选文和推荐在 `+Recommendation`。两组都沿用原套件筛选名，只有 `LearningTests` 串行。修改工作区副本时复用 `WorkspaceFixture.swift` 的 `withWorkspace`。
+
 `WorkspaceTests` 是同一个主线程套件，保留统一的筛选名。窗口、分屏、保存与文件监听在 `WorkspaceTests.swift`。编辑器、投递、学习、Agent 和论文分别在同名前缀的 `+Editor`、`+Delivery`、`+Learning`、`+Agent` 和 `+Papers`。只有编辑器用例访问 FloKit 的内部接口，只有论文用例直接使用 PDFKit。
 
 ## 业务之间怎样交接

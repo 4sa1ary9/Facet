@@ -41,7 +41,7 @@ private struct Tokenizer {
 }
 
 struct IndexCache: Sendable {
-    static let defaultURL = URL.applicationSupportDirectory.appendingPathComponent("Facet/index.sqlite")
+    static let defaultURL = URL.facetSupportDirectory.appendingPathComponent("index.sqlite")
     let url: URL
     private let database: DatabasePool
     private let fileID: (dev_t, ino_t)

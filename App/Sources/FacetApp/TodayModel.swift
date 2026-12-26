@@ -27,7 +27,7 @@ final class TodayModel {
 
     init(root: URL = URL(expandingTildeIn: ProcessInfo.processInfo.environment["FACET_WORKSPACE"] ?? Workspace.defaultPath),
          defaults: UserDefaults = .standard,
-         keysURL: URL = URL.applicationSupportDirectory.appendingPathComponent("Facet/api-keys.json"),
+         keysURL: URL = URL.facetSupportDirectory.appendingPathComponent("api-keys.json"),
          slotsURL: URL = URL.applicationSupportDirectory.appendingPathComponent("Clewline/slots.json")) {
         self.slotsURL = slotsURL
         self.root = root

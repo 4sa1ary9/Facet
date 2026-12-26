@@ -224,7 +224,7 @@ struct SettingsView: View {
             SettingsGroup("本机文件") {
                 FileLocation(label: "应用位置", url: Bundle.main.bundleURL)
                 FileLocation(label: "工作区", url: browser.root)
-                FileLocation(label: "应用数据", url: URL.applicationSupportDirectory.appendingPathComponent("Facet"))
+                FileLocation(label: "应用数据", url: .facetSupportDirectory)
             }
         }
     }

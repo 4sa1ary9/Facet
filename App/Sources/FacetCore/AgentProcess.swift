@@ -27,7 +27,7 @@ package final class ProcessingRun: Sendable {
     let sessionsDirectory: URL
 
     package convenience init() {
-        self.init(sessionsDirectory: URL.applicationSupportDirectory.appendingPathComponent("Facet/sessions"))
+        self.init(sessionsDirectory: URL.facetSupportDirectory.appendingPathComponent("sessions", isDirectory: true))
     }
 
     init(sessionsDirectory: URL) { self.sessionsDirectory = sessionsDirectory }

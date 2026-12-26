@@ -1,6 +1,8 @@
 import Foundation
 
 extension URL {
+    package static let facetSupportDirectory = URL.applicationSupportDirectory.appendingPathComponent("Facet", isDirectory: true)
+
     package init(expandingTildeIn path: String) {
         self.init(fileURLWithPath: (path as NSString).expandingTildeInPath)
     }

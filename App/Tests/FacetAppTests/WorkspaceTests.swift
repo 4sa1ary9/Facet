@@ -448,6 +448,60 @@ struct WorkspaceTests {
         #expect(browser.active === right && browser.companion == nil)
     }
 
+    @Test(arguments: [false, true]) func externalRenameKeepsNestedReadingPositions(viaChild: Bool) async throws {
+        try app.copyFixturesWithNestedWiki()
+        let original = "agent/wiki/工具.md", renamed = "agent/wiki/新名.md"
+        let old = "topics/工具.md", new = "topics/新名.md", pdf = "agent/raw/原文.pdf|"
+        try Data(String(repeating: "定位正文\n", count: 90).utf8).write(to: app.root.appendingPathComponent(original))
+        app.defaults.set([old], forKey: "recent:" + app.root.path)
+        app.defaults.set([old: 2], forKey: "reading:" + app.root.path)
+        app.defaults.set([old: 60], forKey: "readingPercent:" + app.root.path)
+        app.defaults.set([pdf + old: 3], forKey: "pdfPages:" + app.root.path)
+        let browser = app.browser()
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        try #require(browser.open(viaChild ? old : original))
+        try fm.moveItem(at: app.root.appendingPathComponent(original), to: app.root.appendingPathComponent(renamed))
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        #expect(browser.path == (viaChild ? new : renamed))
+        let restored = app.browser()
+        restored.refresh()
+        while restored.refreshing { await Task.yield() }
+        #expect(restored.recent.contains(new) && !restored.recent.contains(old))
+        #expect(restored.readingPosition(renamed) == "已读 60%")
+        #expect(restored.readingLine(new) == 2 && restored.readingLine(old) == nil)
+        #expect(app.defaults.dictionary(forKey: "pdfPages:" + app.root.path) as? [String: Int] == [pdf + new: 3])
+        browser.editor.scrollView.frame = CGRect(x: 0, y: 0, width: 540, height: 300)
+        browser.editor.layoutColumn()
+        browser.editor.revealLine(42)
+        let line = browser.editor.readingLine
+        try #require(line > 2)
+        browser.stop()
+        #expect(app.browser().readingLine(viaChild ? new : renamed) == line)
+    }
+
+    @Test func movingOutOfNestedLibraryPreservesPreferredPositions() async throws {
+        try app.copyFixturesWithNestedWiki()
+        let original = "agent/wiki/工具.md", alias = "topics/工具.md", new = "agent/工具.md", pdf = "agent/raw/原文.pdf|"
+        app.defaults.set([alias, original], forKey: "recent:" + app.root.path)
+        app.defaults.set([original: 2, alias: 4], forKey: "reading:" + app.root.path)
+        app.defaults.set([original: 50], forKey: "readingPercent:" + app.root.path)
+        app.defaults.set([pdf + original: 2, pdf + alias: 1], forKey: "pdfPages:" + app.root.path)
+        let browser = app.browser()
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        try #require(browser.open(alias))
+        #expect(browser.readingPosition(original) == "第 5 行")
+        try fm.moveItem(at: app.root.appendingPathComponent(original), to: app.root.appendingPathComponent(new))
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        let restored = app.browser()
+        #expect(restored.recent == [new])
+        #expect(restored.readingPosition(new) == "第 5 行")
+        #expect(app.defaults.dictionary(forKey: "pdfPages:" + app.root.path) as? [String: Int] == [pdf + new: 2])
+    }
+
     @Test func readingProgressPreservesLegacyLinesAndRefreshesHeadings() async throws {
         let file = app.root.appendingPathComponent("a/wiki/正文.md")
         try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -479,7 +533,8 @@ struct WorkspaceTests {
         #expect(line > 0 && fraction > 0.1 && fraction < 1)
         browser.rememberReadingLine()
         let restored = app.browser()
-        #expect(restored.readingLines == [old: 41, path: line])
+        #expect(app.defaults.dictionary(forKey: "reading:" + app.root.path) as? [String: Int] == [old: 41, path: line])
+        #expect(restored.readingLine(old) == 41 && restored.readingLine(path) == line)
         #expect(restored.readingPosition(path) == "已读 \(Int((fraction * 100).rounded()))%")
         editor.textView.insertText("# 新标题\n", replacementRange: NSRange(location: 0, length: 0))
         #expect(await browser.outline(in: tab, headingsOnly: true).first?.path == ["新标题"])

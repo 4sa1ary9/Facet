@@ -60,7 +60,7 @@ flowchart LR
 
 | 改动范围 | 写入权与交接条件 | 不可替代的另一条路径 |
 |---|---|---|
-| 编辑与导航 | SwiftUI 创建窗口，AppDelegate 持有 BrowserModel 与 TodayModel。BrowserModel 管标签、分屏和索引。每份 WorkspaceDocument 自管编辑器回调、变动状态、字节往返、保存基准、延迟任务、选区和 PDF 位置。刷新成功后重新定位已打开的文件 | FloKit 维护编辑事务。索引解析不负责光标、组字和增量排版 |
+| 编辑与导航 | SwiftUI 创建窗口，AppDelegate 持有 BrowserModel 与 TodayModel。BrowserModel 管标签、分屏和索引。每份 WorkspaceDocument 自管编辑器回调、变动状态、字节往返、保存基准、延迟任务、选区和当前 PDF 位置。ReadingPositions 持有工作区最近记录和跨次打开的位置。刷新成功后重新定位已打开的文件 | FloKit 维护编辑事务。索引解析不负责光标、组字和增量排版 |
 | 学习与对话 | TodayModel 维护已发布的学习结果、提示、会话和未确认建议。BrowserModel 对它只持弱引用。复习中的队列与撤销点由 ReviewSession 维护 | CLI 与 MCP 按用途重放工作区日志，只输出当前范围允许的结果 |
 | 记录与系统数据 | Clewline 决定原投递。`Deliveries` 持有收件箱、定时器、催处理请求和投递句柄，按启动时的配置执行。停止时取消当前投递和排队的自动检查，下一次计时仍有效。单条重试和整理先保存目标记录。Agenda 持有 EventKit 存储和取消句柄，AgendaPermissions 统一控制台与设置页的授权状态和系统入口 | 阅读清单无需 Agent。日历与系统提醒不进入提示词 |
 | Agent 接入 | `AgentConfiguration` 读写连接和偏好，结合预设生成 `AgentSelection`。`AgentPreferences` 是可编辑的来源、模型和思考强度。设置直接绑定，侧栏暂存草稿 | 草稿没有 Key 和地址，应用时按已保存的连接校验。`TodayModel` 只根据有效选择的变化重置会话或刷新投递队列 |
@@ -84,16 +84,18 @@ flowchart LR
 | 划线与复习 | FacetCore/Highlights 保存摘录、匹配原文、重放排期并排列复习队列。FacetApp/Highlights 跟随 FloKit 的编辑事务，PDFHighlights 按页转换 PDFSelection | HighlightButton、HighlightSidebar、ReviewSession、LearningOverview | HighlightTests、WorkspaceTests |
 | 预设、进程与建议 | `AgentPreset` 读角色与工具权限，`RecordAgent`、`ResponsesAPI` 分别处理 CLI 和 API，`AgentTools` 执行函数工具，`ModelCatalog` 从 CLI 或服务商读取模型，按 models.dev 补充名称和思考强度 | 投递与主动对话各持一个 `ProcessingRun`，消费方校验结构化答复 | AgentTests、ProcessingTests、ReadingPlanTests 的 fake-agent，ResponsesTests 的 URLProtocol、AgentToolsTests、ModelCatalogTests |
 | 命令与工具 | FacetCLI 的 Facet.swift 定义命令、输出和工作区选项，MCPCommand 注册工具，Session 固定范围并串行刷新 | CLI 输出 JSON，process 逐行输出，MCP 文本携带 JSON | ToolTests、包内 facet |
-| 窗口与编辑器 | FacetApp 管窗口与命令，WorkspaceView 组合侧栏与编辑器，BrowserModel 管标签、分屏、导航、文档标题、未保存内容和刷新，WorkspaceDocument 保存每份文档的大纲缓存和阅读状态，ReadingOverlay 绘制进度与大纲，PaperView 管论文占位、PDFKit 分页与异步查找 | SidebarTree 按库枚举，Workspace 在同一文件内负责新建、复制和移到废纸篓。WorkspaceFiles 处理保存、另存和粘贴，LinkPicker 调用 LinkDestination.quickOpen 排序，双链补全保留 matchScore，WorkspaceWatcher 接收文件通知，写入交给 Workspace | WorkspaceTests、RenderPlannerTests、IndexTests、打包与本机交互 |
+| 窗口与编辑器 | FacetApp 管窗口与命令，WorkspaceView 组合侧栏与编辑器，BrowserModel 管标签、分屏、导航、文档标题和刷新，WorkspaceDocument 持有每份草稿、大纲缓存和阅读状态，ReadingOverlay 绘制进度与大纲，PaperView 管论文占位、PDFKit 分页与异步查找 | SidebarTree 按库枚举，Workspace 在同一文件内负责新建、复制和移到废纸篓。WorkspaceFiles 处理保存、另存和粘贴，LinkPicker 调用 LinkDestination.quickOpen 排序，双链补全保留 matchScore，WorkspaceWatcher 接收文件通知，写入交给 Workspace | WorkspaceTests、RenderPlannerTests、IndexTests、打包与本机交互 |
 | Agent 侧栏 | AgentView 展示示例、预设和回复，AgentComposer 处理组字、选区和发送，StudyPreview 复用 FloKit 渲染 Markdown | TodayModel 保存草稿与对话，回复按发起时的文档解析链接 | WorkspaceTests、输入法与滚动实测 |
-| 控制台与偏好 | TodayModel 持有收件箱、学习状态、复习会话、Agent 请求与待确认建议。TodayView 切换控制台和 ReviewSessionView，ReadingSection 组合 LearningOverview、StudyRow 与 CandidateSection，MaterialSheet 确认学习内容和参考资料 | PaneFocus 处理活动窗格的复习按键，AgentResult 和 DecisionView 展示建议与决策，Copy 提供文案和剪贴板写入，NoteTheme 管笔记配色，ControlStyles 统一界面颜色和按钮、选项、输入框的样式，App 的 Reading.swift 管排版与侧栏偏好 | WorkspaceTests、系统外观与键盘操作 |
+| 控制台与偏好 | Deliveries 持有收件箱。TodayModel 管学习状态、复习会话、对话请求和待确认建议。TodayView 切换控制台和 ReviewSessionView，ReadingSection 组合 LearningOverview、StudyRow 与 CandidateSection，MaterialSheet 确认学习内容和参考资料 | PaneFocus 处理活动窗格的复习按键，AgentResult 和 DecisionView 展示建议与决策，Copy 提供文案和剪贴板写入，NoteTheme 管笔记配色，ControlStyles 统一界面颜色和按钮、选项、输入框的样式，App 的 Reading.swift 管排版与侧栏偏好 | WorkspaceTests、系统外观与键盘操作 |
 | 系统日程 | Agenda 按权限一次读取当天起七天的数据，接受用户发起的授权和完成提醒操作。AgendaView 展示结果，AgendaRange 按所选范围分天 | 只在本机显示，不发给 Agent，除标为完成外不写系统数据，授权说明在 Info.plist | AgendaTests 的范围与跨天规则、需授权的本机验收 |
 
 标题栏左侧依次放置导航、常驻控制台和文档标签。右侧依次是文档模式、Agent、右侧控制台和更多操作。控制台固定为首个标签，不参与关闭和重排。文档模式以图标表示当前标签的模式，点按展开「阅读」「实时」「源码」菜单。分屏可从「更多」打开，也可拖动标签到正文左右两侧。
 
 Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间不足时，打开右栏会临时收起左栏，关闭右栏后恢复原来的偏好。待办完成按钮悬浮在活动窗格的右下角，查找时隐藏，划线按钮或操作条与它重叠时让位。未安排笔记的已读操作放在编辑器的滚动留白内。悬停笔记标签可查看完整路径。窄窗口、分屏、论文、PDF 和保存冲突时，文档在 `workspaceHeader()` 内显示路径和相关操作。`WorkspaceLayout` 负责侧栏、拖动手柄和正文布局。侧栏切换、库选择和专注区共用一行。
 
-`WorkspaceTab` 保持标签身份和当前文档，`WorkspaceDocument` 按文件持有编辑器、草稿或 PDF 页码。论文标签按 `Index.papers` 归组。同一篇笔记和同一附件被多个库识别时只列一次。切换内容只更换当前文档，关闭标签、刷新、移动和退出时检查标签内的全部文档。多篇论文共用 PDF 时，`BrowserModel` 按 PDF 和关联论文分别记页，切换来源时优先复用已打开的文档。续读、恢复标签和页码兼容旧库路径。
+`WorkspaceTab` 保持标签身份和当前文档，`WorkspaceDocument` 按文件持有编辑器、草稿或 PDF 页码。论文标签按 `Index.papers` 归组。同一篇笔记和同一附件被多个库识别时只列一次。切换内容只更换当前文档，关闭标签、刷新、移动和退出时检查标签内的全部文档。多篇论文共用 PDF 时，切换来源优先复用已打开的文档。
+
+`ReadingPositions` 维护最近 12 条记录、笔记位置和 PDF 页码，沿用旧偏好键。笔记按最近打开的有效路径取整组行号与百分比，旧记录只有行号时仍可续读。PDF 按清单顺序匹配文件和关联论文，独立打开与每篇论文分别记页。改名时窗口历史和阅读位置共用路径换算，能留在原库时保持打开的库，移出嵌套库后按同样的读取规则合并进度。
 
 `WorkspaceAnchor` 负责标题栏和正文间的坐标换算，分屏点击监听据此排除右栏和论文浮层。窄窗搜索临时隐藏覆盖正文的右栏，退出搜索时恢复原状态。`LinkPicker` 按关键词、范围和来源笔记保留回车操作，索引刷新后只接受最新版本的结果。
 
@@ -129,7 +131,7 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 1. **保留三层和本地编辑器。** SwiftPM 已隔离可执行程序和核心。继续用具体值类型与窄接口，按规则所有权组织源码，不增设通用仓储、服务容器或全局状态。Vendor 保持独立的 Swift 5 编译模式。上游基点见 [依赖记录](OPEN_SOURCE_REFERENCES.md)，本地补丁以 `git log -- App/Vendor` 为准。
 2. **按语义区分路径。** 对外检索和编辑器用库 ID 路径，它与文件位置的换算只在 `Library`，按路径或文件找库只在 `[Library]` 的扩展。记录链接、移动计划和阅读日志用工作区实际目录。本机索引、Key、会话和设置页的应用数据入口共用 `URL.facetSupportDirectory`，Clewline 的队列配置留在其自身目录。`.facet` 相对路径由 `Workspace` 定义，日志文件和移动预演共用 `logMonth`，只有写入才分配设备 ID。`WorkspaceLog` 和文件监听共用月份、设备文件名判定，读取旧设备名和 UUID，排除隐藏临时文件。手写计划和设备生成的快照分目录存放，只监听前者。卡片用库 ID、稳定标识或相对路径以及可选块 ID。换库 ID、换目录、换文件名是三个不同操作。
 3. **保留有契约的差异。** 编辑器增量语法树与知识索引的全文解析有不同的性能和原文需求。宽容索引可以跳过错误 YAML，严格记录回写必须保留字节和换行。手写计划、设备快照、稍后读清单各有写入者，不作格式迁移。
-4. **用编译器约束模块方向。** SwiftPM 管理目标图和版本，测试时 `swiftc -emit-imported-modules` 校验生产源码和三个测试目标的直接导入，覆盖重导出、`@testable` 和指定类型的导入。Core 按文件检查，GRDB 和 NaturalLanguage 只由 IndexCache 导入，FSRS 只由 Scheduling 导入。Yams 限于工作区清单、Markdown、记录和预设的解析，os 限于进程与写入状态的锁。App 只允许 Agenda 直接导入 EventKit 和 Combine，WorkspaceWatcher 导入 CoreServices，FacetApp 入口导入 ServiceManagement。仅开 SwiftPM 显式依赖检查会漏掉部分传递依赖。本地和 CI 共用 [验证入口](../Scripts/swiftpm.sh)，[macOS 镜像](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md)使用 26.5 SDK。
+4. **用编译器约束模块方向。** SwiftPM 管理目标图和版本，测试时 `swiftc -emit-imported-modules` 校验生产源码和三个测试目标的直接导入，覆盖重导出、`@testable` 和指定类型的导入。Core 按文件检查，GRDB 和 NaturalLanguage 只由 IndexCache 导入，FSRS 只由 Scheduling 导入。Yams 限于工作区清单、Markdown、记录和预设的解析，os 限于进程与写入状态的锁。App 的 ReadingPositions 仅依赖 Foundation。只有 Agenda 直接导入 EventKit 和 Combine，WorkspaceWatcher 导入 CoreServices，FacetApp 入口导入 ServiceManagement。仅开 SwiftPM 显式依赖检查会漏掉部分传递依赖。本地和 CI 共用 [验证入口](../Scripts/swiftpm.sh)，[macOS 镜像](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md)使用 26.5 SDK。
 5. **权限按操作叠加。** `Workspace.file` 检查物理路径每一层，允许尚未创建的末级。`Library.allowsEditing` 约束可编辑目录，`Library.allowsCreatingNote` 据此判断目录里能否新建笔记。`Workspace.knowledgeLink` 额外要求可链接且已落盘的 Markdown。`Library.declaredRawDirectories` 给出本库默认和清单声明的原始资料目录，投递按这些实际目录比对。发现嵌套库时合并父子库的 `protectedRawPaths`，写入、主线推荐和快速打开按相同的大小写规则判定。`LinkDestination.Kind` 为快速打开提供排序类别与图标依据。阅读 raw、更新目录索引和显式移动仍按各自契约处理。
 6. **范围在加载工作区时选定。** `Library` 一次解析各层目录、论文单元、卡片来源、模式覆盖和显示配置。原始清单只在 `Workspace.swift` 中读取。论文单元里的 `{slug}` 可跨层，范围模式里的 `*` 只匹配一层。`Workspace.select` 合并同库规则，`Index` 只遍历选中库，先识别磁盘上仍存在的文件再过滤范围。`LinkGraph` 也保留范围外的库名以区分越界和断链。移动必须使用完整范围，投影和改写后各建一次查找表。
 7. **只发布完整快照。** `IndexCache.scan` 只接收已选中的库和匹配规则，事务结束后才构造链接图并替换整个 Index。App 重开和 MCP 刷新共用入口。SQLite 路径、设备号与 inode 一致才复用连接池及上一版快照。库根、文件路径和行号相同才复用笔记元数据，避免索引重建后行号重用串入旧标题。链接图保留清单顺序。重叠库的阅读和划线日志用 `LinkGraph.sourcePaths` 取当前范围内第一份实际索引的笔记或 PDF，卡片和 `today` 共用阅读路径。`Index.libraryPaths` 按清单换算同文件路径。资料删除后仍可按范围配对旧日志中的固定和解除。窗口保留打开时的库 ID，复用标签和划线按实际文件识别。学习时先用 `ReadingPlan.primaryPath` 统一同文件的多个库路径，只有整篇阅读再用 `canonical` 把论文附页映射到主笔记。记录里的真实路径可同时属于父库和子库，依次查找当前范围内可解析的目标，所有匹配库均不允许时才返回范围外。记录字段按库根目录名索引。`Library.isRecords(in:)` 以工作区内的真实路径判定记录库，处理用工作区清单，`recall` 只从当前范围选取。
@@ -147,7 +149,7 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 19. **查询规则属于 Core。** `QueryLimits` 管理条数与页长，`Index.list` 用枚举穷举列表类别，接口仍接收字符串。可执行程序只翻译为选项和 MCP schema。`FACET_WORKSPACE` 仍只影响 App，CLI 使用显式参数。
 20. **声明工具时绑定具体查询。** `MCPCommand.makeServer` 在固定范围内注册，字段表同时决定可接受的参数名，Decodable 输入类型约束必填项和类型。各工具直接返回查询结果，注册入口统一用 CLI 的 `json` 编码为 MCP 文本。转换错误与索引读取错误分开处理，避免对外返回本地文件错误细节。
 21. **界面偏好留在 App。** 主题、侧栏、编辑器和学习的跨视图偏好分别由 ThemeChoice、SidebarPreferences、EditorPreferences 和 StudyPreferences 读取。每项 AppStorage 只声明一次，设置页与界面共用绑定。侧栏宽度统一按可用空间裁定，临时收窄不改偏好。排版在 BrowserModel 保留一份 ReadingStyle，写回原有键。启动等非视图入口通过 DefaultsKey 读取同一配置。
-22. **投递和对话独立运行。** `TodayModel.run` 管对话和学习请求，`deliveryRun` 串行处理投递。两者分别取消。处理中收到的 `facet://process` 合并为一轮，停止时清除。定时刷新按映射后的方式判断到期项，稍后读不检查 Agent，也不受自动开关影响。自由会话按请求开始时的工作区、预设、后端、接口地址和模型保存，投递始终取 records 预设对应的选择。
+22. **投递和对话独立运行。** `TodayModel.run` 管对话和学习请求，`Deliveries.run` 串行处理投递。两者分别取消。处理中收到的 `facet://process` 合并为一轮，停止时清除。定时刷新按映射后的方式判断到期项，稍后读不检查 Agent，也不受自动开关影响。自由会话按请求开始时的工作区、预设、后端、接口地址和模型保存，投递始终取 records 预设对应的选择。
 23. **在模型中完成状态转换。** 控制台快速操作和候选选文独立执行，只有侧栏的自由对话会续接会话。`TodayModel` 保存建议及其来源，重置会话时只清除该对话的建议。主控制台和侧栏共用同一份建议，确认失败时保留。
 24. **系统日程以单次请求为界。** `Agenda.Week` 固定一次查询的日期、权限和日程。刷新或关闭时取消旧请求，已排队的提醒回调按这次查询的身份判断是否还有效。授权弹窗返回后只刷新尚在显示的控制台，使用当前日期。读取恢复后撤下读取错误，保留需要用户处理的操作错误。始终读取七天，切换范围只重新分组，不再查询系统。逾期项跟今天一起显示，不混进明天。跨天日程在覆盖到的每一天都列出。
 25. **按当下索引核对候选。** 两处控制台共用 `TodayModel` 的每日推荐判断。`Learning` 从合并日志判断当天是否已有推荐，本机按工作区在 UserDefaults 记录尝试日。程序提供初选、可选文章和直接链接。选文先按发起时的范围校验，返回后再按最新计划、索引和进度复核。第二次只核对首次通过的条目，并保留 Agent 指定的方向，超量项不会补进来。`ReadingPlan` 只重放和写入安排，不依赖 `Learning`。关联只接受已选条目或待办的一跳链接，追加配对事件后双方独立排期。主列表先列未完成的待办，再按推荐批次和批内顺序显示。到期复习超过 5 项时，没被推荐的复习收进「其他候选」，未完成的待办仍留在主列表。无有效结果时保留原候选。设备快照写物理路径和理由，对外查询只返回当前范围允许的库 ID 链接。

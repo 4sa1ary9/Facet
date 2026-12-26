@@ -37,13 +37,13 @@ extension WorkspaceTests {
         }
         context.closePDF()
         let data = try Data(contentsOf: file)
+        let oldSource = "topics/notes/甲/note.md"
+        if nested { app.defaults.set([target + "|" + oldSource: 2], forKey: "pdfPages:" + app.root.path) }
         let browser = app.browser()
         browser.refresh()
         while browser.refreshing { await Task.yield() }
         let model = app.today()
         model.refreshStudy(browser)
-        let oldSource = "topics/notes/甲/note.md"
-        if nested { browser.pdfPages[target + "|" + oldSource] = 2 }
         try #require(browser.open(target, paperSource: papers[0]))
         let tab = browser.active
         if nested { #expect(tab.page == 2) }
@@ -193,7 +193,7 @@ extension WorkspaceTests {
         #expect(browser.active.pdfSearch != nil && !browser.editor.features.isFindOpen)
         browser.rememberReadingLine()
         let imported = try #require(browser.path)
-        #expect(app.browser().pdfPages[imported] == 2)
+        #expect(app.browser().positions.page(for: [imported], papers: nil) == 2)
         browser.navigate(backwards: true)
         #expect(browser.file == understanding && browser.activeTab === tab)
         browser.navigate(backwards: false)

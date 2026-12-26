@@ -30,6 +30,13 @@ final class AppTestWorkspace {
         try FileManager.default.copyItem(at: Fixtures.root, to: root)
     }
 
+    func copyFixturesWithNestedWiki() throws {
+        try copyFixtures()
+        let config = root.appendingPathComponent(".facet/workspace.json")
+        try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"libraries":[{"path":"agent"},{"path":"agent/wiki","id":"topics"}]}"#.utf8).write(to: config)
+    }
+
     @MainActor func browser(defaults: UserDefaults? = nil) -> BrowserModel {
         BrowserModel(root: root, databaseURL: database, defaults: defaults ?? self.defaults)
     }

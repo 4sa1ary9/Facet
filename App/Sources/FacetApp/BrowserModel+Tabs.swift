@@ -11,34 +11,20 @@ extension BrowserModel {
     var right: WorkspaceDocument? { activeOnRight ? active : companion }
     var hasDrafts: Bool { tabs.contains(where: \.modified) }
 
-    static let positionSeparator = "|"
-
-    private func paths(for path: String) -> [String] {
+    func paths(for path: String) -> [String] {
         index?.libraryPaths(for: path) ?? [path]
     }
 
-    private func readingPath(_ path: String) -> String {
-        let saved = paths(for: path).filter { readingLines[$0] != nil || readingPercentages[$0] != nil }
-        return recent.first(where: saved.contains) ?? saved.first ?? path
-    }
-
-    func readingLine(_ path: String) -> Int? { readingLines[readingPath(path)] }
+    func readingLine(_ path: String) -> Int? { positions.note(for: paths(for: path))?.line }
 
     func readingPosition(_ path: String) -> String? {
-        let key = readingPath(path)
-        if let percent = readingPercentages[key] { return "已读 \(percent)%" }
-        return readingLines[key].map { "第 \($0 + 1) 行" }
-    }
-
-    private func pdfPageKeys(_ path: String, paper: String?) -> [String] {
-        let files = paths(for: path)
-        guard let paper else { return files }
-        let sources = paths(for: paper)
-        return files.flatMap { file in sources.map { file + Self.positionSeparator + $0 } }
+        guard let saved = positions.note(for: paths(for: path)) else { return nil }
+        if let percent = saved.percent { return "已读 \(percent)%" }
+        return saved.line.map { "第 \($0 + 1) 行" }
     }
 
     private func pdfPage(_ path: String, paper: String?) -> Int? {
-        pdfPageKeys(path, paper: paper).lazy.compactMap { self.pdfPages[$0] }.first
+        positions.page(for: paths(for: path), papers: paper.map(paths(for:)))
     }
 
     func paperNotePath(_ path: String) -> String {
@@ -62,26 +48,11 @@ extension BrowserModel {
     private func rememberReadingLine(_ tab: WorkspaceDocument) {
         guard let path = currentPath(of: tab) else { return }
         if tab.pdf != nil {
-            func savePage(_ page: Int?, paper: String?) {
-                let keys = pdfPageKeys(path, paper: paper)
-                for key in keys.dropFirst() { pdfPages[key] = nil }
-                if let key = keys.first { pdfPages[key] = page }
-            }
-            savePage(tab.page > 1 ? tab.page : nil, paper: nil)
-            if let paper = tab.paperPath { savePage(tab.page, paper: paper) }
-            defaults.set(pdfPages, forKey: pdfKey)
+            positions.remember(page: tab.page, files: paths(for: path), papers: tab.paperPath.map(paths(for:)))
             return
         }
-        guard recent.contains(path), !tab.modified, tab.editor.scrollView.contentSize.height > 0 else { return }
-        let line = tab.editor.readingLine
-        for key in paths(for: path) where key != path {
-            readingLines[key] = nil
-            readingPercentages[key] = nil
-        }
-        readingLines[path] = line > 0 ? line : nil
-        readingPercentages[path] = line > 0 ? tab.readingProgress.map { Int(($0 * 100).rounded()) } : nil
-        defaults.set(readingLines, forKey: readingKey)
-        defaults.set(readingPercentages, forKey: percentageKey)
+        guard !tab.modified, tab.editor.scrollView.contentSize.height > 0 else { return }
+        positions.remember(path, aliases: paths(for: path), line: tab.editor.readingLine, progress: tab.readingProgress)
     }
 
     func displays(_ path: String, in document: WorkspaceDocument? = nil) -> Bool {
@@ -328,7 +299,7 @@ extension BrowserModel {
         activeTab = next
         swap(&history, &otherHistory)
         activeOnRight.toggle()
-        if isNote, let path { recordRecent(path) }
+        if isNote, let path { positions.record(path, aliases: paths(for:)) }
         updateBacklinks()
     }
 
@@ -358,7 +329,7 @@ extension BrowserModel {
             owner.current = tab
             updateBacklinks()
         }
-        if isNote, let path { recordRecent(path) }
+        if isNote, let path { positions.record(path, aliases: paths(for:)) }
     }
 
     func split(_ tab: WorkspaceDocument, onRight: Bool, beside other: WorkspaceDocument? = nil) {
@@ -659,17 +630,5 @@ extension BrowserModel {
         if let offset = position.offset, (0...editor.state.doc.length).contains(offset) {
             editor.restoreScrollAnchor((offset, position.dy))
         } else { editor.scrollView.contentView.scroll(to: .zero) }
-    }
-
-    func recordRecent(_ path: String) {
-        if recent.first != path {
-            recent.removeAll { $0 == path }
-            recent.insert(path, at: 0)
-            recent = Array(recent.prefix(12))
-            let retained = Set(recent.flatMap(paths(for:)))
-            readingPercentages = readingPercentages.filter { retained.contains($0.key) }
-            readingLines = readingLines.filter { retained.contains($0.key) }
-            defaults.set(recent, forKey: recentKey)
-        }
     }
 }

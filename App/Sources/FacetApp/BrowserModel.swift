@@ -53,15 +53,9 @@ final class BrowserModel {
     let root: URL
     let databaseURL: URL?
     let defaults: UserDefaults
-    var recent = [String]()
-    var readingPercentages = [String: Int]()
-    var readingLines = [String: Int]()
-    var pdfPages = [String: Int]()
+    var positions: ReadingPositions
+    var recent: [String] { positions.recent }
     var expanded = Set<String>()
-    var recentKey: String { "recent:" + root.path }
-    var percentageKey: String { "readingPercent:" + root.path }
-    var readingKey: String { "reading:" + root.path }
-    var pdfKey: String { "pdfPages:" + root.path }
     var reading: ReadingStyle {
         didSet { if reading != oldValue { reading.save(to: defaults) } }
     }
@@ -209,6 +203,7 @@ final class BrowserModel {
         newNotesAtRoot = defaults.bool(forKey: DefaultsKey.newNotesAtRoot)
         sidebarVisible = defaults.object(forKey: DefaultsKey.sidebarVisible) as? Bool ?? true
         self.root = root.standardizedFileURL.resolvingSymlinksInPath()
+        positions = ReadingPositions(root: self.root, defaults: defaults)
         let home = WorkspaceDocument()
         let first = WorkspaceTab(home)
         activeTab = first
@@ -216,10 +211,6 @@ final class BrowserModel {
         configure(home)
         do {
             libraries = try Workspace(root).libraries
-            recent = defaults.stringArray(forKey: recentKey) ?? []
-            readingPercentages = defaults.dictionary(forKey: percentageKey) as? [String: Int] ?? [:]
-            readingLines = defaults.dictionary(forKey: readingKey) as? [String: Int] ?? [:]
-            pdfPages = defaults.dictionary(forKey: pdfKey) as? [String: Int] ?? [:]
             home.library = recent.first.flatMap(libraries.library(for:)) ?? libraries.first
         } catch { message = error.localizedDescription }
     }
@@ -288,7 +279,7 @@ final class BrowserModel {
                     catch { message = error.localizedDescription }
                 }
                 if !refreshAgain { separateMovedDocuments() }
-                recent.removeAll { catalog[$0] == nil }
+                positions.filterRecent { catalog[$0] != nil }
                 history.prune(available)
                 otherHistory.prune(available)
                 if firstLoad && defaults.bool(forKey: DefaultsKey.resumeOnLaunch) { try restoreTabs() }
@@ -447,7 +438,7 @@ final class BrowserModel {
         let library = try Workspace(root).saveDraftCopy(data, to: target)
         tab.relocate(to: target, in: library)
         try load(data, into: tab, restoring: visit(tab))
-        if let path = tab.path { recordRecent(path) }
+        if let path = tab.path { positions.record(path, aliases: paths(for:)) }
         message = Markdown.hasStableID(data) ? "已原样保存草稿。若有重复的知识点 id，请修改副本的 id 以恢复学习。" : nil
         refresh()
     }

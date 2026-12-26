@@ -123,31 +123,23 @@ extension BrowserModel {
         else { openNote(target) }
     }
 
-    func renamePaths(from old: String, to new: String) {
+    private func renamePaths(from old: String, to new: String) {
+        let destinations = paths(for: new)
+        let moves = paths(for: old).map { origin in
+            let library = libraries.library(for: origin)
+            return (origin, destinations.first { library?.contains($0) == true } ?? new)
+        }
         func updated(_ path: String) -> String {
-            path == old || path.hasPrefix(old + "/") ? new + path.dropFirst(old.count) : path
+            for (from, to) in moves where path == from || path.hasPrefix(from + "/") {
+                return to + path.dropFirst(from.count)
+            }
+            return path
         }
         for tab in documents { tab.paperPath = tab.paperPath.map(updated) }
         history.rename(updated)
         otherHistory.rename(updated)
         for i in closedTabs.indices { closedTabs[i].rename(updated) }
-        var seen = Set<String>()
-        recent = recent.map(updated).filter { seen.insert($0).inserted }
-        func relocatePositions(_ positions: inout [String: Int]) {
-            for (path, position) in positions {
-                let next = path.components(separatedBy: Self.positionSeparator).map(updated).joined(separator: Self.positionSeparator)
-                guard next != path else { continue }
-                positions[path] = nil
-                positions[next] = position
-            }
-        }
-        relocatePositions(&readingLines)
-        relocatePositions(&readingPercentages)
-        defaults.set(readingPercentages, forKey: percentageKey)
-        relocatePositions(&pdfPages)
-        defaults.set(recent, forKey: recentKey)
-        defaults.set(readingLines, forKey: readingKey)
-        defaults.set(pdfPages, forKey: pdfKey)
+        positions.rename(updated, aliases: paths(for:))
     }
 
     func canCreatePart(of paper: Paper) -> Bool {
@@ -188,10 +180,15 @@ extension BrowserModel {
         // 统一文件引用和工作区路径的磁盘拼写，包括 /private/var 与 /var。
         let file = (resolved.takeRetainedValue() as URL).standardizedFileURL.resolvingSymlinksInPath()
         guard file.pathExtension.lowercased() == tab.file?.pathExtension.lowercased(),
-              !documents.contains(where: { $0 !== tab && $0.file == file }),
-              let (library, new) = libraries.document(at: file),
-              let indexed = try? index?.fileURL(for: new), indexed.path == file.path else { return }
-        tab.relocate(to: indexed, in: library)
-        renamePaths(from: old, to: new)
+              !documents.contains(where: { $0 !== tab && $0.file == file }) else { return }
+        // 原库仍收录这个文件时，保留它的相对链接和续读路径。
+        let candidates = libraries.filter { $0.contains(old) } + libraries.filter { !$0.contains(old) }
+        for library in candidates {
+            guard let new = library.documentPath(for: file),
+                  let indexed = try? index?.fileURL(for: new), indexed.path == file.path else { continue }
+            tab.relocate(to: indexed, in: library)
+            renamePaths(from: old, to: new)
+            return
+        }
     }
 }

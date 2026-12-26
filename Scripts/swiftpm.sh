@@ -36,6 +36,7 @@ case $command in
         for unit in App/Sources/FacetApp/**/*.swift; do
             case "$unit" in
                 App/Sources/FacetApp/Agenda.swift) check_imports "$unit" 6 Foundation Observation Combine EventKit ;;
+                App/Sources/FacetApp/ReadingPositions.swift) check_imports "$unit" 6 Foundation ;;
                 App/Sources/FacetApp/WorkspaceWatcher.swift) check_imports "$unit" 6 Foundation FacetCore CoreServices ;;
                 App/Sources/FacetApp/FacetApp.swift) check_imports "$unit" 6 "${app_imports[@]}" ServiceManagement ;;
                 *) check_imports "$unit" 6 "${app_imports[@]}" ;;

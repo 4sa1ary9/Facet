@@ -140,10 +140,7 @@ extension WorkspaceTests {
     }
 
     @Test func nestedLibraryTabKeepsHighlightsAndTasks() async throws {
-        try app.copyFixtures()
-        let config = app.root.appendingPathComponent(".facet/workspace.json")
-        try fm.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(#"{"libraries":[{"path":"agent"},{"path":"agent/wiki","id":"topics"}]}"#.utf8).write(to: config)
+        try app.copyFixturesWithNestedWiki()
         let original = "agent/wiki/工具.md", alias = "topics/工具.md"
         try Data("# 工具\n\n资料原文\n".utf8).write(to: app.root.appendingPathComponent(original))
         let browser = app.browser()
@@ -168,12 +165,15 @@ extension WorkspaceTests {
         #expect(study.scheduledTask(for: alias)?.id == id)
         #expect(try study.material(alias, finish: true).id == original)
         browser.close(tab)
-        browser.recent = (1...11).map { "agent/wiki/记录\($0).md" } + [alias]
-        browser.readingLines[alias] = 2
-        browser.readingPercentages[alias] = 60
+        browser.positions.remember(alias, aliases: browser.paths(for: alias), line: 2, progress: 0.6)
+        for n in 1...11 { browser.positions.record("agent/wiki/记录\(n).md", aliases: browser.paths(for:)) }
+        #expect(browser.recent.last == alias && browser.recent.count == 12)
         #expect(browser.readingPosition(original) == "已读 60%")
         browser.resume(original, taskID: id)
         #expect(browser.active.taskID == id && browser.readingPosition(original) == "已读 60%")
+        #expect(app.browser().readingLine(alias) == 2)
+        for n in 12...23 { browser.positions.record("agent/wiki/记录\(n).md", aliases: browser.paths(for:)) }
+        #expect(app.browser().readingPosition(alias) == nil)
     }
 
     @Test func highlightsExpandInlineSyntaxAndFollowSavedEdits() async throws {

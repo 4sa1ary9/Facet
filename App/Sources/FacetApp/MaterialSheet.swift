@@ -22,13 +22,8 @@ struct MaterialSheet: View {
                     .interfaceFont(.callout).foregroundStyle(.secondary)
             }
             TextField("在全部知识点中搜索标题、库或路径", text: $search).inputField()
-            if let study = model.learning {
-                let points = study.points.values.filter { point in
-                    if request.finish && (point.due != nil || request.separate.contains(point.id)) { return false }
-                    if !request.finish && point.path == request.id && point.block == nil && !request.initial.contains(point.id) { return false }
-                    if search.isEmpty { return request.suggested.contains(point.id) || chosen.contains(point.id) }
-                    return (point.title + point.path).localizedCaseInsensitiveContains(search)
-                }.sorted { (request.initial.contains($0.id) ? 0 : 1, $0.id) < (request.initial.contains($1.id) ? 0 : 1, $1.id) }
+            if model.learning != nil {
+                let points = request.choices(matching: search, chosen: chosen)
                 List(points) { point in
                     Toggle(isOn: Binding(get: { chosen.contains(point.id) }, set: { enabled in
                         if enabled { chosen.insert(point.id) } else { chosen.remove(point.id) }

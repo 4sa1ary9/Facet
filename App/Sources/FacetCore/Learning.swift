@@ -300,7 +300,7 @@ package struct Learning: Sendable {
     func rate(_ id: String, grade: Grade, at: Date = .now) throws {
         guard day == localDay(at), let item = selected.first(where: { $0.id == id }), item.due != nil
         else { throw FacetError.denied }
-        do { try index.checkReviewSource(item) }
+        do { try index.checkStudySources([item]) }
         catch { throw ReviewSourceError(cause: error) }
         let event = PointEvent(type: .review, at: at, id: id, rating: grade,
                                minutes: item.assignment == nil ? item.minutes : 0)
@@ -318,14 +318,19 @@ package struct Learning: Sendable {
 }
 
 extension Index {
-    // 文件监听可能尚未更新索引，不能把旧卡片的评分写到已替换的题目上。
-    package func checkReviewSource(_ point: StudyPoint) throws {
-        let doc = try document(point.path)
-        let source = try String(contentsOf: doc.url, encoding: .utf8)
-        let note = Markdown(source, filename: doc.url.deletingPathExtension().lastPathComponent).note
-        let matches = note.cards(in: doc.library, relative: doc.relative).filter { doc.cardID($0) == point.id }
-        guard note.id == doc.note.id, matches.count == 1, matches.first?.title == point.title else {
-            throw FacetError("知识点已变化。")
+    // 文件监听可能尚未更新索引。一次确认多题时，每份原文只读一次。
+    package func checkStudySources(_ points: [StudyPoint]) throws {
+        for (path, selected) in Dictionary(grouping: points, by: \.path) {
+            let doc = try document(path)
+            let source = try String(contentsOf: doc.url, encoding: .utf8)
+            let note = Markdown(source, filename: doc.url.deletingPathExtension().lastPathComponent).note
+            let cards = Dictionary(grouping: note.cards(in: doc.library, relative: doc.relative)) { doc.cardID($0) }
+            for point in selected {
+                guard note.id == doc.note.id, let matches = cards[point.id],
+                      matches.count == 1, matches.first?.title == point.title else {
+                    throw FacetError("知识点已变化，请重新选择。")
+                }
+            }
         }
     }
 

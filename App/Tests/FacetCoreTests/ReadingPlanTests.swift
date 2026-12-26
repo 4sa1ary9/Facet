@@ -416,7 +416,7 @@ struct ReadingPlanTests {
             let first = try Learning(index, at: start, preview: false)
             let id = "llm:wiki/模型 A.md"
             let reference = "llm/notes/资料.md"
-            try first.updatePins(reference, from: [], to: [id], at: start)
+            try first.confirm(first.material(reference, finish: false), chosen: [id], at: start)
             try first.learn([id], at: start)
             let date = start + 86400
             let preview = try Learning.recommendationPreview(index, at: date, minutes: 8)

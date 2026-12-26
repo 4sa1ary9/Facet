@@ -175,7 +175,7 @@ extension TodayModel {
         checkReview(browser)
         guard review?.current?.id == point.id else { return }
         do {
-            try index.checkReviewSource(point)
+            try index.checkStudySources([point])
             try review?.reveal(index.excerpt(StudyTask(point: point), readingLine: nil))
         } catch { skipReview(point, error: error, browser: browser) }
     }

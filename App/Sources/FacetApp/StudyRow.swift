@@ -348,7 +348,7 @@ struct StudyRow: View {
                                 Spacer()
                                 Button("解除关联") {
                                     model.updateStudy(browser, "解除参考资料关联", undoable: false) {
-                                        try $0.updatePins(path, from: [point.id], to: [])
+                                        try $0.unpin(path, from: point)
                                     }
                                 }
                             }

@@ -4,14 +4,25 @@ package struct MaterialRequest: Identifiable, Sendable {
     package let id: String
     package let finish: Bool
     package let canRecordTime: Bool
-    package let initial: Set<String>
-    package let suggested: Set<String>
-    package let separate: Set<String>
+    let initial: Set<String>
+    let suggested: Set<String>
+    let separate: Set<String>
     package let pointID: String?
     let day: String
     let target: String
     let task: StudyTask?
     package let preselected: Set<String>
+    // 保持用户看到的题目不变。确认时按所选 ID 对照最新索引和磁盘。
+    fileprivate let points: [String: StudyPoint]
+
+    package func choices(matching search: String, chosen: Set<String>) -> [StudyPoint] {
+        points.values.filter { point in
+            if finish && (point.due != nil || separate.contains(point.id)) { return false }
+            if !finish && point.path == id && point.block == nil && !initial.contains(point.id) { return false }
+            if search.isEmpty { return suggested.contains(point.id) || chosen.contains(point.id) }
+            return (point.title + point.path).localizedCaseInsensitiveContains(search)
+        }.sorted { (initial.contains($0.id) ? 0 : 1, $0.id) < (initial.contains($1.id) ? 0 : 1, $1.id) }
+    }
 }
 
 extension Learning {
@@ -63,7 +74,8 @@ extension Learning {
             guard let point = task.point, containsReview(point) else { throw FacetError("复习任务已变化。") }
             try rate(point.id, grade: grade, at: at)
         } else {
-            guard let latest = today.first(where: { $0.matchesAssignment(task) }), !latest.needsGrade else {
+            guard let latest = today.first(where: { $0.matchesAssignment(task) }),
+                  latest.point?.title == task.point?.title, !latest.needsGrade else {
                 throw FacetError("待办已变化，请重新确认。")
             }
             let request = try material(latest.path, finish: true, pointID: latest.point?.id)
@@ -147,11 +159,16 @@ extension Learning {
         return MaterialRequest(id: path, finish: finish, canRecordTime: finish && canRecordTime(target, pointID: pointID),
                                initial: initial, suggested: suggested,
                                separate: finish ? independentTasks(target, pointID: pointID) : [], pointID: pointID,
-                               day: day, target: target, task: task, preselected: preselected)
+                               day: day, target: target, task: task, preselected: preselected, points: points)
     }
 
     package func confirm(_ request: MaterialRequest, chosen: Set<String>, actualMinutes: Int? = nil, at: Date = .now) throws {
-        guard paths.contains(request.id) else { throw FacetError.denied }
+        // 资料已删除时仍可解除旧关联，不能新增关联或确认读完。
+        if request.finish || !chosen.isSubset(of: request.initial) {
+            guard let file = plan.files[request.id], plan.valid(file) else {
+                throw FacetError("资料已移动或删除，请重新选择。")
+            }
+        }
         if let actualMinutes {
             guard request.finish && canRecordTime(request.target, pointID: request.pointID) else {
                 throw FacetError("当前条目无法再记录用时，请刷新后重试。")
@@ -175,24 +192,44 @@ extension Learning {
             }
             try learn(chosen, request: request, actualMinutes: actualMinutes, at: at)
         } else {
-            try updatePins(request.id, from: request.initial, to: chosen, at: at)
+            try updatePins(request.id, from: request.initial, to: chosen, displayed: request.points, at: at)
         }
     }
 
-    package func updatePins(_ path: String, from initial: Set<String>, to chosen: Set<String>, at: Date = .now) throws {
-        let changed = chosen.symmetricDifference(initial)
-        guard paths.contains(path), changed.allSatisfy({ points[$0] != nil }) else { throw FacetError.denied }
-        let events = changed.sorted().map { id in
-            PointEvent(type: chosen.contains(id) ? .pin : .unpin, at: at, id: id, material: path)
+    package func unpin(_ path: String, from point: StudyPoint, at: Date = .now) throws {
+        try updatePins(path, from: [point.id], to: [], displayed: [point.id: point], at: at)
+    }
+
+    private func updatePins(_ path: String, from initial: Set<String>, to chosen: Set<String>,
+                            displayed: [String: StudyPoint], at: Date) throws {
+        let changed = try checkedPoints(chosen.symmetricDifference(initial), displayed: displayed)
+        guard changed.allSatisfy({ $0.pins.contains(path) == initial.contains($0.id) }) else {
+            throw FacetError("参考资料关联已变化，请重新选择。")
+        }
+        let events = changed.map { point in
+            PointEvent(type: chosen.contains(point.id) ? .pin : .unpin, at: at, id: point.id, material: path)
         }
         try plan.appendLog(events)
     }
 
+    private func checkedPoints(_ ids: Set<String>, displayed: [String: StudyPoint]) throws -> [StudyPoint] {
+        let selected = try ids.sorted().map { id in
+            guard let point = points[id], let original = displayed[id],
+                  original.title == point.title, original.path == point.path else {
+                throw FacetError("知识点已变化，请重新选择。")
+            }
+            return point
+        }
+        try index.checkStudySources(selected)
+        return selected
+    }
+
     func learn(_ ids: Set<String>, request: MaterialRequest? = nil, actualMinutes: Int? = nil, at: Date = .now) throws {
         guard day == localDay(at) else { throw FacetError("日期已过，请重新规划。") }
-        guard ids.allSatisfy({ points[$0] != nil }) else { throw FacetError("知识点已变更，请重新选择。") }
+        let fresh = try checkedPoints(ids, displayed: request?.points ?? points).filter { $0.due == nil }
         let item = request?.task?.article
-        let events = ids.filter { points[$0]?.due == nil }.sorted().map { id in
+        let events = fresh.map { point in
+            let id = point.id
             let cost = selected.first { $0.id == id }?.minutes ?? Self.defaultPointMinutes
             // 一次确认只记一份用时，顺带勾选的知识点不重复扣时。
             return PointEvent(type: .learn, at: at, id: id, minutes: item == nil && actualMinutes == nil ? cost : 0,

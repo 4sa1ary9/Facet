@@ -34,6 +34,10 @@ extension Document {
 }
 
 extension Note {
+    func answerHeading(for block: Block) -> Heading? {
+        block.id.hasPrefix("p-") ? heading(at: block.line, level: 3) : nil
+    }
+
     func cards(in library: Library, relative: String) -> [Document.Card] {
         let isWiki = relative.hasPrefix(library.wikiPrefix)
         let rules = library.cardRules
@@ -48,7 +52,7 @@ extension Note {
         }
         let patterns = applicable?.compactMap(\.block) ?? ["^q-*", "^p-*"]
         for block in blocks where patterns.contains(where: { fnmatch($0, "^" + block.id, 0) == 0 }) {
-            let answer = block.id.hasPrefix("p-") ? heading(at: block.line, level: 3) : nil
+            let answer = answerHeading(for: block)
             result.append(.init(title: answer?.path.last ?? block.question, block: block, answer: answer))
         }
         return result

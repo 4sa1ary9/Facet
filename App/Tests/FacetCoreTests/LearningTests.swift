@@ -379,7 +379,11 @@ struct LearningTests {
             }
             try bind("llm")
             let index = try Index(workspace: root, databaseURL: db)
+            var plan = try ReadingPlan(index)
+            try plan.offer("llm/notes/资料.md", at: start)
             let study = try Learning(index, at: start)
+            let article = try #require(study.candidates.first { $0.path == "llm/notes/资料.md" })
+            #expect(try index.excerpt(article, readingLine: nil).path == article.path)
             let pinned = try study.material(note, finish: false)
             let material = try study.material("llm/wiki/模型 A.md", finish: false)
             try study.learn([model], at: start)
@@ -394,6 +398,7 @@ struct LearningTests {
             #expect(before.plan.lastWrite == nil)
             for snapshot in [index, try Index(workspace: root, databaseURL: db)] {
                 let current = try Learning(snapshot, at: next)
+                #expect(throws: FacetError.self) { try snapshot.excerpt(article, readingLine: nil) }
                 #expect(throws: FacetError.self) { try current.confirm(pinned, chosen: [model], at: next) }
                 #expect(throws: FacetError.self) { try current.confirm(material, chosen: ["agent:wiki/工具.md"], at: next) }
                 #expect(throws: (any Error).self) { try current.complete(StudyTask(point: point), grade: .good, at: next) }
@@ -454,6 +459,64 @@ struct LearningTests {
             #expect(study.plan.lastWrite == nil)
             let latest = try Learning(Index(workspace: root, databaseURL: db), at: start)
             #expect(latest.conflicts[id] == [original, other])
+        }
+    }
+
+    @Test func studyAnswersLocateCurrentHeadingsBlocksAndLinksBeforeReindexing() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let study = try Learning(index, at: start)
+            let page = try #require(study.points[model])
+            let question = try #require(study.points["artificial-intelligence:career/qbank.md#^q-cache"])
+            let project = try #require(study.points["artificial-intelligence:career/pbank.md#^p-speed"])
+            let updated = "# 模型 A\n## 其他\n无关\n## 核心理解\n新答案\n## 延伸\n延伸材料 ^detail\n"
+            try Data(updated.utf8).write(to: page.file)
+            let preview = try index.excerpt(StudyTask(point: page), readingLine: nil)
+            #expect(preview.line == 3 && preview.text == "新答案" && !preview.truncated)
+
+            let linked = "artificial-intelligence/wiki/注意力.md"
+            let answer = "# 注意力\n## 其他\n无关\n## 核心理解\n引用答案\n"
+            try Data(answer.utf8).write(to: root.appendingPathComponent(linked))
+            let first = try index.excerpt(question)
+            #expect(first.path == linked && first.line == 3 && first.text.contains("引用答案"))
+            try FileManager.default.removeItem(at: root.appendingPathComponent(linked))
+            let second = try index.excerpt(question)
+            #expect(second.path == project.path && second.text.contains("缓存"))
+            try study.addToToday(question.id, at: start)
+            let selected = try Learning(index, at: start + 1)
+            let bank = try String(contentsOf: question.file, encoding: .utf8)
+            for (anchor, line) in [("延伸", 5), ("^detail", 6)] {
+                let change = bank.replacing("注意力#核心理解", with: "@llm/wiki/模型 A#" + anchor)
+                try Data(change.utf8).write(to: question.file)
+                let result = try index.excerpt(StudyTask(point: question), readingLine: nil)
+                #expect(result.path == page.path && result.line == line && result.text.contains("延伸材料"))
+                let prompt = try index.studyPrompt(selected)
+                #expect(prompt.contains("模型 A#" + anchor) && !prompt.contains("延伸材料"))
+            }
+            let text = try String(contentsOf: project.file, encoding: .utf8)
+            try Data(("\n\n" + text).utf8).write(to: project.file)
+            let moved = try index.excerpt(project)
+            #expect(moved.line == 4 && moved.text.contains("缓存"))
+        }
+    }
+
+    @Test func studyPromptChecksQuestionsAndPinnedFilesBeforeReading() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let initial = try Learning(index, at: start)
+            let id = "artificial-intelligence:career/qbank.md#^q-cache"
+            let point = try #require(initial.points[id])
+            try initial.confirm(initial.material(note, finish: false), chosen: [id], at: start)
+            try initial.addToToday(id, at: start + 1)
+            let study = try Learning(index, at: start + 2)
+            #expect(try index.studyPrompt(study).contains("工具"))
+            let original = try String(contentsOf: point.file, encoding: .utf8)
+            try Data(original.replacing("如何减少推理开销？", with: "另一题？").utf8).write(to: point.file)
+            #expect(throws: FacetError.self) { try index.studyPrompt(study) }
+            try Data(original.utf8).write(to: point.file)
+            let config = root.appendingPathComponent(".facet/workspace.json")
+            try Data(#"{"libraries":[{"path":"artificial-intelligence"},{"path":"llm","id":"agent"}]}"#.utf8).write(to: config)
+            #expect(throws: FacetError.self) { try index.studyPrompt(study) }
         }
     }
 

@@ -64,11 +64,9 @@ extension Index {
         }
         let points = learning.advicePoints
         guard !points.isEmpty else { throw FacetError("暂无可出题的知识点。请先从笔记或候选区添加知识点。") }
+        var sources = try StudySources(self)
         let candidates = try points.map { point in
-            var materials = [point.path: try coreText(point)]
-            for path in point.pins.sorted() where learning.paths.contains(path) && path != point.path {
-                materials[path] = String(try read(path).markdown.prefix(250))
-            }
+            let materials = try sources.materials(for: point, visible: learning.paths)
             return Candidate(id: point.id, title: point.title, area: learning.plan.area(of: point.path).rawValue,
                              minutes: point.minutes, due: point.due, materials: materials)
         }

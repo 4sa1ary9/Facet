@@ -42,6 +42,22 @@ public struct LinkCheck: Encodable, Sendable {
 }
 
 // 路径以库 ID 开头。预演时用移动后的路径和笔记构造同一张表，不访问尚不存在的文件。
+extension Note {
+    func line(for link: Link) -> Int? {
+        guard let anchor = link.anchor, !anchor.isEmpty else { return nil }
+        if anchor.hasPrefix("^") {
+            return blocks.first { $0.id == anchor.dropFirst() }?.line
+        }
+        let name = anchor.lowercased()
+        return headings.first {
+            let title = $0.path.last!.lowercased()
+            if title == name { return true }
+            return link.markdown && title.filter { $0.isLetter || $0.isNumber || " -_".contains($0) }
+                .replacing(" ", with: "-") == name
+        }?.line
+    }
+}
+
 struct LinkGraph: Sendable {
     let folders: [String: String]
     private let orderedFolders: [(String, String)]
@@ -99,19 +115,8 @@ struct LinkGraph: Sendable {
         }
         func found(_ path: String) -> ResolvedLink {
             guard let anchor = link.anchor, !anchor.isEmpty, let note = notes[path] else { return result(.ok, path) }
-            let line: Int?
-            if anchor.hasPrefix("^") {
-                line = note.blocks.first { $0.id == anchor.dropFirst() }?.line
-            } else {
-                let name = anchor.lowercased()
-                line = note.headings.first {
-                    let title = $0.path.last!.lowercased()
-                    if title == name { return true }
-                    return link.markdown && title.filter { $0.isLetter || $0.isNumber || " -_".contains($0) }
-                        .replacing(" ", with: "-") == name
-                }?.line
-                if line == nil && note.anchors.contains(anchor) { return result(.ok, path) }
-            }
+            let line = note.line(for: link)
+            if line == nil && !anchor.hasPrefix("^") && note.anchors.contains(anchor) { return result(.ok, path) }
             return result(line == nil ? .missingAnchor : .ok, path, line: line)
         }
         func unique(_ matches: Set<String>) -> ResolvedLink {

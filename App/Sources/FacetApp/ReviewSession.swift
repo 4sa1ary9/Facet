@@ -17,7 +17,7 @@ struct ReviewSession {
     let daily: Bool
     private var pause: (position: Int, at: Date)?
     private(set) var position = 0
-    private(set) var answer: StudyAnswer.Excerpt?
+    private(set) var answer: StudyExcerpt?
     private(set) var scores = [Score]()
     var count: Int { queue.count + marks.count }
     var mark: Highlight? { marks.indices.contains(position) ? marks[position] : nil }
@@ -39,7 +39,7 @@ struct ReviewSession {
         addedAt = nil
     }
 
-    mutating func reveal(_ answer: StudyAnswer.Excerpt) {
+    mutating func reveal(_ answer: StudyExcerpt) {
         self.answer = answer
     }
 
@@ -171,14 +171,12 @@ extension TodayModel {
     }
 
     func revealReview(_ browser: BrowserModel) {
-        guard let point = review?.current, review?.answer == nil, let index = browser.index else { return }
+        guard let point = review?.current, review?.answer == nil else { return }
         checkReview(browser)
         guard review?.current?.id == point.id else { return }
-        do { try index.checkReviewSource(point) }
-        catch let error as ReviewSourceError { return skipReview(point, error: error, browser: browser) }
-        catch { browser.message = error.localizedDescription; return }
-        do { try review?.reveal(index.excerpt(StudyTask(point: point), readingLine: nil)) }
-        catch { skipReview(point, error: error, browser: browser) }
+        do { try review?.reveal(browser.studyAnswer(for: StudyTask(point: point))) }
+        catch let error as ReviewSourceError { skipReview(point, error: error, browser: browser) }
+        catch { browser.message = error.localizedDescription }
     }
 
     func skipReview(_ point: StudyPoint, error: Error, browser: BrowserModel) {
@@ -220,14 +218,6 @@ extension TodayModel {
         if restored.reveal { revealReview(browser) }
     }
 
-    func openReviewPoint(_ point: StudyPoint, browser: BrowserModel) {
-        guard let index = browser.index else { return }
-        do {
-            let source = try index.excerpt(point)
-            browser.resume(source.path, line: source.line, taskID: point.id)
-        } catch { browser.message = error.localizedDescription }
-    }
-
     func handleReviewKey(_ event: NSEvent, flags: NSEvent.ModifierFlags, browser: BrowserModel) -> Bool {
         let key = event.charactersIgnoringModifiers?.lowercased()
         if flags == .command || flags == [.option, .command], key == "z" {
@@ -247,7 +237,7 @@ extension TodayModel {
         } else if key == "o", let mark = review?.mark {
             browser.openHighlight(mark)
         } else if key == "o", let point = review?.current {
-            openReviewPoint(point, browser: browser)
+            browser.openStudyAnswer(StudyTask(point: point))
         } else if let key, let number = Int(key), let grade = Learning.Grade(rawValue: number) {
             if !event.isARepeat { gradeReview(grade, browser: browser) }
         } else { return false }
@@ -291,7 +281,7 @@ struct ReviewSessionView: View {
                 ProgressView(value: Double(number), total: Double(session.count)).tint(.accent)
                     .progressViewStyle(.linear).accessibilityLabel("复习进度")
                 if let point = session.current {
-                    Button("打开笔记  O") { model.openReviewPoint(point, browser: browser) }
+                    Button("打开笔记  O") { browser.openStudyAnswer(StudyTask(point: point)) }
                 } else if let mark = session.mark {
                     Button("打开原文  O") { browser.openHighlight(mark) }.disabled(mark.path == nil)
                     Button("暂停复习") { model.reviewHighlight(nil, browser: browser) }
@@ -322,7 +312,7 @@ struct ReviewSessionView: View {
         if let question = point.advice?.question { Text(question) }
         if let answer = session.answer, let study = model.learning {
             Divider()
-            StudyAnswer(answer: answer, advice: point.advice, browser: browser, taskID: point.id)
+            StudyAnswer(answer: answer, task: StudyTask(point: point), browser: browser)
             grades { study.nextReview(point.id, grade: $0, at: .now).days }
         } else {
             Button("显示学习重点  空格") { model.revealReview(browser) }
@@ -408,7 +398,7 @@ struct ReviewSessionView: View {
                 HStack {
                     if session.marks.isEmpty {
                         let point = session.queue[score.position]
-                        Button { model.openReviewPoint(point, browser: browser) } label: {
+                        Button { browser.openStudyAnswer(StudyTask(point: point)) } label: {
                             Text(point.title).multilineTextAlignment(.leading)
                         }.buttonStyle(.quiet)
                     } else {

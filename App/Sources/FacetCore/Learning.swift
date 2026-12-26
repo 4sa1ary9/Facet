@@ -313,7 +313,8 @@ package struct Learning: Sendable {
     func rate(_ id: String, grade: Grade, at: Date = .now) throws {
         guard day == localDay(at), let item = selected.first(where: { $0.id == id }), item.due != nil
         else { throw FacetError.denied }
-        try index.checkReviewSource(item)
+        var sources = try StudySources(index)
+        try sources.checkReview(item)
         let event = PointEvent(type: .review, at: at, id: id, rating: grade,
                                minutes: item.assignment == nil ? item.minutes : 0)
         try record([event], finishing: item.assignment, at: at)
@@ -326,91 +327,5 @@ package struct Learning: Sendable {
         } else {
             try plan.appendLog(events)
         }
-    }
-}
-
-extension Index {
-    // 读取工作区失败时保留复习队列。只有当前题目失效时才跳过。
-    package func checkReviewSource(_ point: StudyPoint) throws {
-        let current = try Workspace(workspace.root)
-        do { try checkStudyFile(point.path, points: [point], in: current) }
-        catch { throw ReviewSourceError(cause: error) }
-    }
-
-    // 文件监听可能尚未更新索引。一次确认多题时，清单和每份原文只读一次。
-    func checkStudySources(_ points: [StudyPoint], material: String?) throws {
-        var files = Dictionary(grouping: points, by: \.path)
-        if let material, files[material] == nil { files[material] = [] }
-        guard !files.isEmpty else { return }
-        let current = try Workspace(workspace.root)
-        for (path, selected) in files {
-            try checkStudyFile(path, points: selected, in: current)
-        }
-    }
-
-    private func checkStudyFile(_ path: String, points: [StudyPoint], in current: Workspace) throws {
-        let doc = try document(path)
-        guard let library = current.library(matching: doc.library),
-              current.libraries.document(at: doc.url)?.path == workspace.libraries.document(at: doc.url)?.path else {
-            throw FacetError("知识库已变化，请刷新后重新选择。")
-        }
-        guard !points.isEmpty else { return }
-        // 规则变化也可能让同库的其他笔记产生同 ID 卡片，需由新快照重新判定冲突。
-        guard library.wikiPrefix == doc.library.wikiPrefix, library.cardRules == doc.library.cardRules else {
-            throw FacetError("卡片规则已变化，请刷新后重新选择。")
-        }
-        let source = try String(contentsOf: doc.url, encoding: .utf8)
-        let note = Markdown(source, filename: doc.url.deletingPathExtension().lastPathComponent).note
-        let cards = Dictionary(grouping: note.cards(in: library, relative: doc.relative)) { doc.cardID($0) }
-        for point in points {
-            guard point.file == doc.url, note.id == doc.note.id, let matches = cards[point.id], matches.count == 1,
-                  let card = matches.first, card.title == point.title, card.back == point.back else {
-                throw FacetError("知识点已变化，请重新选择。")
-            }
-        }
-    }
-
-    package func excerpt(_ task: StudyTask, readingLine: Int?) throws -> (path: String, line: Int?, text: String, truncated: Bool) {
-        let summaries = ["TL;DR", "摘要", "核心理解", "概述", "Abstract"]
-        let source: (path: String, line: Int?, text: String)
-        if let point = task.point {
-            source = try excerpt(point, limit: nil)
-        } else {
-            let note = try document(task.path).note
-            let section = readingLine.flatMap { note.heading(at: $0) } ?? note.headings.first {
-                summaries.contains($0.path.last ?? "")
-            }
-            source = (task.path, section?.line, try read(task.path, line: section?.line).markdown)
-        }
-        let lines = Markdown.lines(in: source.text)
-        var body = lines.dropFirst(Markdown.frontmatter(in: lines)?.bodyStart ?? 0).drop(while: \.isEmpty)
-        if let heading = body.first?.wholeMatch(of: /(#{1,6})\s+(.+?)\s*/),
-           heading.1.count == 1 || summaries.contains(String(heading.2)) {
-            body = body.dropFirst()
-        }
-        let text = body.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        return (source.path, source.line, String(text.prefix(600)), !text.dropFirst(600).isEmpty)
-    }
-
-    package func coreText(_ point: StudyPoint) throws -> String {
-        try excerpt(point, followAnswer: false).text
-    }
-
-    package func excerpt(_ point: StudyPoint, followAnswer: Bool = true, limit: Int? = 600) throws -> (path: String, line: Int?, text: String) {
-        let doc = try document(point.path)
-        if followAnswer, let id = point.block, id.hasPrefix("q-"), let block = doc.note.blocks.first(where: { $0.id == id }) {
-            for link in doc.note.links where (block.line..<block.end).contains(link.line) {
-                let target = graph.resolve(link, from: point.path)
-                guard target.status == .ok, let path = target.path, let line = target.line,
-                      let note = documents[path]?.note else { continue }
-                let anchor = target.anchor?.hasPrefix("^") == true ? target.anchor : nil
-                guard anchor != nil || note.headings.contains(where: { $0.line == line }) else { continue }
-                let page = try read(path, line: anchor == nil ? line : nil, block: anchor)
-                return (path, line, String(page.markdown.prefix(limit ?? .max)))
-            }
-        }
-        let heading = point.back.flatMap { name in doc.note.headings.first { $0.path.last == name } }
-        let text = try read(point.path, line: heading?.line, block: point.block).markdown
-        return (point.path, point.answerLine ?? heading?.line ?? point.line, String(text.prefix(limit ?? .max)))
     }
 }

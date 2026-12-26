@@ -95,7 +95,8 @@ extension Learning {
             let request = try material(plan.canonical(path), finish: true, pointID: pointID)
             try confirm(request, chosen: pointID.map { [$0] } ?? [], at: at)
         case .unplanned:
-            try index.checkStudySources([], material: plan.canonical(path))
+            var sources = try StudySources(index)
+            try sources.check([], material: plan.canonical(path))
             var plan = plan
             try plan.finish(path, at: at, points: [])
         case .completed, .read: break
@@ -226,7 +227,10 @@ extension Learning {
             }
             return point
         }
-        try index.checkStudySources(selected, material: material)
+        if !selected.isEmpty || material != nil {
+            var sources = try StudySources(index)
+            try sources.check(selected, material: material)
+        }
         return selected
     }
 

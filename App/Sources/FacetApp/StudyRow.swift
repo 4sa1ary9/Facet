@@ -78,6 +78,19 @@ extension Learning.Grade {
 }
 
 extension BrowserModel {
+    func studyAnswer(for task: StudyTask) throws -> StudyExcerpt {
+        guard let index else { throw FacetError("正在准备索引，请稍后重试。") }
+        let line = studyModel?.plan?.inProgress(task.path) == true ? readingLine(task.path) : nil
+        return try index.excerpt(task, readingLine: line)
+    }
+
+    func openStudyAnswer(_ task: StudyTask) {
+        do {
+            let source = try studyAnswer(for: task)
+            resume(source.path, line: source.line, taskID: task.id)
+        } catch { message = error.localizedDescription }
+    }
+
     func continuationDetail(_ path: String, plan: ReadingPlan) -> String {
         let progress = readingPosition(path) ?? plan.lastSession(path).map { "上次读了 \($0) 分钟" }
         return progress.map { "继续读 · " + $0 } ?? "继续读"
@@ -232,7 +245,7 @@ struct StudyRow: View {
     let task: StudyTask
     let model: TodayModel
     let browser: BrowserModel
-    @State private var answer: StudyAnswer.Excerpt?
+    @State private var answer: StudyExcerpt?
 
     private var scheduled: Bool {
         task.article != nil || model.learning?.selected.contains(where: { $0.id == task.id }) == true
@@ -243,11 +256,8 @@ struct StudyRow: View {
     }
 
     private func enterStudy() {
-        guard let point = task.point, point.block != nil, let index = browser.index else { return open() }
-        do {
-            let source = try index.excerpt(point)
-            browser.resume(source.path, line: source.line, taskID: task.id)
-        } catch { browser.message = error.localizedDescription }
+        guard task.point?.block != nil else { return open() }
+        browser.openStudyAnswer(task)
     }
 
     private func togglePreview() {
@@ -256,10 +266,8 @@ struct StudyRow: View {
     }
 
     private func refreshPreview() {
-        guard let index = browser.index else { return }
-        let line = model.plan?.inProgress(task.path) == true ? browser.readingLine(task.path) : nil
-        do { answer = try index.excerpt(task, readingLine: line) }
-        catch { browser.message = error.localizedDescription }
+        do { answer = try browser.studyAnswer(for: task) }
+        catch { answer = nil; browser.message = error.localizedDescription }
     }
 
     @ViewBuilder private var actions: some View {
@@ -328,7 +336,7 @@ struct StudyRow: View {
                 if let answer {
                     VStack(alignment: .leading, spacing: 12) {
                         Label("学习重点", systemImage: "text.book.closed").interfaceFont(.headline)
-                        StudyAnswer(answer: answer, advice: advice, browser: browser, taskID: task.id)
+                        StudyAnswer(answer: answer, task: task, browser: browser)
                         if task.needsGrade && scheduled {
                             HStack(spacing: 6) {
                                 GradeButtons(task: task, model: model, browser: browser)
@@ -364,16 +372,14 @@ struct StudyRow: View {
 }
 
 struct StudyAnswer: View {
-    typealias Excerpt = (path: String, line: Int?, text: String, truncated: Bool)
-    let answer: Excerpt
-    let advice: StudyPoint.Advice?
+    let answer: StudyExcerpt
+    let task: StudyTask
     let browser: BrowserModel
-    let taskID: String
     @State private var clipped = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let advice {
+            if let advice = task.point?.advice {
                 ForEach(advice.keyPoints.indices, id: \.self) { i in
                     Text(verbatim: "• " + advice.keyPoints[i]).fontWeight(.medium)
                 }
@@ -383,11 +389,11 @@ struct StudyAnswer: View {
                 Text("这篇笔记暂无正文。").foregroundStyle(.secondary)
             } else {
                 StudyPreview(text: answer.text, path: answer.path, browser: browser, clipped: $clipped)
-                    .id(answer.text).fixedSize(horizontal: false, vertical: true)
+                    .id(answer).fixedSize(horizontal: false, vertical: true)
                 if answer.truncated || clipped {
                     HStack {
                         Text("…").foregroundStyle(.secondary)
-                        Button("打开全文") { browser.resume(answer.path, line: answer.line, taskID: taskID) }.buttonStyle(.quiet)
+                        Button("打开全文") { browser.openStudyAnswer(task) }.buttonStyle(.quiet)
                     }
                 }
             }

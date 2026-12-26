@@ -49,6 +49,7 @@ package struct PlannedReading: LogEvent, Sendable, Identifiable {
 }
 
 package struct ReadingPlan: Sendable {
+    static let reportedMinutes = 1...1440
     static let paperLimit = "每天只安排一篇课题论文。其他论文会留在候选区。"
 
     // 一次学习操作会复制计划。各副本共享写入结果，快照失败时仍可撤销已追加的日志。
@@ -248,19 +249,16 @@ package struct ReadingPlan: Sendable {
         try save([PlannedReading(at: at, path: physical, day: day, reason: "下次学习时再读", action: .next)])
     }
 
-    package mutating func ignore(_ item: PlannedReading, at: Date = .now) throws {
+    mutating func ignore(_ item: PlannedReading, at: Date = .now) throws {
         guard let current = latest[item.path], current.at == item.at, current.suggested == true, current.pending else {
             throw FacetError("推荐已更新，请刷新后重试。")
         }
         try save([current.removingSuggestion(at: at, ignored: true)])
     }
 
-    package mutating func change(_ item: PlannedReading, to action: PlannedReading.Action, at: Date = .now) throws {
-        try change(item, to: action, points: [], at: at)
-    }
-
-    mutating func change(_ item: PlannedReading, to action: PlannedReading.Action, points: [PointEvent], at: Date,
-                         minutes: Int? = nil) throws {
+    @discardableResult
+    mutating func change(_ item: PlannedReading, to action: PlannedReading.Action, points: [PointEvent] = [], at: Date,
+                         minutes: Int? = nil) throws -> PlannedReading {
         guard let current = latest[item.path], current.action == item.action, current.day == item.day,
               current.at == item.at || item.action == .matched, item.pending else {
             throw FacetError("阅读计划已更新，请刷新后重试。")
@@ -278,7 +276,7 @@ package struct ReadingPlan: Sendable {
             }
             event.day = localDay(at, addingDays: 1)
             if action == .progress, let minutes {
-                guard (1...1440).contains(minutes) else { throw FacetError("请填写实际阅读分钟数。") }
+                guard Self.reportedMinutes.contains(minutes) else { throw FacetError("请填写实际阅读分钟数。") }
                 event.minutes = minutes
             }
         case .next, .tomorrow: event.day = localDay(at, addingDays: 1)
@@ -293,6 +291,7 @@ package struct ReadingPlan: Sendable {
         case .matched: throw FacetError.denied
         }
         try save([event], points: points)
+        return event
     }
 
     mutating func matchNewNotes(at: Date) {

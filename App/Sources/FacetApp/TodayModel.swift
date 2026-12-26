@@ -367,9 +367,8 @@ extension TodayModel {
         default: "更新阅读安排"
         }
         updateStudy(browser, name) { study in
-            var plan = study.plan
-            try plan.change(item, to: action)
-            if action == .revisit, let next = plan.items.first(where: { $0.path == item.path }) {
+            let next = try study.changeReading(item, to: action)
+            if action == .revisit {
                 name = "安排在 \(next.day) 回访"
             }
         }

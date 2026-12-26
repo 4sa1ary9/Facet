@@ -173,7 +173,9 @@ extension Learning {
             guard request.finish && canRecordTime(request.target, pointID: request.pointID) else {
                 throw FacetError("当前条目无法再记录用时，请刷新后重试。")
             }
-            guard (1...1440).contains(actualMinutes) else { throw FacetError("本次用时请填 1–1440 的整数分钟，或留空。") }
+            guard ReadingPlan.reportedMinutes.contains(actualMinutes) else {
+                throw FacetError("本次用时请填 1–\(ReadingPlan.reportedMinutes.upperBound) 的整数分钟，或留空。")
+            }
         }
         if request.finish {
             let current = assignment(for: request.target, pointID: request.pointID)

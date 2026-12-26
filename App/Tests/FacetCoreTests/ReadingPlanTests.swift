@@ -82,6 +82,41 @@ struct ReadingPlanTests {
         }
     }
 
+    @Test func aNewDayDistinguishesStaleTodayActionsFromPostponingACandidate() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let path = "llm/notes/资料.md"
+            let next = start + 86400
+            try Learning(index, at: start).offerReading(path, at: start)
+            try Learning(index, at: start).generate([StudyTask.readingID(path)], at: start + 1)
+            let old = try #require(Learning(index, at: start + 2).reading.first)
+            let today = try Learning(index, at: next)
+            #expect(throws: FacetError.self) { try today.changeReading(old, to: .unread, at: next) }
+            #expect(today.plan.lastWrite == nil)
+            let carried = try #require(today.candidates.first { $0.article?.path == old.path }?.article)
+            let result = try today.changeReading(carried, to: .tomorrow, at: next)
+            #expect(result.action == .tomorrow && result.day == localDay(next, addingDays: 1))
+        }
+    }
+
+    @Test func mergedReviewCannotRecordIndependentReadingProgress() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let id = "llm:wiki/模型 A.md"
+            let next = start + 86400
+            try Learning(index, at: start).learn([id], at: start)
+            try Learning(index, at: next).offerReading(model, at: next)
+            try Learning(index, at: next).generate([id], at: next + 1)
+            let study = try Learning(index, at: next + 2)
+            let item = try #require(study.reviews.first { $0.id == id }?.assignment)
+            #expect(throws: FacetError.self) { try study.changeReading(item, to: .progress, at: next + 3) }
+            #expect(throws: FacetError.self) { try study.changeReading(item, to: .done, at: next + 3) }
+            #expect(study.plan.lastWrite == nil)
+            let deferred = try study.changeReading(item, to: .unread, at: next + 4)
+            #expect(deferred.action == .tomorrow && deferred.day == localDay(next, addingDays: 1))
+        }
+    }
+
     @Test func untimedReadingResumesAndOnlyCompletionCalibratesPaperTime() throws {
         try withWorkspace { root, db in
             let file = "computer-vision/notes/thin/note.md"
@@ -94,8 +129,7 @@ struct ReadingPlanTests {
             let task = try #require(first.candidates.first)
             try first.generate([task.id], at: start + 1)
             let today = try study(start + 2)
-            plan = today.plan
-            try plan.change(#require(today.reading.first), to: .progress, at: start + 3)
+            try today.changeReading(#require(today.reading.first), to: .progress, at: start + 3)
             let paused = try study(start + 4)
             #expect(paused.plan.inProgress(path) && paused.plan.lastSession(path) == nil)
             #expect(paused.plan.paper(on: paused.day) == path && paused.plan.completed.isEmpty)
@@ -188,7 +222,7 @@ struct ReadingPlanTests {
             #expect(try index.excerpt(first, readingLine: nil).text == "先理解原理")
             try initial.generate([first.id], at: start + 1)
             let reading = try study(start + 2)
-            try reading.saveProgress(#require(reading.reading.first), minutes: 4, at: start + 3)
+            try reading.changeReading(#require(reading.reading.first), to: .progress, minutes: 4, at: start + 3)
             try reading.learn([review], at: start + 4)
             let next = start + 86400
             let paperPath = try #require(plan.targets[paper])
@@ -332,7 +366,8 @@ struct ReadingPlanTests {
             #expect(pending.article?.path == b && !pending.recommended)
             #expect(later.relatedTasks[pending.id]?.first?.id == paper.id)
             #expect(throws: FacetError.self) { try later.generate([pending.id], at: start + 3) }
-            try later.saveProgress(#require(later.reading.first), minutes: 0, at: start + 4)
+            let delayed = try later.changeReading(#require(later.reading.first), to: .unread, at: start + 4)
+            #expect(delayed.action == .unread)
             let skipped = try study(start + 5)
             #expect(skipped.spent == 0 && skipped.readingHistory.isEmpty)
             #expect(skipped.relatedTasks[pending.id]?.first?.status == "后续阅读")
@@ -342,7 +377,8 @@ struct ReadingPlanTests {
         }
     }
 
-    @Test func researchSessionsCarryWithoutCompletingOrBookingTwoPapers() throws {
+    @Test(arguments: [false, true])
+    func researchSessionsCarryWithoutCompletingOrBookingTwoPapers(fromReadingPlan: Bool) throws {
         try withWorkspace { root, db in
             let a = "computer-vision/notes/thin/note.md"
             let b = "computer-vision/notes/another/note.md"
@@ -370,7 +406,7 @@ struct ReadingPlanTests {
             let today = try study(start + 5)
             #expect(today.planned == 30 && today.spent == 0)
             #expect(throws: FacetError.self) { try today.generate([second.id], at: start + 5) }
-            try today.saveProgress(#require(today.reading.first), minutes: 18, at: start + 6)
+            try today.changeReading(#require(today.reading.first), to: .progress, minutes: 18, at: start + 6)
             let paused = try study(start + 7)
             #expect(paused.history.isEmpty && paused.plan.completed.isEmpty)
             #expect(paused.spent == 18 && paused.planned == 0 && paused.plan.inProgress(path))
@@ -393,9 +429,14 @@ struct ReadingPlanTests {
             #expect(replaced.mainCandidates.map(\.id) == [first.id, second.id])
             #expect(replaced.plan.latest[a]?.action == .progress && replaced.plan.latest[a]?.day == continued.day)
             #expect(replaced.spent == 0 && replaced.plan.lastSession(path) == 18)
-            try replaced.generate([first.id], at: next + 0.4)
+            if fromReadingPlan {
+                try replaced.changeReading(#require(replaced.plan.latest[a]), to: .today, at: next + 0.4)
+            } else {
+                try replaced.generate([first.id], at: next + 0.4)
+            }
             let active = try study(next + 1)
-            try active.saveProgress(#require(active.reading.first), minutes: 0, at: next + 2)
+            #expect(active.planned == 25)
+            try active.changeReading(#require(active.reading.first), to: .progress, minutes: 0, at: next + 2)
             let skipped = try study(next + 3)
             #expect(skipped.spent == 0 && skipped.plan.inProgress(path) && skipped.plan.completed.isEmpty)
             #expect(skipped.candidates.first?.id == second.id && skipped.candidates.first?.recommended == true)

@@ -32,13 +32,12 @@ struct TodayTaskOptions: View {
         }
         if let item = task.article {
             Menu("阅读安排", systemImage: "calendar.badge.clock") {
-                // 与知识点合并的文章按整项改期，只有独立阅读能单独记录进度。
                 Button("读到这里，明天继续", systemImage: "bookmark") {
                     model.change(item, to: .progress, browser: browser)
                 }
                 .disabled(task.point != nil)
                 Button("明天再推荐") {
-                    model.change(item, to: task.point == nil ? .unread : .tomorrow, browser: browser)
+                    model.change(item, to: .unread, browser: browser)
                 }
                 LaterReadingOptions(item: item, model: model, browser: browser)
             }

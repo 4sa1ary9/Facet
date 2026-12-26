@@ -972,8 +972,7 @@ struct WorkspaceTests {
         try Data().write(to: root.appendingPathComponent(".facet/plans"))
         #expect(throws: FacetError.self) {
             try model.updateStudy(index, name: "加入今日待办") { study in
-                var plan = study.plan
-                try plan.change(item, to: .today)
+                try study.changeReading(item, to: .today)
             }
         }
         #expect(model.learning?.reading.map(\.path) == [path])

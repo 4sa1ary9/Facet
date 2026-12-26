@@ -714,6 +714,12 @@ struct LearningTests {
             #expect(next.selected.count == 10)
             #expect(Set(next.selected.map(\.path)).count == 5)
             #expect(next.deferred == 2 && next.planned == 50)
+            let sixth = try #require(next.candidates.first { questions.contains($0.id) })
+            try next.offerReading(sixth.path, at: start + 86401)
+            let full = try Learning(index, at: start + 86402)
+            let extra = try #require(full.plan.items.first { full.plan.targets[$0.path] == sixth.path })
+            #expect(throws: FacetError.self) { try full.changeReading(extra, to: .today, at: start + 86402) }
+            #expect(full.plan.lastWrite == nil)
         }
     }
 

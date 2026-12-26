@@ -293,13 +293,37 @@ extension Learning {
         return nil
     }
 
-    package func saveProgress(_ item: PlannedReading, minutes: Int, at: Date = .now) throws {
-        guard day == localDay(at), item.day == day, item.action == .today,
-              reading.contains(where: { $0.path == item.path }), (0...1440).contains(minutes) else {
+    @discardableResult
+    package func changeReading(_ item: PlannedReading, to action: PlannedReading.Action,
+                               minutes: Int? = nil, at: Date = .now) throws -> PlannedReading {
+        guard day == localDay(at), minutes == nil || action == .progress else {
             throw FacetError("阅读安排已更新，请重新确认。")
         }
+        var item = item
+        var change = action
+        switch action {
+        case .today:
+            guard let path = plan.targets[item.path], plan.valid(item.path) else { throw FacetError.denied }
+            var task = StudyTask(path: path, article: item, minutes: 0, reason: item.reason)
+            task.minutes = manualMinutes(for: task)
+            if let message = limit(for: [task]) { throw FacetError(message) }
+            item.minutes = task.minutes
+        case .progress:
+            guard reading.contains(where: { $0.path == item.path }) else {
+                throw FacetError("只有独立阅读能记录进度。")
+            }
+            if minutes == 0 { change = .unread }
+        case .unread:
+            // 今日待办菜单可能跨日停留。候选区主动改期则可以处理昨天的任务。
+            guard let current = today.first(where: { $0.article?.path == item.path }) else {
+                throw FacetError("今日待办已变化，请刷新。")
+            }
+            if current.point != nil { change = .tomorrow }
+        case .done, .matched: throw FacetError.denied
+        case .add, .next, .tomorrow, .revisit, .similar, .dismiss: break
+        }
         var plan = plan
-        try plan.change(item, to: minutes == 0 ? .unread : .progress, points: [], at: at, minutes: minutes)
+        return try plan.change(item, to: change, at: at, minutes: minutes)
     }
 
     package func setMinutes(_ minutes: Int, for task: StudyTask, at: Date = .now) throws {
@@ -365,8 +389,7 @@ extension Learning {
             throw FacetError("今日待办已变化，请刷新。")
         }
         if let item = current.article {
-            var plan = plan
-            try plan.change(item, to: .add, at: at)
+            try changeReading(item, to: .add, at: at)
         } else {
             try plan.appendLog([PointEvent(type: .backlog, at: at, id: current.id, minutes: current.minutes)])
         }

@@ -234,7 +234,7 @@ struct GeneralPreferences: View {
                 OptionPicker("启动时打开", selection: $resume, options: [(false, "控制台"), (true, "上次打开的标签页")])
                     .frame(width: 170)
             }
-            Toggle(isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: setLogin)) {
+            Toggle(isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: { setLogin($0) })) {
                 Text(Copy.login).frame(maxWidth: .infinity, alignment: .leading)
             }
             if login == .requiresApproval {

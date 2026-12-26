@@ -34,7 +34,7 @@ extension WorkspaceView {
         let tab = model.active
         // 三个图标宽窄不一，固定宽度，切换模式时不会挤到相邻按钮。
         return Menu("文档模式", systemImage: tab.mode.symbol) {
-            Picker("文档模式", selection: Binding(get: { tab.mode }, set: model.chooseMode)) {
+            Picker("文档模式", selection: Binding(get: { tab.mode }, set: { [model] in model.chooseMode($0) })) {
                 ForEach(RenderPlanner.Mode.displayOrder, id: \.self) { mode in
                     Label(mode.title, systemImage: mode.symbol).tag(mode)
                 }

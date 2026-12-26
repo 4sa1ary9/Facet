@@ -86,6 +86,7 @@
 
 - `100da78` 的 Release 已在本机安装并启动，严格签名校验和 `facet://` 注册通过。包内 CLI 和 MCP 使用临时样本索引，核对了中文搜索、决策召回和范围限制。
 - [首次托管构建](https://github.com/4sa1ary9/Facet/actions/runs/51970586967)在 Xcode 26.5 暴露了本机 Swift 6.4.2 未报的编译问题。依赖自动生成初始化方法的视图把偏好属性保持在视图的访问级别，快捷键表分段生成，保留原有顺序。两端继续运行 `Scripts/swiftpm.sh test --force-resolved-versions`。
+- 对照 [Swift 6.3.2 的崩溃栈](https://github.com/4sa1ary9/Facet/actions/runs/51971914913/job/160696487657)和本机编译符号，定位到直接把方法传给 `Binding` 时生成的函数转换。登录项和文档模式两处都用闭包调用原方法，保留注册失败提示和输入法组词期间的模式保护。
 
 ## 历史重复实现与规范偏离
 

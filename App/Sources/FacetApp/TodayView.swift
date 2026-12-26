@@ -40,11 +40,8 @@ struct TodayView: View {
     @FocusState private var selection: String?
     @State private var decision: Record?
 
-    private var recommendationID: String? {
-        guard NSApp.isActive, !browser.refreshing, !model.busy, model.readingPreset != nil,
-              let day = model.learning?.day else { return nil }
-        if model.recommendAfterResearch { return "research-" + day }
-        return preferences.dailyRecommendation ? day : nil
+    private var recommendation: TodayModel.RecommendationTrigger? {
+        NSApp.isActive ? model.recommendationTrigger(browser, daily: preferences.dailyRecommendation) : nil
     }
 
     var body: some View {
@@ -55,8 +52,8 @@ struct TodayView: View {
                 header.workspaceHeader()
                 dashboard
                     // 应用在后台时不调用，避免夜里跨天后自行运行。
-                    .task(id: recommendationID) {
-                        guard recommendationID != nil else { return }
+                    .task(id: recommendation) {
+                        guard !Task.isCancelled, NSApp.isActive else { return }
                         model.recommendIfNeeded(browser)
                     }
             }

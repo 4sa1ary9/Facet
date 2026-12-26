@@ -61,7 +61,7 @@ flowchart LR
 | 学习与对话 | TodayModel 维护已发布的学习结果、提示、会话和未确认建议。BrowserModel 对它只持弱引用。复习中的队列与撤销点由 ReviewSession 维护 | CLI 与 MCP 按用途重放工作区日志，只输出当前范围允许的结果 |
 | 记录与系统数据 | Clewline 决定原投递。后台催处理、定时和手动处理到期项使用同一队列。单条重试和整理直接核对目标记录。AgendaView 持有 EventKit 请求和取消句柄，换范围只对 Agenda 的结果分组 | 阅读清单无需 Agent。日历与系统提醒不进入提示词 |
 | Agent 接入 | `AgentConfiguration` 读写连接和偏好，结合预设生成 `AgentSelection`。`AgentPreferences` 是可编辑的来源、模型和思考强度。设置直接绑定，侧栏暂存草稿 | 草稿没有 Key 和地址，应用时按已保存的连接校验。`TodayModel` 只根据有效选择的变化重置会话或刷新投递队列 |
-| 外部调用 | 交互与推荐互斥，共用 `TodayModel.run`。投递与主线调研各有独立的运行句柄。开始时固定选择，停止只作用于对应运行 | API 会话保存对话历史，本机命令只交还会话 ID。两种模式都由业务模块解释最终答复 |
+| 外部调用 | 交互与推荐共用 `TodayModel.interaction`，从同一运行句柄和输出类型派生忙闲、停止和推荐状态。投递与主线调研各有独立的运行句柄。开始时固定选择，停止只作用于对应运行 | API 会话保存对话历史，本机命令只交还会话 ID。两种模式都由业务模块解释最终答复 |
 
 ## 改一条规则时从哪里开始
 
@@ -77,7 +77,7 @@ flowchart LR
 | 稍后读与阅读计划 | `Reading.swift` 原位勾选速记链接，`ReadingPlan` 按主笔记重放安排、读完和回访 | 控制台、today、选文 | ProcessingTests、ReadingPlanTests |
 | 知识点与预算 | Catalog 识别卡片，Learning 重放学习历史，按知识点给出自动估时，LearningOverview 按自然日汇总完成项与到期分布，StudyCandidates 安排预算，Scheduling 计算下次复习日期并判断是否已掌握，知识点和划线共用，StudyLinks 管关联任务，StudyMaterials 确认读完与参考资料，WorkspaceFiles 管专注区 | 控制台、学习建议和评分，规则见 [AGENTS.md](../AGENTS.md) §8 | LearningTests、SchedulingTests |
 | 学习主线 | Tracks.swift 保存目标与调研结果，Learning 重放归属与进度 | TodayModel 排队调研，TrackSection 展示主线，StudyGroups 按主线归组 | TrackTests、WorkspaceTests |
-| Agent 推荐 | Recommendation.swift 从最新学习状态生成预览、检索主线方向、组装提示词、校验选文并写入候选。`Learning.recommend` 在后台取得结果，`Learning.save` 写入前重新核对 | TodayModel 决定何时推荐，处理取消、提示和额外推荐，CandidateSection 展示 | ReadingPlanTests、TrackTests、WorkspaceTests |
+| Agent 推荐 | Recommendation.swift 从最新学习状态生成预览、检索主线方向、组装提示词、校验选文并写入候选。`Learning.recommend` 在后台取得结果，`Learning.save` 写入前重新核对 | TodayView 只观察前台和偏好。`TodayModel.recommendationTrigger` 用同一规则决定是否排队和执行。当天失败或取消后只接受手动重试，成功调研后的额外推荐独立于每日开关。CandidateSection 展示 | ReadingPlanTests、TrackTests、WorkspaceTests |
 | 划线与复习 | FacetCore/Highlights 保存摘录、匹配原文、重放排期并排列复习队列。FacetApp/Highlights 跟随 FloKit 的编辑事务，PDFHighlights 按页转换 PDFSelection | HighlightButton、HighlightSidebar、ReviewSession、LearningOverview | HighlightTests、WorkspaceTests |
 | 预设、进程与建议 | `AgentPreset` 读角色与工具权限，`RecordAgent`、`ResponsesAPI` 分别处理 CLI 和 API，`AgentTools` 执行函数工具，`ModelCatalog` 从 CLI 或服务商读取模型，按 models.dev 补充名称和思考强度 | 投递与主动对话各持一个 `ProcessingRun`，消费方校验结构化答复 | AgentTests、ProcessingTests、ReadingPlanTests 的 fake-agent，ResponsesTests 的 URLProtocol、AgentToolsTests、ModelCatalogTests |
 | 命令与工具 | FacetCLI 的 Facet.swift 定义命令、输出和工作区选项，MCPCommand 注册工具，Session 固定范围并串行刷新 | CLI 输出 JSON，process 逐行输出，MCP 文本携带 JSON | ToolTests、包内 facet |

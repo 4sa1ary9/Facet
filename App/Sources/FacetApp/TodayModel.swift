@@ -48,8 +48,10 @@ final class TodayModel {
 
     private(set) var inbox = Inbox()
     private(set) var names = [String: String]()
-    private(set) var run: ProcessingRun?
-    var busy: Bool { run != nil }
+    private var interaction: (run: ProcessingRun, output: AgentPreset.Output)?
+    var run: ProcessingRun? { interaction?.run }
+    var busy: Bool { interaction != nil }
+    var recommending: Bool { interaction?.output == .picks }
     private(set) var deliveryRun: ProcessingRun?
     private(set) var research: (id: UUID, run: ProcessingRun)?
     private(set) var researchQueue = [(id: UUID, executable: URL?)]()
@@ -59,7 +61,6 @@ final class TodayModel {
     private(set) var deliveryHints = [String]()
     var selectionMessage: String?
     var candidateNotice: String?
-    private(set) var recommending = false
     private(set) var learning: Learning?
     private(set) var studyError: String?
     private(set) var handwritten = [Plan.Item]()
@@ -458,18 +459,27 @@ extension TodayModel {
     nonisolated static let defaultDailyRecommendation = true
     private var attemptKey: String { "recommendationAttempt:" + root.path }
 
-    func recommendIfNeeded(_ browser: BrowserModel, executable: URL? = nil) {
+    struct RecommendationTrigger: Equatable {
+        let day: String
+        let role: AgentPreset
+        let afterResearch: Bool
+    }
+
+    func recommendationTrigger(_ browser: BrowserModel, daily: Bool) -> RecommendationTrigger? {
         guard !busy, !browser.refreshing, browser.index != nil, let role = readingPreset,
-              let learning, learning.day == localDay(.now) else { return }
-        if recommendAfterResearch {
-            recommendAfterResearch = false
-            send(role, browser: browser, executable: executable)
-            return
+              let learning, learning.day == localDay(.now) else { return nil }
+        if !recommendAfterResearch {
+            guard daily, !learning.recommendedToday, defaults.string(forKey: attemptKey) != learning.day else { return nil }
         }
-        guard !learning.recommendedToday,
-              defaults.object(forKey: DefaultsKey.dailyRecommendation) as? Bool ?? Self.defaultDailyRecommendation,
-              defaults.string(forKey: attemptKey) != learning.day else { return }
-        send(role, browser: browser, input: .automatic, executable: executable)
+        return RecommendationTrigger(day: learning.day, role: role, afterResearch: recommendAfterResearch)
+    }
+
+    func recommendIfNeeded(_ browser: BrowserModel, executable: URL? = nil) {
+        // 从视图排队到实际执行期间可能已有另一个控制台发起推荐。
+        let daily = defaults.object(forKey: DefaultsKey.dailyRecommendation) as? Bool ?? Self.defaultDailyRecommendation
+        guard let trigger = recommendationTrigger(browser, daily: daily) else { return }
+        if trigger.afterResearch { recommendAfterResearch = false }
+        send(trigger.role, browser: browser, input: trigger.afterResearch ? .quick : .automatic, executable: executable)
     }
 
     enum Input {
@@ -521,10 +531,10 @@ extension TodayModel {
         // 只有侧栏对话续接会话。控制台的快捷操作独立发起，不切换预设。
         let key = input.inChat && role.output == .text ? sessionKey : nil
         let previous = key == nil ? nil : session
-        run = current
+        interaction = (current, role.output)
         selectionMessage = "\(selection.agent.name) · \(role.name)…"
         Task {
-            defer { run = nil }
+            defer { interaction = nil }
             do {
                 let response = try await Task.detached(priority: .userInitiated) { [root] in
                     var prompt = request
@@ -566,12 +576,11 @@ extension TodayModel {
         let recent = browser.recent
         let selection = agents.choice(role)
         let current = ProcessingRun()
-        run = current
-        recommending = true
+        interaction = (current, role.output)
         candidateNotice = nil
         if index != nil { defaults.set(localDay(.now), forKey: attemptKey) }
         Task {
-            defer { run = nil; recommending = false }
+            defer { interaction = nil }
             do {
                 guard let index else { throw FacetError("正在准备索引，请稍后重试。") }
                 let budget = minutes

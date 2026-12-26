@@ -1,4 +1,3 @@
-import EventKit
 import FacetCore
 import SwiftUI
 
@@ -192,27 +191,24 @@ struct DeliverySettings: View {
 }
 
 struct PermissionSettings: View {
-    @State private var eventAccess = EKEventStore.authorizationStatus(for: .event)
-    @State private var reminderAccess = EKEventStore.authorizationStatus(for: .reminder)
+    @State private var permissions = AgendaPermissions()
 
     var body: some View {
         SettingsGroup("日历与提醒事项") {
-            permission("日历", eventAccess, pane: "Calendars")
-            permission("提醒事项", reminderAccess, pane: "Reminders")
+            permission(permissions.calendar)
+            permission(permissions.reminders)
             Text("首次授权请在控制台点按「允许访问」。在「通用 → 启动与控制台」中可以隐藏日程和提醒事项。")
                 .interfaceFont(.callout).foregroundStyle(.secondary)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            eventAccess = EKEventStore.authorizationStatus(for: .event)
-            reminderAccess = EKEventStore.authorizationStatus(for: .reminder)
+            permissions = AgendaPermissions()
         }
     }
 
-    private func permission(_ name: String, _ status: EKAuthorizationStatus, pane: String) -> some View {
-        LabeledContent(name) {
-            Text(status == .fullAccess ? "已授权" : status == .notDetermined ? "未请求" : "无完整访问权限")
-                .foregroundStyle(.secondary)
-            Link("系统设置…", destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)")!)
+    private func permission(_ access: AgendaPermissions.Access) -> some View {
+        LabeledContent(access.name) {
+            Text(access.description).foregroundStyle(.secondary)
+            Link("系统设置…", destination: access.settingsURL)
         }
     }
 }

@@ -1,50 +1,46 @@
-import FacetCore
-import EventKit
 import SwiftUI
 
 struct AgendaView: View {
     let now: Date
     @AppStorage(DefaultsKey.reminderRange) private var reminderRange = AgendaRange.today
     @AppStorage(DefaultsKey.eventRange) private var eventRange = AgendaRange.today
-    @State private var store = EKEventStore()
-    @State private var agenda: Agenda?
-    @State private var reminders: [Agenda.Reminder]?
-    @State private var error: String?
-    @State private var request: Any?
+    @State private var agenda = Agenda()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let agenda {
-                if agenda.reminderAccess != .fullAccess && agenda.eventAccess != .fullAccess {
+            if let week = agenda.week {
+                let permissions = week.permissions
+                if !permissions.reminders.granted && !permissions.calendar.granted {
                     DisclosureGroup("连接提醒事项与日历") {
-                        access(.reminder, agenda.reminderAccess)
-                        access(.event, agenda.eventAccess)
+                        access(permissions.reminders)
+                        access(permissions.calendar)
                     }.dashboardCard()
                 } else {
                     Group {
-                        if agenda.reminderAccess == .fullAccess { tasks(agenda.days) }
-                        else { access(.reminder, agenda.reminderAccess) }
+                        if permissions.reminders.granted { tasks(week) }
+                        else { access(permissions.reminders) }
                     }.dashboardCard()
                     Group {
-                        if agenda.eventAccess == .fullAccess { schedule(agenda) }
-                        else { access(.event, agenda.eventAccess) }
+                        if permissions.calendar.granted { schedule(week) }
+                        else { access(permissions.calendar) }
                     }.dashboardCard()
                 }
             }
-            if let error {
-                Button(error + "  ·  重试") { self.error = nil; refresh() }.buttonStyle(.quiet).dashboardCard()
+            if let error = agenda.error {
+                Button(error + "  ·  重试") { agenda.refresh(at: now, retry: true) }.buttonStyle(.quiet).dashboardCard()
             }
         }
-        .onChange(of: now, initial: true) { refresh() }
-        .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged, object: store)) { _ in refresh() }
-        .onDisappear(perform: cancelRequest)
+        .onChange(of: now, initial: true) { agenda.refresh(at: now) }
+        .onReceive(agenda.changes) { _ in agenda.refresh(at: now) }
+        .onDisappear(perform: agenda.cancel)
     }
 
-    private func tasks(_ days: [DateInterval]) -> some View {
-        section(.reminder, "提醒的时间范围", $reminderRange, [.today, .tomorrow, .week],
-                reminders.map { reminderRange.group($0, in: days) }) { item, _ in
+    private func tasks(_ week: Agenda.Week) -> some View {
+        let days = week.days
+        return section(week.permissions.reminders, "提醒的时间范围", $reminderRange, [.today, .tomorrow, .week],
+                       agenda.reminders.map { reminderRange.group($0, in: days) }) { item, _ in
             HStack(alignment: .firstTextBaseline, spacing: 9) {
-                Button { finish(item) } label: { Image(systemName: "circle").interfaceFont(.title3) }
+                Button { agenda.finish(item, at: now) } label: { Image(systemName: "circle").interfaceFont(.title3) }
                     .buttonStyle(.quiet).pointerStyle(.link).help("标为完成").accessibilityLabel("完成" + item.title)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title).lineLimit(2).help(item.title)
@@ -61,9 +57,9 @@ struct AgendaView: View {
         }
     }
 
-    private func schedule(_ agenda: Agenda) -> some View {
-        section(.event, "日程的时间范围", $eventRange, [.today, .threeDays, .week],
-                eventRange.group(agenda.events, in: agenda.days)) { event, day in
+    private func schedule(_ week: Agenda.Week) -> some View {
+        section(week.permissions.calendar, "日程的时间范围", $eventRange, [.today, .threeDays, .week],
+                eventRange.group(week.events, in: week.days)) { event, day in
             let color = event.color.map { Color(cgColor: $0) } ?? .accent
             HStack(spacing: 9) {
                 Capsule().fill(color).frame(width: 3)
@@ -82,7 +78,7 @@ struct AgendaView: View {
 
     // days 为 nil 表示仍在读取。
     private func section<Item: Identifiable>(
-        _ type: EKEntityType, _ label: String, _ range: Binding<AgendaRange>, _ options: [AgendaRange],
+        _ type: AgendaPermissions.Access, _ label: String, _ range: Binding<AgendaRange>, _ options: [AgendaRange],
         _ days: [AgendaRange.Day<Item>]?, @ViewBuilder row: @escaping (Item, Date?) -> some View
     ) -> some View {
         let segments = OptionSegments(label, selection: range, options: options.map { ($0, $0.title) }).fixedSize().controlSize(.small)
@@ -99,7 +95,7 @@ struct AgendaView: View {
                     } else { rows }
                 }
             } else {
-                Text(days == nil ? (error == nil ? "正在读取…" : "无法读取") : range.wrappedValue.period + "没有" + name(type)).foregroundStyle(.secondary)
+                Text(days == nil ? (agenda.error == nil ? "正在读取…" : "无法读取") : range.wrappedValue.period + "没有" + name(type)).foregroundStyle(.secondary)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -121,67 +117,26 @@ struct AgendaView: View {
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
     }
 
-    private func name(_ type: EKEntityType) -> String { type == .event ? "日程" : "提醒事项" }
+    private func name(_ type: AgendaPermissions.Access) -> String { type.isCalendar ? "日程" : type.name }
 
-    private func title(_ type: EKEntityType) -> some View {
-        Label(name(type), systemImage: type == .event ? "calendar" : "checklist").interfaceFont(.headline).lineLimit(1)
+    private func title(_ type: AgendaPermissions.Access) -> some View {
+        Label(name(type), systemImage: type.isCalendar ? "calendar" : "checklist").interfaceFont(.headline).lineLimit(1)
     }
 
-    private func access(_ type: EKEntityType, _ status: EKAuthorizationStatus) -> some View {
-        let name = type == .event ? "日历" : "提醒事项"
-        return HStack {
+    private func access(_ type: AgendaPermissions.Access) -> some View {
+        HStack {
             title(type)
             Spacer()
-            if status == .notDetermined || status == .writeOnly {
+            if type.canRequest {
                 Button("允许访问") {
-                    Task {
-                        do {
-                            if type == .event { _ = try await store.requestFullAccessToEvents() }
-                            else { _ = try await store.requestFullAccessToReminders() }
-                        } catch { self.error = error.localizedDescription }
-                        refresh()
-                    }
-                }.pointerStyle(.link).accessibilityLabel("允许访问" + name)
+                    Task { await agenda.requestAccess(type) }
+                }.pointerStyle(.link).accessibilityLabel("允许访问" + type.name)
             } else { Text("未授权").foregroundStyle(.secondary) }
-            let pane = type == .event ? "Calendars" : "Reminders"
-            Link(destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)")!) {
+            Link(destination: type.settingsURL) {
                 Image(systemName: "gearshape")
-            }.pointerStyle(.link).accessibilityLabel("系统设置 · " + name).help("在系统设置中管理" + name + "权限")
+            }.pointerStyle(.link).accessibilityLabel("系统设置 · " + type.name).help("在系统设置中管理" + type.name + "权限")
         }
         .buttonStyle(.quiet)
-        .help(type == .event ? "允许访问日历后显示近期日程" : "允许访问提醒事项后可查看并完成到期的待办")
-    }
-
-    private func cancelRequest() {
-        if let request { store.cancelFetchRequest(request) }
-        request = nil
-    }
-
-    private func refresh() {
-        cancelRequest()
-        let current = Agenda(store: store, at: now)
-        agenda = current
-        guard current.reminderAccess == .fullAccess else { reminders = nil; return }
-        request = current.fetchReminders { result in
-            // EventKit 的回调可能在取消前已经进入主队列。
-            guard agenda === current, request != nil else { return }
-            request = nil
-            do { reminders = try result.get() }
-            catch { self.error = error.localizedDescription }
-        }
-    }
-
-    private func finish(_ item: Agenda.Reminder) {
-        guard let reminder = store.calendarItem(withIdentifier: item.id) as? EKReminder,
-              !reminder.isCompleted else { refresh(); return }
-        reminder.isCompleted = true
-        do {
-            try store.save(reminder, commit: true)
-            error = nil
-            refresh()
-        } catch {
-            reminder.isCompleted = false
-            self.error = error.localizedDescription
-        }
+        .help(type.isCalendar ? "允许访问日历后显示近期日程" : "允许访问提醒事项后可查看并完成到期的待办")
     }
 }

@@ -32,7 +32,15 @@ case $command in
             esac
         done
         check_imports App/Sources/FacetCLI 6 Foundation FacetCore ArgumentParser MCP
-        check_imports App/Sources/FacetApp 6 Foundation Observation SwiftUI AppKit PDFKit CoreServices EventKit ServiceManagement FacetCore FloCore FloKit
+        app_imports=(Foundation Observation SwiftUI AppKit PDFKit FacetCore FloCore FloKit)
+        for unit in App/Sources/FacetApp/**/*.swift; do
+            case "$unit" in
+                App/Sources/FacetApp/Agenda.swift) check_imports "$unit" 6 Foundation Observation Combine EventKit ;;
+                App/Sources/FacetApp/WorkspaceWatcher.swift) check_imports "$unit" 6 Foundation FacetCore CoreServices ;;
+                App/Sources/FacetApp/FacetApp.swift) check_imports "$unit" 6 "${app_imports[@]}" ServiceManagement ;;
+                *) check_imports "$unit" 6 "${app_imports[@]}" ;;
+            esac
+        done
         check_imports App/Vendor/flo-state/Sources/FloCore 5 Foundation JavaScriptCore
         check_imports App/Vendor/flo-state/Sources/FloKit 5 Foundation AppKit Quartz PDFKit WebKit ImageIO UniformTypeIdentifiers CoreText FloCore
         check_imports App/Tests/FacetCoreTests 6 Foundation Testing os FacetCore FloCore FSRS

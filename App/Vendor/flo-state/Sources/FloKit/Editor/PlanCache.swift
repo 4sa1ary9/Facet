@@ -189,7 +189,6 @@ final class PlanCache {
     // MARK: verification (FLO_VERIFY_PLAN=1): incremental == full
 
     static let verify = ProcessInfo.processInfo.environment["FLO_VERIFY_PLAN"] != nil
-    static var mismatches = 0
 
     static func check(_ p: RenderPlan, against f: RenderPlan, state: EditorState, regions: [(Int, Int)]) {
         var problems: [String] = []
@@ -210,7 +209,6 @@ final class PlanCache {
         if wa != wb { problems.append("widgets differ: +\(wa.subtracting(wb).prefix(2)) -\(wb.subtracting(wa).prefix(2))") }
         if p.lineNumbersWithRevealedHash != f.lineNumbersWithRevealedHash { problems.append("hash lines differ") }
         if !problems.isEmpty {
-            mismatches += 1
             print("PLAN MISMATCH regions=\(regions) sel=\(state.selection.main.head): " + problems.joined(separator: "; "))
         }
     }

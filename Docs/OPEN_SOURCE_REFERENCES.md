@@ -35,6 +35,7 @@
 
 FloKit 源码固定在 [Altimor/flo-state 5e36d503395c4e58b3ebe4d3d9e740d45fa4b4b0](https://github.com/Altimor/flo-state/tree/5e36d503395c4e58b3ebe4d3d9e740d45fa4b4b0)。`App/Vendor/flo-state/` 仅保留 LICENSE、Sources/FloCore 和 Sources/FloKit。沿用上游 Swift 5 语言模式和 FloCore 的 Resources 复制规则，打包带上 `Facet_FloCore.bundle`。不包含 FloStateNative、Sparkle 和上游测试。以下列出主要本地补丁，完整历史见 `git log -- App/Vendor`。
 
+- Facet 只用上游编辑器。不要随版本更新重新引入独立应用的工作区启动和树、标签与会话、文件索引与内容检索、文件监听、保存与调度、文本合并，以及上游专用的按键回放和离屏快照工具。保留渲染、链接、粘贴与主题实际引用的 `FloCore/App` 源码。笔记链接解析归 FacetCore，LinkPaths 只处理编辑器的 Markdown 目标和图片路径。两个目标都没有作为独立库产品对外发布。
 - FloCore 的 `App/Localization.swift` 指定简体中文包，FloKit 编辑菜单沿用这套翻译，其中「拷贝」统一为「复制」。
 - FloCore 的 `Render/RenderPlanner.swift` 让 `Mode` 带字符串原始值，用于保存默认文档模式。
 - `Render/RenderPlanner.swift` 在代码块首行只显示语言名，末行和没有语言的首行收成留白。光标进入代码块时仍显示完整标记。

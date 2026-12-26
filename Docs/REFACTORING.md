@@ -23,6 +23,7 @@
 |---|---|
 | 基线 | 33 个 Core、39 个 App、2 个 CLI、79 个 Vendor Swift 文件，18 个 Swift 测试源文件。Swift 6.4.2、26.5 SDK、`Scripts/swiftpm.sh test --force-resolved-versions` 通过 Core 153、CLI 2、App 42。原有告警包括 CLT 链接搜索路径和 PDF 后台绘制测试跨隔离域传值。 |
 | 依赖边界 | 补齐 App 测试对 FloKit 的直接依赖，复用编译器检查三组测试目标和 Core 解析、锁的导入范围。197 项通过，另实测普通 Core 文件的 `private import Yams` 和 Core 测试的 `@testable import FacetApp` 会被拒。复审后区分划线、调研、窗口归属与按范围输出。 |
+| 编辑器依赖 | 按编译目标和真实调用移除 12 个上游独立应用与调试文件。复审后再移除仅绑定 FileIndex 的链接入口和只写计数，保留图片定位、增量计划校验和资源。197 项通过。 |
 
 ## 历史重复实现与规范偏离
 

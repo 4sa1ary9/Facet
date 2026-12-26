@@ -103,7 +103,7 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 | 日志与提示 | 追加日志用于重建学习与决策状态，processing.json 记录投递进度。App 把文件错误、投递提示和对话消息分别交给相应视图。预设和 Clewline 队列名解析失败后可修正原文件再加载。 |
 | 桌面与构建 | ServiceManagement 管登录项，EventKit 管系统授权。打包脚本读取 `FACET_SIGN_IDENTITY`，`--install` 在临时目录签名验证，退出运行中的实例，替换 /Applications/Facet.app 并核验 facet:// 处理路径，失败回滚，依赖及编译语言版本见 Package.swift，SDK、测试宏和导入限制由 Scripts/swiftpm.sh 管理。 |
 
-并行改动时，先按业务表选择规则所在的文件和测试。窗口和面板的展示通常只需修改 App。业务规则先在 Core 固定行为，再接通实际调用方。改变序列化字段或范围时同时核对旧文件、CLI 与 MCP 的消费路径。FloCore 与 FloKit 只承担编辑器功能，Vendor 内的独立工作区、索引和会话代码不接入 Facet 的数据流。
+并行改动时，先按业务表选择规则所在的文件和测试。窗口和面板的展示通常只需修改 App。业务规则先在 Core 固定行为，再接通实际调用方。改变序列化字段或范围时同时核对旧文件、CLI 与 MCP 的消费路径。FloCore 与 FloKit 只承担编辑器功能。更新 Vendor 时按[保留范围](OPEN_SOURCE_REFERENCES.md#2-依赖与选型)核对调用方，工作区、保存、监听和会话沿用 Facet 的实现。
 
 ## 状态所有权
 
@@ -113,6 +113,9 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 | records 原文件 | Clewline 创建与投递。用户在 Facet 改正文，Facet 写处理字段，仅整理为笔记时改投 | `.facet/processing.json` 按路径、槽和时间识别同次投递。已有产出只补回写。锁内重试先删除同次旧进度再恢复待处理。整理为笔记先改投再勾清单。两者只处理目标记录。 |
 | `.facet/log` 各设备追加日志 | 决策、阅读、评分、划线、暂存、建议、移动共用 `Workspace.appendLog` | WorkspaceLog 按需重放，Learning 持有本次阅读计划。设备快照可重建，手写计划独立保留。 |
 | `.facet/tracks.json` | TodayModel 按 ID 读改写，Workspace 原子保存 | Learning 每次刷新读取主线，调研队列与额外推荐标记只保留在内存。 |
+| `.facet/focus.json` | BrowserModel 切换置顶，MovePlan 核对旧集合后更新路径，均用 Workspace.saveFocus | BrowserModel 刷新后读取置顶集合 |
+| `.facet/reading.md` | Workspace.addReading 追加，finishReading 勾选，持有同一文件锁 | 收件箱只读未勾选的原记录链接。整理为笔记先改投再勾选 |
+| `.facet/memory/` | 记忆投递时 Agent 只读提炼，RecordDelivery 中的 Workspace.memory 新建草稿 | 文件名冲突时另取序号，原记录保留产出链接 |
 | 预设与建议 | 用户编辑 `.facet/presets`，应用补缺失文件并处理已退役的待办预设 | TodayModel 持有交互请求、待确认建议与会话。选文校验后直接保存候选，加入今日待办、保存自测题各有独立的用户操作。 |
 | 本机偏好和系统数据 | UserDefaults 记录外观、排版、划线样式与颜色、最近阅读、所选来源、自定义接口地址 `apiBaseURL`、各后端的模型与思考强度、模型列表与更新时间、会话 ID 和分钟预算。系统管理授权和日历 | 模型表单出现和切换来源时按小时刷新。保存 API 后立即验证并读取模型，忽略旧请求的结果。地址变更或认证失败时清空列表，断网保留缓存。API 自由对话存于 Application Support/Facet/sessions，保存时清理超过 30 天未更新的会话。主题跟随 AppKit 外观。无日历权限时仍能浏览知识库。 |
 | 可丢弃缓存 | GRDB WAL 按真实库根和相对路径索引 | 修改时间、大小和数据库行号决定复用。MCP Session 串行刷新固定范围，App 重新发现库。数据库不回写笔记。 |

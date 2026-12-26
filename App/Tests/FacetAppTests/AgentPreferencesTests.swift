@@ -5,21 +5,16 @@ import Testing
 
 @MainActor
 struct AgentPreferencesTests {
+    private let fm = FileManager.default
+    private let app: AppTestWorkspace
+
+    init() throws { app = try AppTestWorkspace() }
+
     @Test func keysPreferencesAndSession() throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let fm = FileManager.default
-        let folder = fm.temporaryDirectory.appendingPathComponent(name)
-        let root = folder.appendingPathComponent("Knowledge")
-        let keys = folder.appendingPathComponent("Facet/api-keys.json")
-        try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: folder)
-        }
-        defaults.set("codex", forKey: "agent")
-        defaults.set(["codex": "local"], forKey: "agentModels")
-        let model = TodayModel(root: root, defaults: defaults, keysURL: keys)
+        try fm.createDirectory(at: app.root, withIntermediateDirectories: true)
+        app.defaults.set("codex", forKey: "agent")
+        app.defaults.set(["codex": "local"], forKey: "agentModels")
+        let model = app.today()
         model.loadPresets()
         #expect(model.agents.choice(model.preset).model == "local")
         model.agents.preferences.useAPI = true
@@ -29,13 +24,13 @@ struct AgentPreferencesTests {
         model.agents.preferences.efforts["deepseek"] = "high"
         for key in ["first-test-key", "second-test-key"] {
             model.agents.saveAPI(.init(.deepseek, key: key))
-            let attributes = try fm.attributesOfItem(atPath: keys.path)
+            let attributes = try fm.attributesOfItem(atPath: app.keys.path)
             #expect(attributes[.posixPermissions] as? Int == 0o600)
             #expect(model.agents.choice(model.preset).key == key)
-            #expect(!String(describing: defaults.persistentDomain(forName: name)).contains(key))
+            #expect(!String(describing: app.defaults.persistentDomain(forName: app.name)).contains(key))
         }
         #expect(model.session == "same")
-        let reopened = TodayModel(root: root, defaults: defaults, keysURL: keys)
+        let reopened = app.today()
         let choice = reopened.agents.choice(model.preset)
         #expect(choice.agent == .deepseek && choice.model == "api-model")
         #expect(choice.key == "second-test-key" && choice.effort == "high")
@@ -51,17 +46,9 @@ struct AgentPreferencesTests {
     }
 
     @Test func addAndRemoveAPIs() throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        let keys = folder.appendingPathComponent("keys.json")
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? FileManager.default.removeItem(at: folder)
-        }
-        let model = TodayModel(root: folder, defaults: defaults, keysURL: keys)
+        let model = app.today()
         func stored() throws -> [String: String] {
-            try JSONDecoder().decode([String: String].self, from: Data(contentsOf: keys))
+            try JSONDecoder().decode([String: String].self, from: Data(contentsOf: app.keys))
         }
 
         model.agents.saveAPI(.init(.openai, key: "first"))
@@ -70,13 +57,13 @@ struct AgentPreferencesTests {
         let address = "http://localhost:8000/v1"
         model.agents.saveAPI(.init(.custom, key: " third ", baseURL: address + "/"))
         #expect(model.connected(.custom))
-        #expect(defaults.string(forKey: "apiBaseURL") == address)
+        #expect(app.defaults.string(forKey: "apiBaseURL") == address)
         #expect(try stored()["custom"] == "third")
         #expect(model.agents.preferences.source == .openai)
 
         model.agents.removeAPI(.custom)
         #expect(!model.connected(.custom) && model.agents.connection(for: .custom).key.isEmpty)
-        #expect(model.agents.apiBaseURL.isEmpty && defaults.string(forKey: "apiBaseURL") == "")
+        #expect(model.agents.apiBaseURL.isEmpty && app.defaults.string(forKey: "apiBaseURL") == "")
         #expect(try stored() == ["openai": "first", "deepseek": "second"])
         #expect(model.agents.preferences.source == .openai)
 
@@ -93,33 +80,23 @@ struct AgentPreferencesTests {
     }
 
     @Test func failedKeyAccessDoesNotReplaceOtherProviders() throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let fm = FileManager.default
-        let folder = fm.temporaryDirectory.appendingPathComponent(name)
-        let keys = folder.appendingPathComponent("keys.json")
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: folder)
-        }
-        let model = TodayModel(root: folder, defaults: defaults, keysURL: keys)
+        let model = app.today()
         let saved = model.agents.saveAPI(.init(.openai, key: "first"))
         try #require(saved)
         model.agents.preferences.source = .openai
-        try fm.removeItem(at: keys)
-        try fm.createDirectory(at: keys, withIntermediateDirectories: false)
+        try fm.removeItem(at: app.keys)
+        try fm.createDirectory(at: app.keys, withIntermediateDirectories: false)
         model.agents.removeAPI(.openai)
         #expect(model.agents.keyError != nil && model.agents.preferences.source == .openai)
         #expect(model.agents.connection(for: .openai).key == "first")
-        try fm.removeItem(at: keys)
+        try fm.removeItem(at: app.keys)
         let invalid = Data(#"{"openai":"unreadable""#.utf8)
-        try invalid.write(to: keys)
-        let reopened = TodayModel(root: folder, defaults: defaults, keysURL: keys)
+        try invalid.write(to: app.keys)
+        let reopened = app.today()
         #expect(reopened.agents.keyError != nil)
         let overwritten = reopened.agents.saveAPI(.init(.deepseek, key: "other"))
         #expect(!overwritten)
-        #expect(try Data(contentsOf: keys) == invalid)
+        #expect(try Data(contentsOf: app.keys) == invalid)
     }
 
     @Test func sourceKeepsOneSelection() {
@@ -134,20 +111,12 @@ struct AgentPreferencesTests {
     }
 
     @Test func keyChangeExpiresAnUnopenedCatalogAndOfflineKeepsLastSuccess() async throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        let keys = folder.appendingPathComponent("keys.json")
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? FileManager.default.removeItem(at: folder)
-        }
-        let first = TodayModel(root: folder, defaults: defaults, keysURL: keys)
+        let first = app.today()
         first.agents.saveAPI(.init(.openai, key: "first"))
         await first.refreshModels(.openai) { _ in [.init(id: "one", name: "One", efforts: [])] }
-        let editor = TodayModel(root: folder, defaults: defaults, keysURL: keys)
+        let editor = app.today()
         editor.agents.saveAPI(.init(.openai, key: "second"))
-        let next = TodayModel(root: folder, defaults: defaults, keysURL: keys)
+        let next = app.today()
         await next.refreshModels(.openai) { selection in
             #expect(selection.key == "second")
             throw URLError(.notConnectedToInternet)
@@ -160,18 +129,11 @@ struct AgentPreferencesTests {
         await next.refreshModels(.openai) { _ in Issue.record("同一小时重复加载"); return [] }
         await next.refreshModels(.openai, force: true) { _ in throw FacetError("认证失败") }
         #expect(next.catalogs[.openai].options == nil && next.catalogs[.openai].error == "认证失败")
-        #expect(defaults.data(forKey: "availableModels.openai") == nil)
+        #expect(app.defaults.data(forKey: "availableModels.openai") == nil)
     }
 
     @Test func newEndpointAndLateCatalog() async throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? FileManager.default.removeItem(at: folder)
-        }
-        let model = TodayModel(root: folder, defaults: defaults, keysURL: folder.appendingPathComponent("keys.json"))
+        let model = app.today()
         model.agents.preferences.useAPI = true
         model.agents.preferences.provider = .custom
         let address = "http://localhost:8000/v1"
@@ -196,13 +158,13 @@ struct AgentPreferencesTests {
         model.newChat(resuming: "saved")
         model.agents.saveAPI(.init(.custom, key: "new-fixture", baseURL: "http://localhost:9000/v1"))
         #expect(model.session == nil && model.catalogs[.custom].options == nil)
-        #expect(defaults.string(forKey: "apiBaseURL") == "http://localhost:9000/v1")
+        #expect(app.defaults.string(forKey: "apiBaseURL") == "http://localhost:9000/v1")
         await model.refreshModels(.custom) { _ in
             await MainActor.run { model.agents.removeAPI(.custom) }
             return [.init(id: "late", name: "Late", efforts: [])]
         }
         await model.refreshModels(.custom) { _ in Issue.record("移除后的来源不能重新发起请求"); return [] }
         #expect(model.catalogs[.custom].options == nil && !model.catalogs[.custom].loading)
-        #expect(defaults.data(forKey: "availableModels.custom") == nil)
+        #expect(app.defaults.data(forKey: "availableModels.custom") == nil)
     }
 }

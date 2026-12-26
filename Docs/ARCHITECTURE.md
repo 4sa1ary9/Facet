@@ -25,7 +25,7 @@ flowchart LR
     cliTests[FacetCLITests] --> cli & transport
 ```
 
-自有源码在 `App/Sources`。公开的检索接口属于 `Index`，同包的界面和命令用 `package` 接口，文件格式、数据库行、进程细节留在模块内。两个可执行程序互不调用。FacetCoreTests 可直接使用 FloCore 检查编辑行为，用 FSRS 检查排期。FacetCLITests 导入 FacetCLI、MCP 和 ArgumentParser，覆盖范围与传输协议。FacetAppTests 直接使用 FloKit 验证编辑器，用临时工作区和独立偏好域验证会话状态与真实的 FSEvents 通知。
+自有源码在 `App/Sources`。公开的检索接口属于 `Index`，同包的界面和命令用 `package` 接口，文件格式、数据库行、进程细节留在模块内。两个可执行程序互不调用。FacetCoreTests 可直接使用 FloCore 检查编辑行为，用 FSRS 检查排期。FacetCLITests 导入 FacetCLI、MCP 和 ArgumentParser，覆盖范围与传输协议。FacetAppTests 直接使用 FloKit 验证编辑器。`AppTestWorkspace` 为每个测试分别创建偏好域、临时知识库位置、库外索引、Key 和 Clewline 队列配置路径。同一用例重开窗口复用这些路径，保留真实的 FSEvents 通知。
 
 ## 业务之间怎样交接
 

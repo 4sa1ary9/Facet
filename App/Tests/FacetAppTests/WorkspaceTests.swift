@@ -8,21 +8,17 @@ import Testing
 
 @MainActor
 struct WorkspaceTests {
+    private let fm = FileManager.default
+    private let app: AppTestWorkspace
+
+    init() throws { app = try AppTestWorkspace() }
+
     @Test func clewlineLinks() async throws {
-        let fm = FileManager.default
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
-        let root = base.appendingPathComponent("Knowledge")
-        try fm.createDirectory(at: root.appendingPathComponent("cv"), withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
-        let note = root.appendingPathComponent("cv/中文 笔记.md")
+        try fm.createDirectory(at: app.root.appendingPathComponent("cv"), withIntermediateDirectories: true)
+        let note = app.root.appendingPathComponent("cv/中文 笔记.md")
         try Data("正文".utf8).write(to: note)
-        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"), slotsURL: base.appendingPathComponent("slots.json"))
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        let model = app.today()
+        let browser = app.browser()
         var shown = 0
         model.openNote = browser.openNote
         var notices = [String]()
@@ -51,21 +47,12 @@ struct WorkspaceTests {
     }
 
     @Test(.timeLimit(.minutes(1))) func independentDeliveriesAndTimer() async throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let fm = FileManager.default
-        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
-        let root = base.appendingPathComponent("Knowledge")
-        let records = root.appendingPathComponent("records/2026/12")
+        let records = app.root.appendingPathComponent("records/2026/12")
         try fm.createDirectory(at: records, withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
-        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"), slotsURL: base.appendingPathComponent("slots.json"))
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        let model = app.today()
+        let browser = app.browser()
         model.loadPresets()
-        let fake = root.appendingPathComponent("fake-agent")
+        let fake = app.root.appendingPathComponent("fake-agent")
         let script = #"""
         #!/bin/sh
         cat >/dev/null
@@ -73,7 +60,7 @@ struct WorkspaceTests {
         """#
         try Data(script.utf8).write(to: fake)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
-        try Data(#"{"slots":{"book":"later","later":"memory"}}"#.utf8).write(to: root.appendingPathComponent(".facet/workspace.json"))
+        try Data(#"{"slots":{"book":"later","later":"memory"}}"#.utf8).write(to: app.root.appendingPathComponent(".facet/workspace.json"))
         func write(_ slot: String) throws {
             try Data("---\nslot: \(slot)\nprocess_at: 2001-01-01T08:00:00Z\n---\n记录".utf8)
                 .write(to: records.appendingPathComponent(slot + ".md"))
@@ -112,25 +99,16 @@ struct WorkspaceTests {
     }
 
     @Test func recordBodyAndRetrySave() async throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let fm = FileManager.default
-        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
-        let root = base.appendingPathComponent("Knowledge")
         let path = "records/2026/12/20261201-090000-test.md"
-        let file = root.appendingPathComponent(path)
+        let file = app.root.appendingPathComponent(path)
         let attachment = file.deletingPathExtension().appendingPathComponent("附件.md")
         try fm.createDirectory(at: attachment.deletingLastPathComponent(), withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
         let header = "---\r\ntitle: é\r\nslot: later\r\nprocess_at: 2001-01-01T08:00:00Z\r\nprocessed_at: 2001-01-01T09:00:00Z\r\nerror: 失败\r\n---\r\n"
         let original = Data((header + "正文").utf8)
         try original.write(to: file)
         try original.write(to: attachment)
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
-        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"), slotsURL: base.appendingPathComponent("slots.json"))
+        let browser = app.browser()
+        let model = app.today()
         browser.autosave = false
         browser.openNote(attachment)
         #expect(!browser.editable)
@@ -169,24 +147,15 @@ struct WorkspaceTests {
     }
 
     @Test func highlightReviewUsesLoggedContextAndRestoresPauseAndScore() async throws {
-        let fm = FileManager.default
-        let name = UUID().uuidString
-        let base = fm.temporaryDirectory.appendingPathComponent(name)
-        let root = base.appendingPathComponent("Knowledge")
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
-        try fm.createDirectory(at: root.appendingPathComponent("cv/wiki"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: app.root.appendingPathComponent("cv/wiki"), withIntermediateDirectories: true)
         let path = "cv/wiki/笔记.md"
-        let file = root.appendingPathComponent(path)
+        let file = app.root.appendingPathComponent(path)
         let source = "| 甲 | 乙 |\n**重点** [论文](url) $x+y$\n答案\n[[目标|别名]] 的内容\n```swift\nlet value = 0"
         try Data(source.utf8).write(to: file)
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        let browser = app.browser()
         browser.refresh()
         while browser.refreshing { await Task.yield() }
-        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
+        let model = app.today()
         let study = try Learning(#require(browser.index))
         let yesterday = try #require(Calendar.current.date(byAdding: .day, value: -1, to: Date.now))
         try study.highlight(path, selection: (source as NSString).range(of: "答案"), ranges: [:], at: yesterday) {
@@ -234,17 +203,8 @@ struct WorkspaceTests {
     }
 
     @Test func loggedHighlightTagsMatchLibrariesDeclaringThem() async throws {
-        let fm = FileManager.default
-        let name = UUID().uuidString
-        let base = fm.temporaryDirectory.appendingPathComponent(name)
-        let root = base.appendingPathComponent("Knowledge")
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
         func write(_ path: String, _ text: String) throws {
-            let file = root.appendingPathComponent(path)
+            let file = app.root.appendingPathComponent(path)
             try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(text.utf8).write(to: file)
         }
@@ -262,7 +222,7 @@ struct WorkspaceTests {
             if let tag = mark.1 { log += #"{"type":"mark.edit","at":1797900001000,"id":"\#(id)","tag":"\#(tag)"}"# + "\n" }
         }
         try write(".facet/log/2026-12/旧设备.jsonl", log)
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        let browser = app.browser()
         browser.refresh()
         while browser.refreshing { await Task.yield() }
         let study = try Learning(#require(browser.index))
@@ -274,21 +234,12 @@ struct WorkspaceTests {
 
     @Test func pdfHighlightRangesAndText() async throws {
         #expect(Highlight.pdfText("  A multi-\nline   example\n中文换\n行") == "A multiline example 中文换行")
-        let fm = FileManager.default
-        let name = UUID().uuidString
-        let base = fm.temporaryDirectory.appendingPathComponent(name)
-        let root = base.appendingPathComponent("Knowledge")
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
-        try fm.createDirectory(at: root.appendingPathComponent("cv/raw"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: app.root.appendingPathComponent("cv/raw"), withIntermediateDirectories: true)
         let path = "cv/raw/原文.pdf"
-        let file = root.appendingPathComponent(path)
+        let file = app.root.appendingPathComponent(path)
         let papers = ["cv/notes/分割/甲/note.md", "cv/notes/分割/乙/note.md"]
         for paper in papers {
-            let note = root.appendingPathComponent(paper)
+            let note = app.root.appendingPathComponent(paper)
             try fm.createDirectory(at: note.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data("# 论文\n![[@cv/raw/原文.pdf]]\n".utf8).write(to: note)
         }
@@ -305,10 +256,10 @@ struct WorkspaceTests {
         }
         context.closePDF()
         let data = try Data(contentsOf: file)
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        let browser = app.browser()
         browser.refresh()
         while browser.refreshing { await Task.yield() }
-        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
+        let model = app.today()
         model.refreshStudy(browser)
         try #require(browser.open(path, paperSource: papers[0]))
         let tab = browser.active
@@ -369,18 +320,9 @@ struct WorkspaceTests {
     }
 
     @Test func highlightsExpandInlineSyntaxAndFollowSavedEdits() async throws {
-        let fm = FileManager.default
-        let name = UUID().uuidString
-        let base = fm.temporaryDirectory.appendingPathComponent(name)
-        let root = base.appendingPathComponent("Knowledge")
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
-        try fm.createDirectory(at: root.appendingPathComponent("cv/wiki"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: app.root.appendingPathComponent("cv/wiki"), withIntermediateDirectories: true)
         let path = "cv/wiki/笔记.md"
-        let file = root.appendingPathComponent(path)
+        let file = app.root.appendingPathComponent(path)
         let source = """
         # 标题
 
@@ -400,10 +342,10 @@ struct WorkspaceTests {
         ![图片](image.png)
         """
         try Data(source.utf8).write(to: file)
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        let browser = app.browser()
         browser.refresh()
         while browser.refreshing { await Task.yield() }
-        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
+        let model = app.today()
         model.refreshStudy(browser)
         try #require(browser.open(path))
         let tab = browser.active
@@ -652,11 +594,8 @@ struct WorkspaceTests {
     }
 
     @Test func switchingFontsRestylesMarkdownWithoutEditingIt() throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        defaults.set(true, forKey: "songti")
-        var style = ReadingStyle.saved(from: defaults)
+        app.defaults.set(true, forKey: "songti")
+        var style = ReadingStyle.saved(from: app.defaults)
         #expect(style.family == "Songti SC")
 
         let editor = WorkspaceDocument().editor
@@ -678,13 +617,13 @@ struct WorkspaceTests {
         #expect(family("code") == "Monaco")
         #expect(family("Body") == "Georgia")
         #expect(editor.text == text)
-        ReadingStyle().save(to: defaults)
-        #expect(ReadingStyle.saved(from: defaults) == ReadingStyle())
+        ReadingStyle().save(to: app.defaults)
+        #expect(ReadingStyle.saved(from: app.defaults) == ReadingStyle())
     }
 
     @Test func slotNamesAreOptionalAndDoNotHideQueueErrors() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = app.slots
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var hints = ["已有投递提示"]
         #expect(TodayModel.slotNames(from: url, hints: &hints).isEmpty)
         #expect(hints == ["已有投递提示"])
@@ -701,14 +640,10 @@ struct WorkspaceTests {
     }
 
     @Test(.timeLimit(.minutes(1))) func watchesNewExternalLibrary() async throws {
-        let fm = FileManager.default
-        let parent = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let root = parent.appendingPathComponent("Knowledge")
-        let external = parent.appendingPathComponent("Books")
-        try fm.createDirectory(at: root.appendingPathComponent(".facet"), withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: parent) }
+        let external = app.base.appendingPathComponent("Books")
+        try fm.createDirectory(at: app.root.appendingPathComponent(".facet"), withIntermediateDirectories: true)
         try fm.createDirectory(at: external, withIntermediateDirectories: true)
-        let workspace = try Workspace(root)
+        let workspace = try Workspace(app.root)
         let scope = Workspace.WatchScope(root: workspace.root, libraries: workspace.libraries)
         #expect(scope.includesRecords(workspace.root.path + "/records/2026/12/记录.md"))
         #expect(!scope.includesRecords(workspace.root.path + "/records-old/记录.md"))
@@ -720,12 +655,12 @@ struct WorkspaceTests {
         defer { withExtendedLifetime(watcher) {} }
         try watcher.watch(workspace.libraries)
         var changes = events.stream.makeAsyncIterator()
-        let config = root.appendingPathComponent(".facet/workspace.json")
+        let config = app.root.appendingPathComponent(".facet/workspace.json")
         try Data(#"{"libraries":[{"path":"../Books"}]}"#.utf8).write(to: config)
         let configuration = await changes.next()
         #expect(configuration == true)
 
-        try watcher.watch(Workspace(root).libraries)
+        try watcher.watch(Workspace(app.root).libraries)
         let file = external.appendingPathComponent("笔记.md")
         try Data("正文".utf8).write(to: file)
         let note = await changes.next()
@@ -737,30 +672,21 @@ struct WorkspaceTests {
         let removed = await changes.next()
         #expect(removed == false)
         var study = studyEvents.stream.makeAsyncIterator()
-        try Data("[]".utf8).write(to: root.appendingPathComponent(".facet/focus.json"))
+        try Data("[]".utf8).write(to: app.root.appendingPathComponent(".facet/focus.json"))
         #expect(await study.next() == true)
     }
 
     @Test func focusedReviewKeepsItsQueueAndRestoresRevealedScoreOnUndo() async throws {
-        let fm = FileManager.default
-        let name = UUID().uuidString
-        let base = fm.temporaryDirectory.appendingPathComponent(name)
-        let root = base.appendingPathComponent("Knowledge")
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
-        try fm.createDirectory(at: root.appendingPathComponent("a/wiki"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: app.root.appendingPathComponent("a/wiki"), withIntermediateDirectories: true)
         let paths = ["a/wiki/甲.md", "a/wiki/乙.md", "a/wiki/丙.md", "a/wiki/丁.md"]
         for path in paths {
-            try Data("# \(path)\n\n答案".utf8).write(to: root.appendingPathComponent(path))
+            try Data("# \(path)\n\n答案".utf8).write(to: app.root.appendingPathComponent(path))
         }
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        let browser = app.browser()
         browser.refresh()
         while browser.refreshing { await Task.yield() }
         let index = try #require(browser.index)
-        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
+        let model = app.today()
         func press(_ key: String, code: UInt16 = 0, flags: NSEvent.ModifierFlags = []) throws {
             let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
                 timestamp: 0, windowNumber: 0, context: nil, characters: key, charactersIgnoringModifiers: key,
@@ -824,7 +750,7 @@ struct WorkspaceTests {
         #expect(model.review?.current == nil && model.review?.scores.count == 1)
         try press("z", flags: [.command, .option])
         #expect(model.review?.current?.id == last.id && model.review?.answer != nil)
-        try fm.removeItem(at: root.appendingPathComponent(last.path))
+        try fm.removeItem(at: app.root.appendingPathComponent(last.path))
         model.gradeReview(.easy, browser: browser)
         #expect(model.review?.current == nil && model.review?.scores.isEmpty == true)
         #expect(model.learning?.completed(on: localDay(.now)) == [.point(first.id)])
@@ -837,28 +763,19 @@ struct WorkspaceTests {
     }
 
     @Test func reviewStartsAtTheTopWhileReadingResumes() async throws {
-        let fm = FileManager.default
-        let name = UUID().uuidString
-        let base = fm.temporaryDirectory.appendingPathComponent(name)
-        let root = base.appendingPathComponent("Knowledge")
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
-        try fm.createDirectory(at: root.appendingPathComponent("a/wiki"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: app.root.appendingPathComponent("a/wiki"), withIntermediateDirectories: true)
         let learned = "a/wiki/学过.md", fresh = "a/wiki/没学过.md"
         for path in [learned, fresh] {
-            try Data(("# 标题\n" + String(repeating: "正文\n", count: 90)).utf8).write(to: root.appendingPathComponent(path))
+            try Data(("# 标题\n" + String(repeating: "正文\n", count: 90)).utf8).write(to: app.root.appendingPathComponent(path))
         }
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        let browser = app.browser()
         browser.refresh()
         while browser.refreshing { await Task.yield() }
         let index = try #require(browser.index)
         let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: .now))!
         try Learning(index, at: yesterday).addToToday("a:wiki/学过.md", at: yesterday)
         try Learning(index, at: yesterday).finishDocument(learned, status: .assigned(pointID: "a:wiki/学过.md"), at: yesterday)
-        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
+        let model = app.today()
         model.refreshStudy(browser)
         for (path, returns) in [(learned, true), (fresh, false)] {
             let id = "a:" + path.dropFirst(2)
@@ -881,27 +798,18 @@ struct WorkspaceTests {
     }
 
     @Test func circleCompletionOnlyRecordsTheCurrentPageOrQuestion() async throws {
-        let fm = FileManager.default
-        let name = UUID().uuidString
-        let base = fm.temporaryDirectory.appendingPathComponent(name)
-        let root = base.appendingPathComponent("Knowledge")
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
-        try fm.createDirectory(at: root.appendingPathComponent("a/wiki"), withIntermediateDirectories: true)
-        try Data("# 甲".utf8).write(to: root.appendingPathComponent("a/wiki/甲.md"))
-        try Data("# 乙\n\n还有一道题 ^q-test".utf8).write(to: root.appendingPathComponent("a/wiki/乙.md"))
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        try fm.createDirectory(at: app.root.appendingPathComponent("a/wiki"), withIntermediateDirectories: true)
+        try Data("# 甲".utf8).write(to: app.root.appendingPathComponent("a/wiki/甲.md"))
+        try Data("# 乙\n\n还有一道题 ^q-test".utf8).write(to: app.root.appendingPathComponent("a/wiki/乙.md"))
+        let browser = app.browser()
         browser.refresh()
         while browser.refreshing { await Task.yield() }
-        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
+        let model = app.today()
         let path = "a/wiki/甲.md"
         try model.updateStudy(browser.index) { try $0.offerReading(path) }
         try model.updateStudy(browser.index) { try $0.generate(["a:wiki/甲.md"]) }
         let task = try #require(model.learning?.today.first)
-        let folder = root.appendingPathComponent(".facet/log/" + localDay(.now).prefix(7))
+        let folder = app.root.appendingPathComponent(".facet/log/" + localDay(.now).prefix(7))
         let file = try #require(fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first)
         func events() throws -> [NSDictionary] {
             try Data(contentsOf: file).split(separator: 10).map { line in
@@ -949,34 +857,25 @@ struct WorkspaceTests {
     }
 
     @Test func studyWritesRequireFreshStateAndReflectSavedEventsAfterSnapshotFailure() async throws {
-        let fm = FileManager.default
-        let name = UUID().uuidString
-        let base = fm.temporaryDirectory.appendingPathComponent(name)
-        let root = base.appendingPathComponent("Knowledge")
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
         let path = "llm/notes/阅读.md"
-        let article = root.appendingPathComponent(path)
+        let article = app.root.appendingPathComponent(path)
         try fm.createDirectory(at: article.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("# 阅读".utf8).write(to: article)
-        let index = try FacetCore.Index(workspace: root, databaseURL: base.appendingPathComponent("index.sqlite"))
-        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
+        let index = try FacetCore.Index(workspace: app.root, databaseURL: app.database)
+        let model = app.today()
         #expect(throws: FacetError.self) {
             try model.updateStudy(nil) { _ in Issue.record("索引未就绪时不应写入") }
         }
         try model.updateStudy(index) { try $0.offerReading(path, next: true) }
         let item = try #require(model.plan?.items.first)
-        let broken = root.appendingPathComponent(".facet/log/2026-01/broken.jsonl")
+        let broken = app.root.appendingPathComponent(".facet/log/2026-01/broken.jsonl")
         try fm.createDirectory(at: broken.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(#"{"type":"reading.plan"}"#.utf8).write(to: broken)
         #expect(throws: DecodingError.self) {
             try model.updateStudy(index) { _ in Issue.record("不能用上次缓存的计划写入") }
         }
         try fm.removeItem(at: broken)
-        try Data().write(to: root.appendingPathComponent(".facet/plans"))
+        try Data().write(to: app.root.appendingPathComponent(".facet/plans"))
         #expect(throws: FacetError.self) {
             try model.updateStudy(index, name: "加入今日待办") { study in
                 try study.changeReading(item, to: .today)
@@ -985,13 +884,13 @@ struct WorkspaceTests {
         #expect(model.learning?.reading.map(\.path) == [path])
         #expect(try ReadingPlan(index).items.map(\.action) == [.today])
         #expect(model.lastStudy?.name == "加入今日待办")
-        let plans = root.appendingPathComponent(".facet/plans")
+        let plans = app.root.appendingPathComponent(".facet/plans")
         try fm.removeItem(at: plans)
         try fm.createDirectory(at: plans, withIntermediateDirectories: true)
         let day = localDay(.now)
         let handwritten = plans.appendingPathComponent(day + ".md")
         try Data("手写计划".utf8).write(to: handwritten)
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        let browser = app.browser()
         browser.refresh()
         while browser.refreshing { await Task.yield() }
         model.undoStudy(browser)
@@ -1017,7 +916,7 @@ struct WorkspaceTests {
         #expect(try String(contentsOf: snapshot, encoding: .utf8).contains("- [ ] [[\(path)]]"))
         #expect(try String(contentsOf: handwritten, encoding: .utf8) == "手写计划")
         #expect(try ReadingPlan(index).items.map(\.action) == [.today])
-        #expect(TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json")).lastStudy == nil)
+        #expect(app.today().lastStudy == nil)
     }
 
     @Test func agentComposerLeavesMarkedReturnToInputMethod() throws {
@@ -1041,28 +940,16 @@ struct WorkspaceTests {
     }
 
     @Test func agentReplyPreservesMarkdownAndWorkspaceLinks() async throws {
-        let fm = FileManager.default
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let base = fm.temporaryDirectory.appendingPathComponent(name)
-        let root = base.appendingPathComponent("Knowledge")
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
-        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("FacetCoreTests/Fixtures")
-        try fm.createDirectory(at: base, withIntermediateDirectories: true)
-        try fm.copyItem(at: fixtures, to: root)
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        try app.copyFixtures()
+        let browser = app.browser()
         browser.refresh()
         while browser.refreshing { await Task.yield() }
-        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
+        let model = app.today()
         model.loadPresets()
         model.agents.preferences = AgentPreferences(agent: .claude)
         model.draft = "检查回复排版"
         model.send(try #require(model.preset), browser: browser, input: .draft(context: ""),
-                   executable: root.appendingPathComponent("fake-agent"))
+                   executable: app.root.appendingPathComponent("fake-agent"))
         while model.busy { await Task.yield() }
         let reply = try #require(model.conversation.last)
         #expect(reply.origin == nil && reply.links.first?.path == "llm/wiki/模型 A.md")
@@ -1081,28 +968,16 @@ struct WorkspaceTests {
     }
 
     @Test(.timeLimit(.minutes(1))) func trackResearchAndRecommendation() async throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        let root = base.appendingPathComponent("Knowledge")
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? FileManager.default.removeItem(at: base)
-        }
-        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("FacetCoreTests/Fixtures")
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        try FileManager.default.copyItem(at: fixtures, to: root)
-        let fake = root.appendingPathComponent("fake-agent")
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
-        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
+        try app.copyFixtures()
+        let fake = app.root.appendingPathComponent("fake-agent")
+        let browser = app.browser()
+        let model = app.today()
         model.loadPresets()
         browser.refresh()
         while browser.refreshing { await Task.yield() }
         model.refreshStudy(browser)
-        let workspace = try Workspace(root)
-        let fm = FileManager.default
-        let hold = root.appendingPathComponent("hold-research")
+        let workspace = try Workspace(app.root)
+        let hold = app.root.appendingPathComponent("hold-research")
         try Data().write(to: hold)
         model.selectPreset("track")
         model.draft = "学习模型"
@@ -1110,7 +985,7 @@ struct WorkspaceTests {
         model.send(role, browser: browser, input: .draft(context: ""), executable: fake)
         let id = try #require(try workspace.tracks().first?.id)
         #expect(model.draft.isEmpty && !model.busy)
-        while model.research != nil && !fm.fileExists(atPath: root.appendingPathComponent("research-input").path) {
+        while model.research != nil && !fm.fileExists(atPath: app.root.appendingPathComponent("research-input").path) {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(model.research?.id == id)
@@ -1129,12 +1004,12 @@ struct WorkspaceTests {
         browser.notice?.action?.perform()
         #expect(try workspace.tracks().first?.topics.first?.title == "推理")
 
-        defaults.set(false, forKey: DefaultsKey.dailyRecommendation)
-        let gate = root.appendingPathComponent("hold-selection")
+        app.defaults.set(false, forKey: DefaultsKey.dailyRecommendation)
+        let gate = app.root.appendingPathComponent("hold-selection")
         try Data().write(to: gate)
         model.recommendIfNeeded(browser, executable: fake)
         #expect(model.recommending && !model.recommendAfterResearch)
-        while model.busy && !fm.fileExists(atPath: root.appendingPathComponent("selection-input").path) {
+        while model.busy && !fm.fileExists(atPath: app.root.appendingPathComponent("selection-input").path) {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(model.busy)
@@ -1158,23 +1033,12 @@ struct WorkspaceTests {
     }
 
     @Test func independentActionsDoNotConsumeChatOrPendingSelection() async throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        let root = base.appendingPathComponent("Knowledge")
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? FileManager.default.removeItem(at: base)
-        }
-        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("FacetCoreTests/Fixtures")
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        try FileManager.default.copyItem(at: fixtures, to: root)
-        let fake = root.appendingPathComponent("fake-agent")
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
-        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
+        try app.copyFixtures()
+        let fake = app.root.appendingPathComponent("fake-agent")
+        let browser = app.browser()
+        let model = app.today()
         model.loadPresets()
-        let file = root.appendingPathComponent(".facet/presets/find.md")
+        let file = app.root.appendingPathComponent(".facet/presets/find.md")
         let preset = try String(contentsOf: file, encoding: .utf8).replacing("找文档", with: "测试对话")
             .replacing("quick: false", with: "quick: true")
         try preset.write(to: file, atomically: true, encoding: .utf8)
@@ -1192,16 +1056,16 @@ struct WorkspaceTests {
         browser.refresh()
         while browser.refreshing { await Task.yield() }
         model.refreshStudy(browser)
-        defaults.set(false, forKey: DefaultsKey.dailyRecommendation)
+        app.defaults.set(false, forKey: DefaultsKey.dailyRecommendation)
         model.recommendIfNeeded(browser, executable: fake)
         #expect(!model.busy)
-        defaults.removeObject(forKey: DefaultsKey.dailyRecommendation)
+        app.defaults.removeObject(forKey: DefaultsKey.dailyRecommendation)
         model.recommendIfNeeded(browser, executable: fake)
         #expect(model.recommending)
         model.run?.cancel()
         while model.busy { await Task.yield() }
         #expect(model.candidateNotice?.contains("取消") == true)
-        let reopened = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
+        let reopened = app.today()
         reopened.loadPresets()
         reopened.refreshStudy(browser)
         reopened.recommendIfNeeded(browser, executable: fake)
@@ -1215,7 +1079,7 @@ struct WorkspaceTests {
         model.send(shortcut, browser: browser, executable: fake)
         while model.busy { await Task.yield() }
         #expect(model.quickReply?.prompt == shortcut.name)
-        let calls = try String(contentsOf: root.appendingPathComponent("calls"), encoding: .utf8)
+        let calls = try String(contentsOf: app.root.appendingPathComponent("calls"), encoding: .utf8)
         #expect(!calls.contains("--resume"))
         #expect(model.preset == ask && model.session == "fixture" && model.conversation.count == 1)
         #expect(model.draft == "下一条")
@@ -1251,17 +1115,10 @@ struct WorkspaceTests {
     }
 
     @Test func effectiveModelOwnsTheConversation() throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? FileManager.default.removeItem(at: root)
-        }
-        let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
+        try fm.createDirectory(at: app.root, withIntermediateDirectories: true)
+        let model = app.today()
         model.loadPresets()
-        let file = root.appendingPathComponent(".facet/presets/ask.md")
+        let file = app.root.appendingPathComponent(".facet/presets/ask.md")
         let role = try String(contentsOf: file, encoding: .utf8).replacing("model: \"\"", with: "model: preset-model")
         try role.write(to: file, atomically: true, encoding: .utf8)
         model.loadPresets()
@@ -1272,7 +1129,7 @@ struct WorkspaceTests {
         #expect(model.session == "session")
         model.agents.preferences.models["claude"] = "custom"
         #expect(model.session == nil)
-        let reopened = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
+        let reopened = app.today()
         #expect(reopened.agents.choice(model.preset).model == "custom")
 
         var draft = model.agents.preferences
@@ -1286,25 +1143,16 @@ struct WorkspaceTests {
 
 extension WorkspaceTests {
     @Test func finderImageKeepsItsFormatAndOneWorkingLink() async throws {
-        let fm = FileManager.default
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
-        let root = base.appendingPathComponent("Knowledge")
-        let folder = root.appendingPathComponent("books/wiki")
+        let folder = app.root.appendingPathComponent("books/wiki")
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let pasteboard = NSPasteboard.withUniqueName()
-        defer {
-            pasteboard.releaseGlobally()
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
+        defer { pasteboard.releaseGlobally() }
         let note = folder.appendingPathComponent("笔记.md")
-        let source = base.appendingPathComponent("图[二]%%\n示例.gif")
+        let source = app.base.appendingPathComponent("图[二]%%\n示例.gif")
         let bytes = try #require(Data(base64Encoded: "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="))
         try bytes.write(to: source)
         try Data().write(to: note)
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        let browser = app.browser()
         browser.openNote(note)
         #expect(pasteboard.writeObjects([source as NSURL]))
         browser.editor.features.paste(pasteboard, plain: false)
@@ -1336,23 +1184,14 @@ extension WorkspaceTests {
     }
 
     @Test func imagePasteChecksTheCurrentWorkspaceBeforeInserting() throws {
-        let fm = FileManager.default
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
-        let root = base.appendingPathComponent("Knowledge")
-        let folder = root.appendingPathComponent("books/wiki")
-        let outside = base.appendingPathComponent("outside")
+        let folder = app.root.appendingPathComponent("books/wiki")
+        let outside = app.base.appendingPathComponent("outside")
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
         try fm.createDirectory(at: outside, withIntermediateDirectories: false)
         let note = folder.appendingPathComponent("笔记.md")
         let attachments = folder.appendingPathComponent("attachments")
         try Data().write(to: note)
-        let browser = BrowserModel(root: root, defaults: defaults)
+        let browser = app.browser()
         browser.autosave = false
         browser.openNote(note)
         browser.active.setMode(.source)
@@ -1372,28 +1211,21 @@ extension WorkspaceTests {
         let inserted = "![截图](attachments/\(file))\n"
         #expect(browser.editor.text == inserted && browser.active.modified)
 
-        try Data("facet: 1\nid: renamed\n".utf8).write(to: root.appendingPathComponent("books/facet.yaml"))
+        try Data("facet: 1\nid: renamed\n".utf8).write(to: app.root.appendingPathComponent("books/facet.yaml"))
         browser.editor.features.paste(image)
         #expect(try fm.contentsOfDirectory(atPath: attachments.path) == names)
         #expect(browser.editor.text == inserted)
     }
 
     @Test func editorPreferencesRespectOpenDocumentsAndEmptyNotes() throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
-        let folder = root.appendingPathComponent("books/wiki", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? FileManager.default.removeItem(at: root)
-        }
+        let folder = app.root.appendingPathComponent("books/wiki", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let note = folder.appendingPathComponent("资料.md")
         let blank = folder.appendingPathComponent("新笔记.md")
         try Data("# 资料".utf8).write(to: note)
         try Data().write(to: blank)
-        defaults.set("preview", forKey: DefaultsKey.noteMode)
-        let browser = BrowserModel(root: root, defaults: defaults)
+        app.defaults.set("preview", forKey: DefaultsKey.noteMode)
+        let browser = app.browser()
         browser.openNote(note)
         #expect(!browser.editor.textView.isEditable && browser.editable)
         #expect(browser.newNoteFolder?.path == folder.path)
@@ -1401,41 +1233,32 @@ extension WorkspaceTests {
         #expect(browser.newNoteFolder?.path == folder.deletingLastPathComponent().path)
         browser.openNote(blank)
         #expect(browser.editor.textView.isEditable)
-        defaults.set("source", forKey: DefaultsKey.noteMode)
+        app.defaults.set("source", forKey: DefaultsKey.noteMode)
         browser.openNote(note)
         #expect(!browser.editor.textView.isEditable)
-        let reopened = BrowserModel(root: root, defaults: defaults)
+        let reopened = app.browser()
         reopened.openNote(note)
         #expect(reopened.editor.textView.isEditable && reopened.active.mode == .source)
         // 在文档中选过的模式成为之后打开的默认模式，已打开的文档不变。
         let first = reopened.active
         reopened.openNote(blank)
         reopened.chooseMode(.preview)
-        #expect(first.mode == .source && defaults.string(forKey: DefaultsKey.noteMode) == "preview")
-        let next = BrowserModel(root: root, defaults: defaults)
+        #expect(first.mode == .source && app.defaults.string(forKey: DefaultsKey.noteMode) == "preview")
+        let next = app.browser()
         next.openNote(note)
         #expect(next.active.mode == .preview)
         #expect(reopened.newNotesAtRoot)
     }
 
     @Test func restoreTabOrderAndSplitAcrossMissingFiles() async throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let fm = FileManager.default
-        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
-        let root = base.appendingPathComponent("Knowledge")
-        let wiki = root.appendingPathComponent("a/wiki")
+        let wiki = app.root.appendingPathComponent("a/wiki")
         try fm.createDirectory(at: wiki, withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
         let files = ["甲", "乙", "丙", "丁"].map { wiki.appendingPathComponent($0 + ".md") }
         for file in files { try Data("标题\n正文".utf8).write(to: file) }
         func browser() -> BrowserModel {
-            BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+            app.browser()
         }
-        defaults.set(true, forKey: DefaultsKey.resumeOnLaunch)
+        app.defaults.set(true, forKey: DefaultsKey.resumeOnLaunch)
         let first = browser()
         first.refresh()
         while first.refreshing { await Task.yield() }
@@ -1469,7 +1292,7 @@ extension WorkspaceTests {
         dashboard.refresh()
         while dashboard.refreshing { await Task.yield() }
         #expect(dashboard.file == nil && dashboard.tabs.count == 3)
-        defaults.set(false, forKey: DefaultsKey.resumeOnLaunch)
+        app.defaults.set(false, forKey: DefaultsKey.resumeOnLaunch)
         let disabled = browser()
         disabled.refresh()
         while disabled.refreshing { await Task.yield() }
@@ -1477,17 +1300,9 @@ extension WorkspaceTests {
     }
 
     @Test func reopenClosedTabsReadsDiskAndKeepsLastTenPositions() throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
-        let wiki = root.appendingPathComponent("a/wiki")
+        let wiki = app.root.appendingPathComponent("a/wiki")
         try fm.createDirectory(at: wiki, withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: root)
-        }
-        let browser = BrowserModel(root: root, defaults: defaults)
+        let browser = app.browser()
         let files = (0...10).map { wiki.appendingPathComponent("\($0).md") }
         for file in files {
             try Data("首行\n正文".utf8).write(to: file)
@@ -1505,7 +1320,7 @@ extension WorkspaceTests {
             #expect(browser.file == files[i])
         }
         #expect(browser.closedTabs.isEmpty && browser.tabs.count == 10)
-        #expect(BrowserModel(root: root, defaults: defaults).closedTabs.isEmpty)
+        #expect(app.browser().closedTabs.isEmpty)
         // 关闭后停在右侧相邻标签，不退回控制台。
         browser.selectTab(number: 2)
         browser.closeCurrent()
@@ -1528,23 +1343,14 @@ extension WorkspaceTests {
     }
 
     @Test func autosaveWaitsForCompositionAndPreservesEditorStateAfterIndexing() async throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let fm = FileManager.default
-        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
-        let root = base.appendingPathComponent("Knowledge")
-        let wiki = root.appendingPathComponent("a/wiki", isDirectory: true)
+        let wiki = app.root.appendingPathComponent("a/wiki", isDirectory: true)
         try fm.createDirectory(at: wiki, withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
         let first = wiki.appendingPathComponent("甲.md")
         let second = wiki.appendingPathComponent("乙.md")
         let original = "---\nid: fixed\n---\n" + String(repeating: "用于定位的正文\n", count: 100)
         try Data(original.utf8).write(to: first)
         try Data("乙".utf8).write(to: second)
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        let browser = app.browser()
         #expect(browser.autosave)
         browser.openNote(first)
         let left = browser.active
@@ -1582,7 +1388,7 @@ extension WorkspaceTests {
         #expect(try Data(contentsOf: second) == right.encodedText)
         browser.refresh(images: false)
         while browser.refreshing { await Task.yield() }
-        let today = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
+        let today = app.today()
         today.refreshStudy(browser)
         #expect(today.learning?.points["a:fixed"]?.path == "a/wiki/甲.md")
         #expect(today.learning?.conflicts.isEmpty == true && today.studyError == nil)
@@ -1602,22 +1408,13 @@ extension WorkspaceTests {
     }
 
     @Test func autosaveDebouncesPaperFilesIndependently() async throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let fm = FileManager.default
-        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
-        let root = base.appendingPathComponent("Knowledge")
-        let folder = root.appendingPathComponent("cv/notes/论文")
+        let folder = app.root.appendingPathComponent("cv/notes/论文")
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
         let note = folder.appendingPathComponent("note.md")
         let original = folder.appendingPathComponent("paper.md")
         try Data("# 论文".utf8).write(to: note)
         try Data("原文".utf8).write(to: original)
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        let browser = app.browser()
         browser.refresh()
         while browser.refreshing { await Task.yield() }
         let paper = try #require(browser.papers.first)
@@ -1647,19 +1444,10 @@ extension WorkspaceTests {
     }
 
     @Test func autosaveStopsOnConflictAndRespectsManualMode() throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let fm = FileManager.default
-        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
-        let root = base.appendingPathComponent("Knowledge")
-        let file = root.appendingPathComponent("a/wiki/冲突.md")
+        let file = app.root.appendingPathComponent("a/wiki/冲突.md")
         try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
         try Data("原文".utf8).write(to: file)
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        let browser = app.browser()
         browser.openNote(file)
         let tab = browser.active
         let start = NSRange(location: 0, length: 0)
@@ -1667,7 +1455,7 @@ extension WorkspaceTests {
         browser.autosave = false
         browser.showDashboard(browser.library)
         browser.autosaveAll()
-        #expect(tab.modified && !defaults.bool(forKey: DefaultsKey.autosave))
+        #expect(tab.modified && !app.defaults.bool(forKey: DefaultsKey.autosave))
         #expect(try String(contentsOf: file, encoding: .utf8) == "原文")
         browser.activate(tab)
         browser.save()
@@ -1685,21 +1473,12 @@ extension WorkspaceTests {
     }
 
     @Test func independentPanesAndDraftReferences() async throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let fm = FileManager.default
-        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
-        let root = base.appendingPathComponent("Knowledge")
-        let wiki = root.appendingPathComponent("a/wiki", isDirectory: true)
+        let wiki = app.root.appendingPathComponent("a/wiki", isDirectory: true)
         try fm.createDirectory(at: wiki, withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
         let files = ["甲", "乙", "丙", "丁"].map { wiki.appendingPathComponent($0 + ".md") }
         for file in files { try Data(file.lastPathComponent.utf8).write(to: file) }
         try Data("标题\n题块 ^q".utf8).write(to: files[1])
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        let browser = app.browser()
         browser.refresh()
         while browser.refreshing { await Task.yield() }
         browser.openNote(files[0])
@@ -1765,7 +1544,7 @@ extension WorkspaceTests {
         #expect(right.file == renamed)
         #expect(browser.right === right)
         #expect(browser.recent.contains("a/wiki/再次改名.md"))
-        let raw = root.appendingPathComponent("a/raw")
+        let raw = app.root.appendingPathComponent("a/raw")
         try fm.createDirectory(at: raw, withIntermediateDirectories: true)
         let moved = raw.appendingPathComponent("原文.md")
         try fm.moveItem(at: files[0], to: moved)
@@ -1787,23 +1566,15 @@ extension WorkspaceTests {
     }
 
     @Test func splitMoveAndSaveConflict() async throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
-        let root = base.appendingPathComponent("Knowledge")
-        let wiki = root.appendingPathComponent("a/wiki", isDirectory: true)
-        let other = root.appendingPathComponent("b/wiki", isDirectory: true)
-        try FileManager.default.createDirectory(at: wiki, withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? FileManager.default.removeItem(at: base)
-        }
-        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let wiki = app.root.appendingPathComponent("a/wiki", isDirectory: true)
+        let other = app.root.appendingPathComponent("b/wiki", isDirectory: true)
+        try fm.createDirectory(at: wiki, withIntermediateDirectories: true)
+        try fm.createDirectory(at: other, withIntermediateDirectories: true)
         let first = wiki.appendingPathComponent("原始.md")
         let second = other.appendingPathComponent("对照.md")
         try Data("# 原始\n".utf8).write(to: first)
         try Data("[[@a/wiki/原始|别名]]".utf8).write(to: second)
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        let browser = app.browser()
         browser.openNote(second)
         let left = browser.active
         browser.openNote(first)
@@ -1855,24 +1626,15 @@ extension WorkspaceTests {
 
 extension WorkspaceTests {
     @Test func readingProgressPreservesLegacyLinesAndRefreshesHeadings() async throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let fm = FileManager.default
-        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
-        let root = base.appendingPathComponent("Knowledge")
-        let file = root.appendingPathComponent("a/wiki/正文.md")
+        let file = app.root.appendingPathComponent("a/wiki/正文.md")
         try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
         let header = "---\ntitle: " + String(repeating: "长标题", count: 25) + "\n---\n"
         try Data((header + "  \n" + String(repeating: "字 ", count: 49)).utf8).write(to: file)
         let old = "a/wiki/旧文.md"
-        defaults.set([old], forKey: "recent:" + root.path)
-        defaults.set([old: 41], forKey: "reading:" + root.path)
-        defaults.set(false, forKey: DefaultsKey.autosave)
-        let browser = BrowserModel(root: root, defaults: defaults)
+        app.defaults.set([old], forKey: "recent:" + app.root.path)
+        app.defaults.set([old: 41], forKey: "reading:" + app.root.path)
+        app.defaults.set(false, forKey: DefaultsKey.autosave)
+        let browser = app.browser()
         #expect(browser.readingPosition(old) == "第 42 行")
         browser.openNote(file)
         let tab = browser.active
@@ -1893,7 +1655,7 @@ extension WorkspaceTests {
         let fraction = try #require(tab.readingProgress)
         #expect(line > 0 && fraction > 0.1 && fraction < 1)
         browser.rememberReadingLine()
-        let restored = BrowserModel(root: root, defaults: defaults)
+        let restored = app.browser()
         #expect(restored.readingLines == [old: 41, path: line])
         #expect(restored.readingPosition(path) == "已读 \(Int((fraction * 100).rounded()))%")
         editor.textView.insertText("# 新标题\n", replacementRange: NSRange(location: 0, length: 0))
@@ -1901,23 +1663,14 @@ extension WorkspaceTests {
     }
 
     @Test func paperPartsShareOneTabAndKeepSeparateDrafts() async throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let fm = FileManager.default
-        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
-        let root = base.appendingPathComponent("Knowledge")
-        let folder = root.appendingPathComponent("cv/notes/QuickSSM")
+        let folder = app.root.appendingPathComponent("cv/notes/QuickSSM")
         let note = folder.appendingPathComponent("note.md")
         let original = folder.appendingPathComponent("paper.md")
         let understanding = folder.appendingPathComponent("understanding.md")
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
         try Data("# QuickSSM".utf8).write(to: note)
-        defaults.set(false, forKey: DefaultsKey.autosave)
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        app.defaults.set(false, forKey: DefaultsKey.autosave)
+        let browser = app.browser()
         browser.refresh()
         while browser.refreshing { await Task.yield() }
         let paper = try #require(browser.papers.first)
@@ -1948,7 +1701,7 @@ extension WorkspaceTests {
         #expect(try String(contentsOf: original, encoding: .utf8) == "原文")
         #expect(throws: FacetError.self) { try browser.createPart(.pdf, in: tab, importing: note) }
         #expect(!fm.fileExists(atPath: folder.appendingPathComponent("paper.pdf").path))
-        let file = base.appendingPathComponent("附件.pdf")
+        let file = app.base.appendingPathComponent("附件.pdf")
         let pdf = PDFDocument()
         pdf.insert(PDFPage(), at: 0)
         pdf.insert(PDFPage(), at: 1)
@@ -1963,7 +1716,7 @@ extension WorkspaceTests {
         #expect(browser.active.pdfSearch != nil && !browser.editor.features.isFindOpen)
         browser.rememberReadingLine()
         let imported = try #require(browser.path)
-        #expect(BrowserModel(root: root, defaults: defaults).pdfPages[imported] == 2)
+        #expect(app.browser().pdfPages[imported] == 2)
         browser.navigate(backwards: true)
         #expect(browser.file == understanding && browser.activeTab === tab)
         browser.navigate(backwards: false)
@@ -1990,9 +1743,9 @@ extension WorkspaceTests {
         browser.reopenTab()
         #expect(browser.tabs.count == 3 && browser.path == pdfPath && browser.active.page == 2)
         browser.toggleSplit()
-        defaults.set(true, forKey: DefaultsKey.resumeOnLaunch)
+        app.defaults.set(true, forKey: DefaultsKey.resumeOnLaunch)
         browser.stop()
-        let restored = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        let restored = app.browser()
         restored.refresh()
         while restored.refreshing { await Task.yield() }
         #expect(restored.tabs.count == 3 && restored.left.path == paper.path && restored.right?.path == pdfPath)
@@ -2007,18 +1760,9 @@ extension WorkspaceTests {
     }
 
     @Test func paperNavigationPreservesPageAndDraft() async throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
-        let root = base.appendingPathComponent("Knowledge")
-        let notes = root.appendingPathComponent("cv/notes/分割/示例")
-        let raw = root.appendingPathComponent("sources/raw")
-        let fm = FileManager.default
+        let notes = app.root.appendingPathComponent("cv/notes/分割/示例")
+        let raw = app.root.appendingPathComponent("sources/raw")
         try fm.createDirectory(at: notes, withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: name)
-            try? fm.removeItem(at: base)
-        }
         try fm.createDirectory(at: raw, withIntermediateDirectories: true)
         let pdf = PDFDocument()
         for i in 0..<3 {
@@ -2034,14 +1778,14 @@ extension WorkspaceTests {
         try Data("原文".utf8).write(to: notes.appendingPathComponent("paper.md"))
         let understanding = notes.appendingPathComponent("understanding.md")
         try Data("我的理解".utf8).write(to: understanding)
-        defaults.set(false, forKey: DefaultsKey.autosave)
-        let browser = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        app.defaults.set(false, forKey: DefaultsKey.autosave)
+        let browser = app.browser()
         browser.refresh()
         while browser.refreshing { await Task.yield() }
         let paper = try #require(browser.papers.first)
         #expect(paper.category == "cv › 分割" && paper.pdfs == ["sources/raw/原文.pdf"])
         try #require(browser.open(paper.path))
-        let today = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
+        let today = app.today()
         today.offerReading(paper.path, browser: browser)
         let candidate = try #require(today.learning?.candidates.first { $0.path == paper.path })
         #expect(candidate.article != nil && today.learning?.reading.isEmpty == true)
@@ -2100,7 +1844,7 @@ extension WorkspaceTests {
         browser.close(standalone)
         pdfTab.page = 2
         browser.close(pdfTab)
-        let reopened = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: defaults)
+        let reopened = app.browser()
         reopened.refresh()
         while reopened.refreshing { await Task.yield() }
         try #require(reopened.open(pdfPath))
@@ -2115,10 +1859,10 @@ extension WorkspaceTests {
         reopened.open(pdfPath)
         #expect(reopened.active.page == 2 && reopened.readingTarget == paper.path)
 
-        let fresh = try #require(UserDefaults(suiteName: name + ".pdf"))
-        defer { fresh.removePersistentDomain(forName: name + ".pdf") }
+        let fresh = try #require(UserDefaults(suiteName: app.name + ".pdf"))
+        defer { fresh.removePersistentDomain(forName: app.name + ".pdf") }
         func openStandalone() async throws -> BrowserModel {
-            let result = BrowserModel(root: root, databaseURL: base.appendingPathComponent("index.sqlite"), defaults: fresh)
+            let result = app.browser(defaults: fresh)
             result.refresh()
             while result.refreshing { await Task.yield() }
             try #require(result.open(pdfPath))

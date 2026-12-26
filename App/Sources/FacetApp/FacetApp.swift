@@ -130,7 +130,7 @@ private struct WorkspaceCommands: Commands {
                 .keyboardShortcut("z", modifiers: [.option, .command])
                 .disabled(model == nil || today.lastStudy == nil)
             Divider()
-            Button("处理投递", action: today.process).keyboardShortcut("r").disabled(model == nil || today.deliveryRun != nil)
+            Button("处理投递", action: today.deliveries.process).keyboardShortcut("r").disabled(model == nil || today.deliveries.run != nil)
         }
         CommandMenu("前往") {
             Button("后退") { model?.navigate(backwards: true) }.keyboardShortcut("[").disabled(model?.canGoBack != true)
@@ -185,9 +185,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var launchURLs: [URL]? = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        model.openNote = { [weak self] file in self?.browser.openNote(file) }
-        model.notify = { [weak self] text in self?.browser.message = text }
-        model.start()
+        model.deliveries.openNote = { [weak self] file in self?.browser.openNote(file) }
+        model.deliveries.notify = { [weak self] text in self?.browser.message = text }
+        model.loadPresets()
+        model.deliveries.start()
         let urls = launchURLs ?? []
         launchURLs = nil
         if urls.isEmpty { reopen?() }
@@ -201,7 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func handle(_ urls: [URL]) {
         for url in urls {
-            let recognized = model.handleLink(url) {
+            let recognized = model.deliveries.handleLink(url) {
                 NSApp.activate()
                 reopen?()
             }
@@ -218,7 +219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         browser.stop()
         model.run?.cancel()
         model.stopResearch()
-        model.stopProcessing()
+        model.deliveries.stop()
     }
 }
 

@@ -62,7 +62,7 @@ flowchart LR
 |---|---|---|
 | 编辑与导航 | SwiftUI 创建窗口，AppDelegate 持有 BrowserModel 与 TodayModel。BrowserModel 管标签、分屏和索引。每份 WorkspaceDocument 自管编辑器回调、变动状态、字节往返、保存基准、延迟任务、选区和 PDF 位置。刷新成功后重新定位已打开的文件 | FloKit 维护编辑事务。索引解析不负责光标、组字和增量排版 |
 | 学习与对话 | TodayModel 维护已发布的学习结果、提示、会话和未确认建议。BrowserModel 对它只持弱引用。复习中的队列与撤销点由 ReviewSession 维护 | CLI 与 MCP 按用途重放工作区日志，只输出当前范围允许的结果 |
-| 记录与系统数据 | Clewline 决定原投递。后台催处理、定时和手动处理到期项使用同一队列。单条重试和整理直接核对目标记录。Agenda 持有 EventKit 存储和取消句柄，AgendaPermissions 统一控制台与设置页的授权状态和系统入口 | 阅读清单无需 Agent。日历与系统提醒不进入提示词 |
+| 记录与系统数据 | Clewline 决定原投递。`Deliveries` 持有收件箱、定时器、催处理请求和投递句柄，按启动时的配置执行。停止时取消当前投递和排队的自动检查，下一次计时仍有效。单条重试和整理先保存目标记录。Agenda 持有 EventKit 存储和取消句柄，AgendaPermissions 统一控制台与设置页的授权状态和系统入口 | 阅读清单无需 Agent。日历与系统提醒不进入提示词 |
 | Agent 接入 | `AgentConfiguration` 读写连接和偏好，结合预设生成 `AgentSelection`。`AgentPreferences` 是可编辑的来源、模型和思考强度。设置直接绑定，侧栏暂存草稿 | 草稿没有 Key 和地址，应用时按已保存的连接校验。`TodayModel` 只根据有效选择的变化重置会话或刷新投递队列 |
 | 外部调用 | 交互与推荐共用 `TodayModel.interaction`，从同一运行句柄和输出类型派生忙闲、停止和推荐状态。投递与主线调研各有独立的运行句柄。开始时固定选择，停止只作用于对应运行 | API 会话保存对话历史，本机命令只交还会话 ID。两种模式都由业务模块解释最终答复 |
 
@@ -74,8 +74,8 @@ flowchart LR
 | Markdown | `Markdown` 生成 Note、标题、块和有原文范围的链接 | 索引、导航、按节读取和移动预演 | IndexTests、LinkTests |
 | 数据与检索 | `IndexCache` 封装 GRDB、分词与排序，`Index.refresh` 发布快照，Queries 和 Catalog 负责查询、列表与今日计划 | CLI/MCP 与 App 共用，结果字段见 [MCP](MCP.md) | IndexTests |
 | 跳转与改名 | `LinkGraph.resolve` 解释同库、跨库、记录链接和附件，`Index.move` 用同样规则验证投影 | 编辑器、反链、诊断、Agent 引用与 mv | LinkTests |
-| 投递 | `Record` 保留原文，`DeliveryQueue` 发现与排序，`Workspace.inbox` 生成展示数据，`ProcessingRun.process` 执行并回写 | Clewline 管理投递，App 和 process 共用处理锁 | ProcessingTests |
-| Clewline 跳转与催处理 | Info.plist 注册 `facet`，AppDelegate 暂存启动链接，`TodayModel.handleLink` 解析 | `open` 显示主窗口并沿用 `Workspace.file` 校验，`process` 在后台处理投递 | WorkspaceTests.clewlineLinks |
+| 投递 | `Record` 保留原文，`DeliveryQueue` 发现与排序，`Workspace.inbox` 为 `Deliveries` 生成展示数据，`ProcessingRun.process` 执行并回写 | Clewline 管理投递，App 和 process 共用处理锁 | ProcessingTests |
+| Clewline 跳转与催处理 | Info.plist 注册 `facet`，AppDelegate 暂存启动链接，`Deliveries.handleLink` 解析 | `open` 显示主窗口并沿用 `Workspace.file` 校验，`process` 在后台处理投递 | WorkspaceTests.clewlineLinks |
 | 决策 | `Workspace.review` 追加事件，`reviews` 重放，`Index.recall` 只搜范围内原记录 | DecisionView、inbox、recall | ProcessingTests |
 | 稍后读与阅读计划 | `Reading.swift` 原位勾选速记链接，`ReadingPlan` 按主笔记重放安排、读完和回访 | 控制台、today、选文 | ProcessingTests、ReadingPlanTests |
 | 知识点与预算 | Catalog 识别卡片，Learning 重放学习历史，按知识点给出自动估时，LearningOverview 按自然日汇总完成项与到期分布，StudyCandidates 安排预算，Scheduling 计算下次复习日期并判断是否已掌握，知识点和划线共用，StudyLinks 管关联任务，StudyMaterials 确认读完与参考资料，WorkspaceFiles 管专注区 | 控制台、学习建议和评分，规则见 [AGENTS.md](../AGENTS.md) §8 | LearningTests、SchedulingTests |

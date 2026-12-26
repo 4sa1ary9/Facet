@@ -172,7 +172,7 @@ struct WorkspaceView: View {
         .sheet(item: $today.relatedSource) { source in
             RelatedTaskSheet(source: source, model: today, browser: model)
         }
-        .onAppear { model.start { [today] in today.refresh() } }
+        .onAppear { model.start { [today] in today.deliveries.refresh() } }
         .onDisappear(perform: model.stop)
         .overlay(alignment: .bottom) {
             if let notice = model.notice {
@@ -263,8 +263,8 @@ struct WorkspaceView: View {
                 .customizationBehavior(.disabled)
         } else if model.file == nil {
             ToolbarItem(id: "process", placement: .primaryAction) {
-                Button("处理投递", systemImage: "tray", action: today.process)
-                    .help("处理投递 (⌘R)").disabled(today.deliveryRun != nil)
+                Button("处理投递", systemImage: "tray", action: today.deliveries.process)
+                    .help("处理投递 (⌘R)").disabled(today.deliveries.run != nil)
             }
         }
         ToolbarItem(id: "agent", placement: .primaryAction) {

@@ -43,6 +43,10 @@ struct AgentPreferences: Equatable {
 }
 
 extension AgentSelection {
+    func changesInbox(from previous: Self) -> Bool {
+        agent != previous.agent || key != previous.key || baseURL != previous.baseURL || model.isEmpty != previous.model.isEmpty
+    }
+
     func changesChat(from previous: Self) -> Bool {
         agent != previous.agent || model != previous.model || baseURL != previous.baseURL
     }

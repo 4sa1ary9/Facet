@@ -64,7 +64,7 @@ struct TodayView: View {
         .background(themes.active.isDark ? themes.active.palette.background : Color.clear)
         .frame(minWidth: 370, minHeight: 350)
         .sheet(isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })) {
-            if let decision { DecisionView(record: decision, model: model) }
+            if let decision { DecisionView(record: decision, model: model.deliveries) }
         }
     }
 
@@ -161,7 +161,7 @@ struct TodayView: View {
                         Spacer()
                         Text(Copy.working).foregroundStyle(.secondary)
                         Text(run.startedAt, style: .timer).monospacedDigit().foregroundStyle(.secondary)
-                        Button("停止", action: model.stopProcessing).buttonStyle(.quiet)
+                        Button("停止", action: model.deliveries.stop).buttonStyle(.quiet)
                     }
                 }
                 ForEach(items) { row in
@@ -214,8 +214,9 @@ struct TodayView: View {
     }
 
     private func groups() -> (urgent: [Card], other: [Card]) {
-        let inbox = model.inbox
-        func open(_ path: String) -> Action { Action(Copy.record, "doc") { model.open(path) } }
+        let deliveries = model.deliveries
+        let inbox = deliveries.inbox
+        func open(_ path: String) -> Action { Action(Copy.record, "doc") { deliveries.open(path) } }
         func symbol(_ item: Record) -> String {
             switch item["type"] {
             case "decision": "checkmark.seal"
@@ -234,23 +235,23 @@ struct TodayView: View {
         }
         let pending = inbox.pending.map { item in
             let slot = item["slot"] ?? ""
-            let time = model.active == item.path ? Copy.working : item.scheduled.map(relative) ?? ""
-            let name = model.names[slot] ?? DeliveryMethod(rawValue: slot).map(Copy.slotName) ?? slot
+            let time = deliveries.active == item.path ? Copy.working : item.scheduled.map(relative) ?? ""
+            let name = deliveries.names[slot] ?? DeliveryMethod(rawValue: slot).map(Copy.slotName) ?? slot
             return Row(id: item.path, title: item.title, subtitle: "\(name) · \(time)",
-                       symbol: symbol(item), busy: model.active == item.path, actions: [open(item.path)])
+                       symbol: symbol(item), busy: deliveries.active == item.path, actions: [open(item.path)])
         }
         let failed = inbox.failed.map { item in
             Row(id: item.path, title: item.title, subtitle: item["error"] ?? "", symbol: symbol(item), failed: true, actions: [
                 open(item.path),
-                Action("重新处理", "arrow.clockwise", disabled: model.deliveryRun != nil) {
-                    model.process(.retry(item.path), browser: browser)
+                Action("重新处理", "arrow.clockwise", disabled: deliveries.run != nil) {
+                    deliveries.process(.retry(item.path), browser: browser)
                 },
             ])
         }
         let check = inbox.check.enumerated().map { index, item in
             return Row(id: "check/\(index)", title: item.path, subtitle: "\(Copy.generated)：\(item.result)（\(Copy.changed)）", symbol: "doc.badge.clock",
-                       actions: [Action(Copy.output, "arrow.up.right.square") { model.openResult(item.result, browser: browser) }, open(item.path),
-                                 Action(Copy.resolved, "checkmark.circle") { model.resolve(item.path, result: item.result) }])
+                       actions: [Action(Copy.output, "arrow.up.right.square") { deliveries.openResult(item.result, browser: browser) }, open(item.path),
+                                 Action(Copy.resolved, "checkmark.circle") { deliveries.resolve(item.path, result: item.result) }])
         }
         let recent = (browser.index?.recentNotes(in: inbox) ?? []).compactMap { path -> Row? in
             guard let note = browser.notes[path] else { return nil }
@@ -264,21 +265,21 @@ struct TodayView: View {
             Row(id: "read/\(index)", title: item.title, subtitle: item.url?.absoluteString ?? item.path,
                 symbol: item.url == nil ? "note.text" : "link", actions: [
                     Action(item.url == nil ? Copy.record : "打开链接", "arrow.up.right.square") {
-                        if let url = item.url { NSWorkspace.shared.open(url) } else { model.open(item.path) }
+                        if let url = item.url { NSWorkspace.shared.open(url) } else { deliveries.open(item.path) }
                     },
-                    Action("整理为笔记", "square.and.pencil", disabled: model.deliveryRun != nil) {
-                        model.process(.organize(item), browser: browser)
+                    Action("整理为笔记", "square.and.pencil", disabled: deliveries.run != nil) {
+                        deliveries.process(.organize(item), browser: browser)
                     },
-                    Action(Copy.done, "checkmark.circle") { model.finish(item) },
+                    Action(Copy.done, "checkmark.circle") { deliveries.finish(item) },
                 ])
         }
-        let notices = model.deliveryHints.filter { !inbox.hints.contains($0) } + [model.message].compactMap { $0 }
+        let notices = deliveries.hints.filter { !inbox.hints.contains($0) } + [deliveries.message].compactMap { $0 }
         let hints = (inbox.hints + notices).enumerated().map { i, text in
             Row(id: "hint/\(i)", title: text, subtitle: "", symbol: "info.circle",
-                actions: i < inbox.hints.count ? [] : [Action("关闭提示", "xmark", model.clearHints)])
+                actions: i < inbox.hints.count ? [] : [Action("关闭提示", "xmark", deliveries.clearHints)])
         }
         let urgent: [Card] = [(Copy.due, due, nil), (Copy.failed, failed, nil), (Copy.check, check, nil)]
-        let other: [Card] = [(Copy.pending, pending, model.deliveryRun), (Copy.integrated, recent, nil),
+        let other: [Card] = [(Copy.pending, pending, deliveries.run), (Copy.integrated, recent, nil),
                              (Copy.reading, reading, nil), (Copy.hints, hints, nil)]
         func visible(_ card: Card) -> Bool { !card.items.isEmpty || card.run != nil }
         return (urgent.filter(visible), other.filter(visible))

@@ -3,7 +3,7 @@ import SwiftUI
 
 struct DecisionView: View {
     let record: Record
-    let model: TodayModel
+    let model: Deliveries
     @Environment(\.dismiss) private var dismiss
     @State private var updating = false
     @State private var picking = false
@@ -82,9 +82,8 @@ struct DecisionView: View {
 
     private func save(_ date: Date?) {
         do {
-            try Workspace(model.root).review(record, conclusion: updating ? conclusion : nil,
-                                             reason: updating ? reason : nil, next: date)
-            model.refresh()
+            try model.review(record, conclusion: updating ? conclusion : nil,
+                             reason: updating ? reason : nil, next: date)
             dismiss()
         } catch { self.error = error.localizedDescription }
     }

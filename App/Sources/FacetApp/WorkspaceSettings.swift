@@ -163,24 +163,25 @@ struct DeliverySettings: View {
     @AppStorage(DefaultsKey.automatic) private var automatic = false
 
     var body: some View {
+        let deliveries = model.deliveries
         SettingsGroup("Clewline") {
-            Toggle(Copy.automatic, isOn: $automatic).onChange(of: automatic) { model.tick() }
+            Toggle(Copy.automatic, isOn: $automatic).onChange(of: automatic) { deliveries.tick() }
             Text(Copy.automaticNote).interfaceFont(.callout).foregroundStyle(.secondary)
             let choice = model.agents.choice(model.recordsPreset)
             LabeledContent("处理投递") { Text(choice.summary) }
             HStack {
-                Text("待处理 \(model.inbox.pending.count) · 处理失败 \(model.inbox.failed.count) · 需要核对 \(model.inbox.check.count)")
+                Text("待处理 \(deliveries.inbox.pending.count) · 处理失败 \(deliveries.inbox.failed.count) · 需要核对 \(deliveries.inbox.check.count)")
                 Spacer()
-                Button("刷新状态") { model.refresh() }
+                Button("刷新状态") { deliveries.refresh() }
             }
-            if let message = model.message { Text(message).textSelection(.enabled) }
+            if let message = deliveries.message { Text(message).textSelection(.enabled) }
         }
         SettingsGroup("队列与处理方式") {
             let workspace = browser.index?.workspace
-            let keys = Set(model.names.keys).union((workspace?.slots ?? [:]).keys)
+            let keys = Set(deliveries.names.keys).union((workspace?.slots ?? [:]).keys)
             ForEach(keys.isEmpty ? DeliveryMethod.allCases.map(\.rawValue) : keys.sorted(), id: \.self) { id in
                 let method = if let workspace { workspace.method(id) } else { DeliveryMethod(rawValue: id) }
-                LabeledContent(model.names[id] ?? id) {
+                LabeledContent(deliveries.names[id] ?? id) {
                     Text(method.map(Copy.slotName) ?? "未映射").foregroundStyle(.secondary)
                 }
             }

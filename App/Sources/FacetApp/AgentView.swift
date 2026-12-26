@@ -202,19 +202,19 @@ struct AgentSidebar: View {
                     }
                     HStack(alignment: .bottom) {
                         if role.output == .records {
-                            if let run = model.deliveryRun {
+                            if let run = model.deliveries.run {
                                 ProgressView().controlSize(.small)
                                 Text(run.startedAt, style: .timer).monospacedDigit().foregroundStyle(.secondary)
-                                Button("停止", action: model.stopProcessing)
+                                Button("停止", action: model.deliveries.stop)
                             } else {
-                                Text(model.deliveryHints.joined(separator: "\n")).foregroundStyle(.secondary).textSelection(.enabled)
+                                Text(model.deliveries.hints.joined(separator: "\n")).foregroundStyle(.secondary).textSelection(.enabled)
                             }
                             Spacer()
                         } else {
                             AgentComposer(text: $model.draft, browser: browser) { send(role) }.modifier(ControlSurface(inset: 1))
                         }
                         let disabled = switch role.output {
-                        case .records: model.deliveryRun != nil
+                        case .records: model.deliveries.run != nil
                         case .track: model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         default: model.busy
                         }

@@ -1,5 +1,5 @@
-import AppKit
 import FacetCore
+import Foundation
 import Observation
 
 struct Turn: Identifiable {
@@ -19,6 +19,9 @@ final class TodayModel {
     let root: URL
     private let defaults: UserDefaults
     private let slotsURL: URL
+    @ObservationIgnored private(set) lazy var deliveries = Deliveries(root: root, defaults: defaults, slotsURL: slotsURL) { [weak self] in
+        self.map { $0.agents.choice($0.recordsPreset) }
+    }
     var showAgentSettings = false
     let catalogs: AgentCatalogs
 
@@ -46,19 +49,14 @@ final class TodayModel {
         await catalogs.refresh(agent, force: force) { try await load(selection) }
     }
 
-    private(set) var inbox = Inbox()
-    private(set) var names = [String: String]()
     private var interaction: (run: ProcessingRun, output: AgentPreset.Output)?
     var run: ProcessingRun? { interaction?.run }
     var busy: Bool { interaction != nil }
     var recommending: Bool { interaction?.output == .picks }
-    private(set) var deliveryRun: ProcessingRun?
     private(set) var research: (id: UUID, run: ProcessingRun)?
     private(set) var researchQueue = [(id: UUID, executable: URL?)]()
     private(set) var researchErrors = [UUID: String]()
     private(set) var recommendAfterResearch = false
-    private var processAgain = false
-    private(set) var deliveryHints = [String]()
     var selectionMessage: String?
     var candidateNotice: String?
     private(set) var learning: Learning?
@@ -83,8 +81,7 @@ final class TodayModel {
         didSet {
             catalogs.connectionsChanged(from: oldValue, to: agents)
             if agents.choice(preset).changesChat(from: oldValue.choice(preset)) { newChat() }
-            let old = oldValue.choice(recordsPreset), new = agents.choice(recordsPreset)
-            if old.agent != new.agent || old.key != new.key || old.baseURL != new.baseURL || old.model.isEmpty != new.model.isEmpty { refresh() }
+            if agents.choice(recordsPreset).changesInbox(from: oldValue.choice(recordsPreset)) { deliveries.refresh() }
         }
     }
     var choosingTopic = false
@@ -92,187 +89,6 @@ final class TodayModel {
     var tomorrow = false
     private(set) var lastStudy: (at: Date, name: String, days: Set<String>)?
     var plan: ReadingPlan? { learning?.plan }
-    private(set) var active: String?
-    private(set) var message: String?
-    private var timer: Timer?
-    private(set) var refreshing = false
-    private var queuedRefresh: Bool?
-    private var automatic: Bool { defaults.bool(forKey: DefaultsKey.automatic) }
-
-    // 启动时就开始按时处理投递，不依赖控制台是否打开。
-    func start() {
-        guard timer == nil else { refresh(); return }
-        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
-            Task { @MainActor in self.tick() }
-        }
-        loadPresets()
-        tick()
-    }
-
-    // 只在有到期投递时自动处理，避免每分钟覆盖控制台上的提示。
-    func tick() {
-        refresh(checkDue: deliveryRun == nil)
-    }
-
-    // 队列名称只用于展示，投递方式始终由工作区的 slots 映射决定。
-    nonisolated static func slotNames(from url: URL, hints: inout [String]) -> [String: String] {
-        struct Slot: Decodable { let id, name: String }
-        do {
-            let slots = try JSONDecoder().decode([Slot].self, from: Data(contentsOf: url))
-            var names = [String: String]()
-            for slot in slots where !slot.id.isEmpty && !slot.name.isEmpty { names[slot.id] = slot.name }
-            if !names.isEmpty && names.count == slots.count { return names }
-        } catch CocoaError.fileReadNoSuchFile {
-            return [:]
-        } catch {
-            hints.append("无法读取 Clewline 的 slots.json，暂用默认队列名称或 ID。")
-            return [:]
-        }
-        hints.append("Clewline 队列配置无效，请检查 slots.json 中的名称和唯一 ID。")
-        return [:]
-    }
-
-    func refresh(checkDue: Bool = false) {
-        guard !refreshing else {
-            queuedRefresh = queuedRefresh == true || checkDue
-            return
-        }
-        refreshing = true
-        Task {
-            defer {
-                refreshing = false
-                if let pending = queuedRefresh {
-                    queuedRefresh = nil
-                    refresh(checkDue: pending)
-                }
-            }
-            do {
-                let selection = agents.choice(recordsPreset)
-                let (snapshot, slots) = try await Task.detached(priority: .utility) { [root, slotsURL] in
-                    var inbox = try Workspace(root).inbox(selection: selection)
-                    let names = Self.slotNames(from: slotsURL, hints: &inbox.hints)
-                    return (inbox, names)
-                }.value
-                inbox = snapshot
-                names = slots
-                if checkDue, deliveryRun == nil, inbox.dueLater || (automatic && inbox.dueAgent) {
-                    process(automatic ? .due : .later, quiet: true)
-                }
-            } catch { message = error.localizedDescription }
-        }
-    }
-
-    func process() { process(.due) }
-
-    func process(_ request: ProcessingRequest, browser: BrowserModel? = nil, executable: URL? = nil, quiet: Bool = false) {
-        guard deliveryRun == nil else { return }
-        switch request {
-        case .retry(let path): guard browser?.saveRecord(path) == true else { return }
-        case .organize(let item): guard browser?.saveRecord(item.path) == true else { return }
-        default: break
-        }
-        let selection = agents.choice(recordsPreset)
-        let current = ProcessingRun()
-        deliveryRun = current
-        deliveryHints = []
-        message = nil
-        Task {
-            var notice = ""
-            do {
-                (deliveryHints, notice) = try await Task.detached(priority: .utility) { [root] in
-                    var issues = [String]()
-                    var processed = 0, failed = 0
-                    let hints = try current.process(Workspace(root), selection: selection,
-                                                    executable: executable, request: request) { path in
-                        Task { @MainActor in
-                            guard self.deliveryRun === current else { return }
-                            self.active = path
-                            if !self.inbox.pending.contains(where: { $0.path == path }) { self.refresh() }
-                        }
-                    } report: { result in
-                        switch result.status {
-                        case .processed: processed += 1
-                        case .failed: failed += 1
-                        case .check: if let error = result.error { issues.append(error) }
-                        case .pending: break
-                        }
-                    }
-                    let counts = (processed > 0 ? ["已处理 \(processed) 条投递"] : []) + (failed > 0 ? ["\(failed) 条处理失败"] : [])
-                    let messages = hints + issues
-                    return (messages, counts.isEmpty ? messages.first ?? "没有到期投递。" : counts.joined(separator: "，") + "。")
-                }.value
-            } catch {
-                notice = error.localizedDescription
-                deliveryHints = [notice]
-            }
-            active = nil
-            deliveryRun = nil
-            if current.cancelled { deliveryHints = ["已停止处理，请核对已生成的内容。"] }
-            else if !quiet { notify?(notice) }
-            refresh()
-            let repeatRequested = processAgain
-            processAgain = false
-            if repeatRequested && !current.cancelled { process(.due, executable: executable, quiet: true) }
-        }
-    }
-
-    func clearHints() {
-        deliveryHints = []
-        message = nil
-    }
-
-    func stopProcessing() {
-        processAgain = false
-        deliveryRun?.cancel()
-    }
-
-    func openResult(_ result: String, browser: BrowserModel) {
-        guard let path = try? browser.index?.resultPath(result) else { message = Copy.openFailed; return }
-        open(path)
-    }
-
-    var openNote: ((URL) -> Void)?
-    var notify: ((String) -> Void)?
-
-    func handleLink(_ url: URL, showWindow: () -> Void) -> Bool {
-        if url.absoluteString == "facet://process" {
-            if let deliveryRun { processAgain = !deliveryRun.cancelled }
-            else { process() }
-            return true
-        }
-        guard url.absoluteString.hasPrefix("facet://open?path="),
-              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              parts.fragment == nil, let items = parts.queryItems, items.count == 1,
-              let path = items[0].value else { return false }
-        return open(path, showWindow: showWindow)
-    }
-
-    func open(_ path: String) {
-        if !open(path, showWindow: {}) { message = Copy.openFailed }
-    }
-
-    private func open(_ path: String, showWindow: () -> Void) -> Bool {
-        guard path.lowercased().hasSuffix(".md"), let file = try? Workspace(root).file(path) else { return false }
-        showWindow()
-        if path.hasPrefix(Workspace.metadataDirectory + "/") {
-            if !NSWorkspace.shared.open(file) { message = Copy.openFailed }
-        } else { openNote?(file) }
-        return true
-    }
-
-    func resolve(_ path: String, result: String) {
-        do {
-            try Workspace(root).resolve(path, result: result)
-            refresh()
-        } catch { message = error.localizedDescription }
-    }
-
-    func finish(_ item: ReadingItem) {
-        do {
-            try Workspace(root).finishReading(item)
-            refresh()
-        } catch { message = error.localizedDescription }
-    }
 }
 
 extension TodayModel {
@@ -419,8 +235,8 @@ extension TodayModel {
             presets = try Workspace(root).presets()
             if preset == nil { presetID = "ask" }
             if previous != preset { newChat() }
-            if let records, agents.choice(records).agent != agents.choice(recordsPreset).agent {
-                refresh()
+            if agents.choice(recordsPreset).changesInbox(from: agents.choice(records)) {
+                deliveries.refresh()
             }
             return nil
         } catch {
@@ -504,7 +320,7 @@ extension TodayModel {
             }
             return
         }
-        if role.output == .records { process(.due, executable: executable); return }
+        if role.output == .records { deliveries.process(.due, executable: executable); return }
         guard !busy else { return }
         let (instruction, context, next) = switch input {
         case .quick, .automatic: ("", "", false)

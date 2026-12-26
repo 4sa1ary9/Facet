@@ -151,6 +151,13 @@ private struct MovePlan {
             throw FacetError("移动后库 ID 重复：\(library.id)")
         }
         try workspace.validateScopeNames(against: seen)
+        let removed = Set(index.libraries.map(\.id)).subtracting(seen)
+        guard !removed.isEmpty else { return }
+        for scope in workspace.scopes.keys.sorted() {
+            // 移动不能破坏可用范围。原本不可用的范围不影响无关的改名。
+            guard let rules = try? workspace.select(scope), let id = removed.intersection(rules.keys).min() else { continue }
+            throw FacetError("工作区范围“\(scope)”依赖库“\(id)”。请先在 facet.yaml 中固定库 ID 或调整 workspace.json 的范围。")
+        }
     }
 
     private func fileCount(in directory: URL) throws -> Int {

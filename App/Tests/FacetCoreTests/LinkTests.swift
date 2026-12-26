@@ -321,6 +321,25 @@ extension IndexTests {
         }
     }
 
+    @Test func renameKeepsConfiguredScopesUsable() throws {
+        try withWorkspace { root, db in
+            let config = root.appendingPathComponent(".facet/workspace.json")
+            try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let settings = Data(#"{"scopes":{"work":["agent:knowledge","llm"],"offline":["missing"]}}"#.utf8)
+            try settings.write(to: config)
+            let index = try Index(workspace: root, databaseURL: db)
+            #expect(try index.workspace.select("work").keys.sorted() == ["agent", "llm"])
+            _ = try index.move([("artificial-intelligence", "ai")])
+            for folder in ["agent", "llm"] {
+                let move = [(folder, "renamed-" + folder)]
+                #expect(throws: FacetError.self) { try index.move(move) }
+                #expect(throws: FacetError.self) { try index.move(move, apply: true) }
+            }
+            #expect(try Data(contentsOf: config) == settings)
+            #expect(try Index(workspace: root, scope: "work", databaseURL: db).libraries.count == 2)
+        }
+    }
+
     @Test func fixedLibraryIDDoesNotFreezeDirectoryRules() throws {
         try withWorkspace { root, db in
             let library = root.appendingPathComponent("career")

@@ -71,6 +71,44 @@ struct IndexTests {
         }
     }
 
+    @Test func libraryRulesStayWithTheWorkspaceSnapshot() throws {
+        try withWorkspace { root, db in
+            let folder = root.appendingPathComponent("topics")
+            let manifest = folder.appendingPathComponent("facet.yaml")
+            let concept = "手册/工具.md"
+            let paper = "资料/方向/论文/摘要.md"
+            for path in [concept, paper] {
+                let file = folder.appendingPathComponent(path)
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data("# 示例\n问题 ^q-1\n".utf8).write(to: file)
+            }
+            try Data("""
+            facet: 1
+            layers:
+              wiki: {path: 手册}
+              notes: {path: 资料, unit: '{slug}/摘要.md'}
+            cards:
+              - {from: wiki, back: 要点, block: '^q-*'}
+            modes:
+              knowledge: {include: ['资料/**']}
+            """.utf8).write(to: manifest)
+            var index = try Index(workspace: root, scope: "topics", databaseURL: db)
+            #expect(try index.list(filter: "wiki").map(\.path) == ["topics/" + concept])
+            #expect(try index.list(filter: "papers").map(\.path) == ["topics/" + paper])
+            #expect(try index.list(mode: "knowledge", filter: "documents").map(\.path) == ["topics/" + paper])
+            #expect(try index.list(filter: "cards").map(\.id) == ["topics:" + concept, "topics:" + concept + "#^q-1"])
+
+            try Data("facet: 1\ncards: []\n".utf8).write(to: manifest)
+            try index.refresh()
+            #expect(try index.list(filter: "cards").count == 2)
+            let reopened = try Index(workspace: root, scope: "topics", databaseURL: db, reusing: index)
+            #expect(reopened.stats.updated == 0)
+            #expect(try reopened.list(filter: "cards").isEmpty)
+            #expect(try reopened.list(filter: "papers").isEmpty)
+            #expect(try reopened.list(mode: "knowledge", filter: "documents").isEmpty)
+        }
+    }
+
     @Test func sidebarDestinations() throws {
         try withWorkspace { root, _ in
             let workspace = try Workspace(root)
@@ -653,7 +691,7 @@ struct IndexTests {
             let workspace = try Workspace(root)
             let library = try #require(workspace.libraries.first { $0.id == "agent" })
             let file = library.root.appendingPathComponent("wiki/工具.md")
-            let nested = Library(id: "agent-wiki", root: file.deletingLastPathComponent(), manifest: Manifest())
+            let nested = try Library(id: "agent-wiki", root: file.deletingLastPathComponent())
             #expect([library, nested].document(at: file)?.path == "agent/wiki/工具.md")
             #expect([nested, library].document(at: file)?.path == "agent-wiki/工具.md")
             #expect([library, nested].library(for: "agent-wiki/工具.md")?.id == nested.id)

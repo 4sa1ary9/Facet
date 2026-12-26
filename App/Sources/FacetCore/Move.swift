@@ -134,13 +134,14 @@ private struct MovePlan {
             if !src.contains("/") {
                 guard !workspace.explicitLibraries, !dst.contains("/") else { throw FacetError("整库改名需要自动发现库和新的一级目录。") }
                 destinations.removeValue(forKey: src)
-                destinations[dest] = Library(root: to, manifest: library.manifest)
+                destinations[dest] = try library.renamed(to: to)
             } else if destinations[dest] == nil {
                 guard !workspace.explicitLibraries else { throw FacetError("目标库未列入 workspace.json。") }
-                destinations[dest] = Library(root: workspace.root.appendingPathComponent(dest, isDirectory: true))
+                destinations[dest] = try Library(root: workspace.root.appendingPathComponent(dest, isDirectory: true))
             }
-            guard src.lowercased() != folder.lowercased() + "/facet.yaml", dst.lowercased() != dest.lowercased() + "/facet.yaml",
-                  src == folder || dst != dest || !fm.fileExists(atPath: from.appendingPathComponent("facet.yaml").path) else {
+            guard src.lowercased() != folder.lowercased() + "/" + Library.manifestName,
+                  dst.lowercased() != dest.lowercased() + "/" + Library.manifestName,
+                  src == folder || dst != dest || !fm.fileExists(atPath: from.appendingPathComponent(Library.manifestName).path) else {
                 throw FacetError("不能单独移动库清单或改变库 ID 配置。")
             }
             report.count(library.id, moved: directory ? try fileCount(in: from) : 1)

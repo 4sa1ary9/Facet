@@ -37,7 +37,7 @@ struct LibrarySettings: View {
             ForEach(browser.libraries, id: \.id) { library in
                 HStack {
                     FileLocation(label: library.id, url: library.root)
-                    let yaml = library.root.appendingPathComponent("facet.yaml")
+                    let yaml = library.root.appendingPathComponent(Library.manifestName)
                     if FileManager.default.fileExists(atPath: yaml.path) {
                         Button("查看配置") { NSWorkspace.shared.activateFileViewerSelecting([yaml]) }.help(yaml.path)
                     }

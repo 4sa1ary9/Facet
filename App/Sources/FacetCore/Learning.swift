@@ -141,7 +141,7 @@ package struct Learning: Sendable {
         for path in paths.sorted() {
             guard let doc = index.documents[path] else { continue }
             if doc.bytes >= 12_000 { large.insert(path) }
-            let wiki = doc.library.layer("wiki") + "/"
+            let wiki = doc.library.wikiPrefix
             let parts = doc.relative.dropFirst(wiki.count).split(separator: "/")
             let topic = doc.library.id + (doc.relative.hasPrefix(wiki) && parts.count > 1 ? "/" + parts[0] : "")
             let modes = doc.library.modes

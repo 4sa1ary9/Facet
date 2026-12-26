@@ -69,11 +69,6 @@ extension Library {
         root.appendingPathComponent(String(path.dropFirst(id.count + 1)))
     }
 
-    var declaredRawDirectories: Set<URL> {
-        [root.appendingPathComponent("raw", isDirectory: true),
-         root.appendingPathComponent(layer("raw"), isDirectory: true).standardizedFileURL]
-    }
-
     func protectsRawFile(_ url: URL) -> Bool {
         let path = url.path.lowercased()
         return protectedRawPaths.contains { path.hasPrefix($0 + "/") }

@@ -57,7 +57,7 @@ extension ProcessingRun {
             struct NoteReply: Decodable { let path, reason: String? }
             guard let records = workspace.records else { throw FacetError.denied }
             let targets = workspace.writableLibraries.map { library, folder in
-                "\(library.id) | \(folder) | \(library.manifest.description ?? "")"
+                "\(library.id) | \(folder) | \(library.description ?? "")"
             }
             guard !targets.isEmpty else { throw FacetError("工作区内没有可写入的知识库，请先配置知识库后再重新投递。") }
             let recordPath = record.path.dropFirst(Workspace.recordsPrefix.count).dropLast(3)

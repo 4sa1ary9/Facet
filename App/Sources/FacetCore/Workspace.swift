@@ -53,46 +53,74 @@ package struct Library: Sendable {
         case orange, green, teal, blue, indigo, purple, pink, brown, gray
     }
 
+    package static let manifestName = "facet.yaml"
     package let id: String
     package let root: URL
-    let manifest: Manifest
-    fileprivate(set) var protectedRawPaths = Set<String>()
+    package let studyArea: StudyArea
+    package let color: Color
+    package var tag: String { manifest.tag ?? id.lowercased() }
+    package let isCareer: Bool
+    var description: String? { manifest.description }
 
-    init(id: String? = nil, root: URL, manifest: Manifest = Manifest()) {
+    fileprivate let manifest: Manifest
+    let modes: [String: Rule]
+    let wikiPrefix, notesPrefix, careerPrefix: String
+    let cardRules: [Manifest.Card]?
+    let declaredRawDirectories: Set<URL>
+    fileprivate(set) var protectedRawPaths: Set<String>
+    private let paperPattern: String
+
+    init(id: String? = nil, root: URL, manifest: Manifest = Manifest()) throws {
         self.id = id ?? manifest.id ?? root.lastPathComponent
         self.root = root
         self.manifest = manifest
-        protectedRawPaths = Set(declaredRawDirectories.map { $0.path.lowercased() })
-    }
 
-    func layer(_ name: String) -> String { manifest.layers?[name]?.path ?? name }
-
-    package var isCareer: Bool { id == "career" || root.lastPathComponent == "career" }
-    var careerPrefix: String { isCareer ? "" : "career/" }
-
-    package var studyArea: StudyArea { manifest.study_area == "research" ? .research : .personal }
-
-    package var tag: String { manifest.tag ?? id.lowercased() }
-
-    package var color: Color {
-        manifest.color.flatMap(Color.init) ?? (isCareer ? .orange : studyArea == .research ? .purple : .gray)
-    }
-
-    var modes: [String: Rule] {
-        var rules = [
-            "knowledge": Rule(include: [layer("wiki") + "/**", careerPrefix + "qbank.md", careerPrefix + "pbank.md"]),
-            "paper": Rule(include: [layer("notes") + "/**"]),
-            "career": Rule(include: [careerPrefix + "**"]),
-        ]
-        rules.merge(manifest.modes ?? [:]) { _, new in new }
-        return rules
-    }
-
-    func isPaper(_ path: String) -> Bool {
+        func layer(_ name: String) -> String { manifest.layers?[name]?.path ?? name }
+        wikiPrefix = layer("wiki") + "/"
+        notesPrefix = layer("notes") + "/"
+        isCareer = self.id == "career" || root.lastPathComponent == "career"
+        careerPrefix = isCareer ? "" : "career/"
         let unit = manifest.layers?["notes"]?.unit ?? "{slug}/note.md"
-        let pattern = layer("notes") + "/" + unit.replacingOccurrences(of: "{slug}", with: "*")
-        return fnmatch(pattern, path, 0) == 0
+        paperPattern = notesPrefix + unit.replacingOccurrences(of: "{slug}", with: "*")
+        cardRules = manifest.cards?.map { Manifest.Card(from: layer($0.from), back: $0.back, block: $0.block) }
+        declaredRawDirectories = [
+            root.appendingPathComponent("raw", isDirectory: true),
+            root.appendingPathComponent(layer("raw"), isDirectory: true).standardizedFileURL,
+        ]
+        protectedRawPaths = Set(declaredRawDirectories.map { $0.path.lowercased() })
+        modes = [
+            "knowledge": Rule(include: [wikiPrefix + "**", careerPrefix + "qbank.md", careerPrefix + "pbank.md"]),
+            "paper": Rule(include: [notesPrefix + "**"]),
+            "career": Rule(include: [careerPrefix + "**"]),
+        ].merging(manifest.modes ?? [:]) { _, declared in declared }
+        guard Set(modes.keys).isDisjoint(with: (manifest.scopes ?? [:]).keys) else {
+            throw FacetError("库“\(self.id)”的模式与专题重名，请修改 \(Self.manifestName)。")
+        }
+
+        let file = root.appendingPathComponent(Self.manifestName)
+        switch manifest.study_area {
+        case "research": studyArea = .research
+        case "personal", nil: studyArea = .personal
+        default: throw FacetError("“\(file.path)”中的 study_area 请使用 research 或 personal。")
+        }
+        if manifest.tag?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
+            throw FacetError("“\(file.path)”中的 tag 不能为空。")
+        }
+        if let value = manifest.color {
+            guard let declared = Color(rawValue: value) else {
+                let names = Color.allCases.map(\.rawValue).joined(separator: "、")
+                throw FacetError("“\(file.path)”中的 color 请使用 \(names)。")
+            }
+            color = declared
+        } else {
+            color = isCareer ? .orange : studyArea == .research ? .purple : .gray
+        }
     }
+
+    func renamed(to folder: URL) throws -> Self { try Self(root: folder, manifest: manifest) }
+
+    // 论文单元的 {slug} 允许包含多层子目录，与模式里只匹配一层的 * 不同。
+    func isPaper(_ path: String) -> Bool { fnmatch(paperPattern, path, 0) == 0 }
 }
 
 package struct Workspace: Sendable {
@@ -153,29 +181,16 @@ package struct Workspace: Sendable {
             let path = (source.path as NSString).expandingTildeInPath
             let dir = URL(fileURLWithPath: path, isDirectory: true, relativeTo: root).standardizedFileURL.resolvingSymlinksInPath()
             guard roots.insert(dir.path).inserted else { throw FacetError("库目录“\(dir.path)”重复，请检查 workspace.json。") }
-            let file = dir.appendingPathComponent("facet.yaml")
+            let file = dir.appendingPathComponent(Library.manifestName)
             var manifest = Manifest()
             if fm.fileExists(atPath: file.path) {
                 manifest = try YAMLDecoder().decode(Manifest.self, from: String(contentsOf: file, encoding: .utf8))
                 guard manifest.facet == 1 else { throw FacetError("“\(file.path)”的版本不受支持，仅支持 facet: 1。") }
-                if let area = manifest.study_area, !["research", "personal"].contains(area) {
-                    throw FacetError("“\(file.path)”中的 study_area 请使用 research 或 personal。")
-                }
-                if manifest.tag?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
-                    throw FacetError("“\(file.path)”中的 tag 不能为空。")
-                }
-                if let color = manifest.color, Library.Color(rawValue: color) == nil {
-                    let names = Library.Color.allCases.map(\.rawValue).joined(separator: "、")
-                    throw FacetError("“\(file.path)”中的 color 请使用 \(names)。")
-                }
             }
-            let library = Library(id: source.id, root: dir, manifest: manifest)
+            let library = try Library(id: source.id, root: dir, manifest: manifest)
             let id = library.id
             guard !id.isEmpty, !id.hasPrefix("."), !id.contains("/"), !id.contains(":"),
                   ids.insert(id).inserted else { throw FacetError("库 ID“\(id)”无效或重复，请使用唯一名称，不能以点开头或包含斜杠、冒号。") }
-            guard Set(library.modes.keys).isDisjoint(with: (manifest.scopes ?? [:]).keys) else {
-                throw FacetError("库“\(id)”的模式与专题重名，请修改 facet.yaml。")
-            }
             return library
         }
         // 同一物理路径可由父库或子库打开，不能随选中的库改变原始资料的写入权限。

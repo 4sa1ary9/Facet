@@ -15,7 +15,7 @@ extension Document {
     static func isGuide(_ name: String) -> Bool { name == "AGENTS.md" || name == "README.md" }
     var isGuide: Bool { Self.isGuide(url.lastPathComponent) }
     var isRaw: Bool { library.protectsRawFile(url) }
-    var isWiki: Bool { relative.hasPrefix(library.layer("wiki") + "/") && !isGuide }
+    var isWiki: Bool { relative.hasPrefix(library.wikiPrefix) && !isGuide }
 
     struct Card {
         let title: String
@@ -35,13 +35,12 @@ extension Document {
 
 extension Note {
     func cards(in library: Library, relative: String) -> [Document.Card] {
-        let isWiki = relative.hasPrefix(library.layer("wiki") + "/")
-        let rules = library.manifest.cards
+        let isWiki = relative.hasPrefix(library.wikiPrefix)
+        let rules = library.cardRules
         if rules == nil && [library.careerPrefix + "qbank-practice.md", library.careerPrefix + "pbank-practice.md"].contains(relative) { return [] }
         var result: [Document.Card] = []
         let applicable = rules?.filter { rule in
-            let from = library.layer(rule.from)
-            return relative == from || relative.hasPrefix(from + "/")
+            relative == rule.from || relative.hasPrefix(rule.from + "/")
         }
         let back = rules == nil && isWiki ? "核心理解" : applicable?.compactMap(\.back).first
         if let back, !Document.isGuide((relative as NSString).lastPathComponent) {
@@ -95,7 +94,7 @@ extension Index {
         case .libraries:
             return libraries.filter { lib in
                 (library == nil || lib.id == library) && (mode == nil || docs.contains { $0.library.id == lib.id })
-            }.map { Entry(library: $0.id, path: nil, title: $0.manifest.description ?? "Markdown 知识库") }
+            }.map { Entry(library: $0.id, path: nil, title: $0.description ?? "Markdown 知识库") }
         case .cards:
             return docs.flatMap { doc in
                 doc.cards.map { card in
@@ -242,7 +241,7 @@ extension Index {
         let local = Dictionary(grouping: graph.assets.keys.filter { $0.lowercased().hasSuffix(".pdf") && graph.assets[$0] == $0 },
                                by: { ($0 as NSString).deletingLastPathComponent })
         return paperNotes.map { doc, original, understanding in
-            let folders = doc.relative.dropFirst(doc.library.layer("notes").count + 1).split(separator: "/").dropLast()
+            let folders = doc.relative.dropFirst(doc.library.notesPrefix.count).split(separator: "/").dropLast()
             let category = ([doc.library.id] + folders.dropLast().map(String.init)).joined(separator: " › ")
             let folder = (doc.path as NSString).deletingLastPathComponent
             var pdfs = Set(local[folder] ?? [])

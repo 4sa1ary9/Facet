@@ -165,10 +165,37 @@ struct ResponsesTests {
             #expect(fourth.suffix(2).first?["type"] as? String == "message")
             #expect(fourth.last?["content"] as? String == "继续")
             #expect(requests[3]["reasoning"] == nil)
-            #expect(requests[3]["instructions"] as? String == preset.guidance(writable: false))
+            #expect(try requests[3]["instructions"] as? String == AgentPreset.Invocation(preset).instructions)
             #expect(requests[3]["tools"] as? NSArray == tools as NSArray)
             try FileManager.default.removeItem(at: file)
             #expect(throws: FacetError.self) { try run.ask(choice, workspace: ws.root, preset: preset, prompt: "继续", session: id) }
+        }
+    }
+
+    @Test func resumedToolsRequireBothOriginalAndCurrentPermission() throws {
+        let glob = #"{"type":"function_call","call_id":"c1","name":"Glob","arguments":"{\"pattern\":\"llm/**/*.md\"}"}"#
+        let grep = #"{"type":"function_call","call_id":"c2","name":"Grep","arguments":"{\"pattern\":\"模型\"}"}"#
+        let final = stream([message])
+        try mock([(200, final), (200, stream([glob, grep])), (200, final), (200, final)]) { ws, run in
+            let source = try #require(AgentPreset.defaults["ask"])
+            func ask(_ tools: String, session: String? = nil) throws -> AgentResponse {
+                let role = try AgentPreset(id: "ask", source: source.replacing("[Read, Glob, Grep]", with: tools))
+                return try run.ask(choice, workspace: ws.root, preset: role, prompt: "查询", session: session)
+            }
+            let id = try #require(ask("[Read, Glob]").session)
+            _ = try ask("[Read, Grep]", session: id)
+            _ = try ask("[Read, Glob, Grep]", session: id)
+            let requests = try bodies()
+            try #require(requests.count == 4)
+            let active = try #require(requests[1]["tools"] as? [Object])
+            #expect(active.count == 1 && active.first?["type"] as? String == "function")
+            #expect(active.first?["name"] as? String == "Read")
+            #expect((requests[1]["instructions"] as? String)?.hasSuffix("本轮可用工具以此为准：Read。") == true)
+            let input = try #require(requests[2]["input"] as? [Object])
+            let results = input.compactMap { $0["output"] as? String }
+            #expect(results == Array(repeating: "错误：" + FacetError.denied.localizedDescription, count: 2))
+            #expect(requests[3]["tools"] as? NSArray == requests[0]["tools"] as? NSArray)
+            #expect(requests[3]["instructions"] as? String == requests[0]["instructions"] as? String)
         }
     }
 

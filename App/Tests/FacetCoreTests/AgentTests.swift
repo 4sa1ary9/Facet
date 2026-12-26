@@ -41,7 +41,7 @@ struct AgentTests {
                 let event = try JSONSerialization.jsonObject(with: data) as? [String: Any]
                 #expect(event?["event"] as? String == "user")
                 let message = event?["message"] as? [String: String]
-                #expect(message?["content"] == preset.guidance(writable: false) + "\n\n任务\n测试对话\n\"续接\"")
+                #expect(try message?["content"] == AgentPreset.Invocation(preset).instructions + "\n\n任务\n测试对话\n\"续接\"")
                 #expect(throws: FacetError.self) {
                     try run.ask(.init(agent), workspace: root, preset: preset, prompt: "测试对话失败", executable: fake)
                 }
@@ -105,7 +105,7 @@ struct AgentTests {
             let source = try #require(AgentPreset.defaults["ask"])
             let query = try AgentPreset(id: "ask", source: source.replacing("[Read, Glob, Grep]", with: "[Read, Write, Bash]"))
             func arguments(_ preset: AgentPreset, delivery: DeliveryMethod?) throws -> [String] {
-                try agent.command(preset: preset, prompt: "任务", model: "", session: nil, delivery: delivery).arguments
+                try agent.command(.init(preset, delivery: delivery), prompt: "任务", model: "", session: nil).arguments
             }
             let reading = try arguments(query, delivery: nil)
             let memory = try arguments(records, delivery: .memory)
@@ -144,8 +144,8 @@ struct AgentTests {
         try withWorkspace { root, _ in
             let workspace = try Workspace(root)
             let fake = try workspace.file("fake-agent")
-            let command = try RecordAgent.claude.command(preset: workspace.preset("ask"), prompt: "测试对话",
-                                                        model: "", session: nil, delivery: nil)
+            let command = try RecordAgent.claude.command(.init(workspace.preset("ask")), prompt: "测试对话",
+                                                        model: "", session: nil)
             let run = ProcessingRun()
             var received = false
             func reenter() {

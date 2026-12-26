@@ -2,8 +2,7 @@ import Foundation
 
 struct AgentTools {
     let workspace: Workspace
-    let preset: AgentPreset
-    let writable: Bool
+    let invocation: AgentPreset.Invocation
     let run: ProcessingRun
 
     func definitions(for agent: RecordAgent) -> [[String: Any]] {
@@ -15,31 +14,32 @@ struct AgentTools {
             let parameters: [String: Any] = ["type": "object", "properties": properties, "required": required]
             return ["type": "function", "name": name, "description": description, "parameters": parameters, "strict": false]
         }
-        return preset.allowedTools(writable: writable).compactMap { name in
-            switch name {
-            case "Read": return function(name, "读取文本文件，offset 为起始行号（从 1 开始），limit 为行数。", ["file_path"], ["offset", "limit"])
-            case "Glob": return function(name, "按通配符查找文件，** 匹配多级目录。", ["pattern"], ["path"])
-            case "Grep": return function(name, "用正则表达式逐行检索文本，可用 glob 筛选文件。", ["pattern"], ["path", "glob"])
-            case "Edit": return function(name, "替换 Markdown 文件中唯一匹配的文本。", ["file_path", "old_string", "new_string"])
-            case "Write": return function(name, "写入 Markdown 文件，raw 资料只可新建。", ["file_path", "content"])
-            case "WebFetch": return function(name, "用 defuddle 抓取网页并返回 Markdown。", ["url"])
-            case "WebSearch":
+        return invocation.tools.compactMap { tool in
+            let name = tool.rawValue
+            switch tool {
+            case .read: return function(name, "读取文本文件，offset 为起始行号（从 1 开始），limit 为行数。", ["file_path"], ["offset", "limit"])
+            case .glob: return function(name, "按通配符查找文件，** 匹配多级目录。", ["pattern"], ["path"])
+            case .grep: return function(name, "用正则表达式逐行检索文本，可用 glob 筛选文件。", ["pattern"], ["path", "glob"])
+            case .edit: return function(name, "替换 Markdown 文件中唯一匹配的文本。", ["file_path", "old_string", "new_string"])
+            case .write: return function(name, "写入 Markdown 文件，raw 资料只可新建。", ["file_path", "content"])
+            case .webFetch: return function(name, "用 defuddle 抓取网页并返回 Markdown。", ["url"])
+            case .webSearch:
                 // shortcut: DeepSeek 仅 v4-pro 支持此搜索，待专用搜索可与函数工具共用时再适配。
                 return ["type": agent == .openrouter ? "openrouter:web_search" : "web_search"]
-            default: return nil
+            case .skill: return nil
             }
         }
     }
 
     func execute(_ name: String, _ args: [String: Any]) throws -> String {
         try run.checkCancellation()
-        guard preset.allowedTools(writable: writable).contains(name) else { throw FacetError.denied }
+        guard let tool = AgentPreset.Tool(rawValue: name), invocation.tools.contains(tool) else { throw FacetError.denied }
         func string(_ key: String) throws -> String {
             guard let value = args[key] as? String else { throw FacetError("缺少参数 \(key)。") }
             return value
         }
-        switch name {
-        case "Read":
+        switch tool {
+        case .read:
             let file = try readable(string("file_path"), skills: true)
             guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw FacetError.denied }
             let lines = try Markdown.lines(in: String(contentsOf: file, encoding: .utf8))
@@ -60,17 +60,17 @@ struct AgentTools {
             }
             if next <= lines.count { result += "\n用 offset=\(next) 续读。" }
             return result
-        case "Glob", "Grep":
+        case .glob, .grep:
             let pattern = try string("pattern")
-            let regex = name == "Grep" ? try NSRegularExpression(pattern: pattern) : nil
+            let regex = tool == .grep ? try NSRegularExpression(pattern: pattern) : nil
             let glob = regex == nil ? pattern : args["glob"] as? String ?? "**"
             return try search(path: args["path"] as? String ?? ".", glob: glob, regex: regex)
-        case "Edit", "Write":
-            guard writable, preset.output == .records else { throw FacetError.denied }
+        case .edit, .write:
+            guard invocation.writable, invocation.output == .records else { throw FacetError.denied }
             let path = try string("file_path")
             let file = try writableFile(path)
             let data: Data
-            if name == "Edit" {
+            if tool == .edit {
                 guard !file.createOnly else { throw FacetError.denied }
                 let old = try string("old_string")
                 let source = try String(contentsOf: file.url, encoding: .utf8)
@@ -85,7 +85,7 @@ struct AgentTools {
             try run.checkCancellation()
             try data.write(to: file.url, options: file.createOnly ? .withoutOverwriting : .atomic)
             return "已写入 \(path)"
-        case "WebFetch":
+        case .webFetch:
             let address = try string("url")
             guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased()),
                   let host = url.host, !host.isEmpty else { throw FacetError("仅支持 HTTP 或 HTTPS 网址。") }
@@ -95,7 +95,7 @@ struct AgentTools {
             try run.execute(command, executable: executable, in: workspace.root, timeout: 60) { data.append($0) }
             let text = String(decoding: data, as: UTF8.self)
             return text.count > 100_000 ? text.prefix(100_000) + "\n网页过长，已截断。" : text
-        default: throw FacetError.denied
+        case .skill, .webSearch: throw FacetError.denied
         }
     }
 

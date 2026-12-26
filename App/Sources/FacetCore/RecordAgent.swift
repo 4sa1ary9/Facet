@@ -62,9 +62,10 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
         return URL(fileURLWithPath: path)
     }
 
-    func command(preset: AgentPreset, prompt: String, model: String, effort: String = "", session: String?, delivery: DeliveryMethod?) throws -> AgentCommand {
-        let writable = try preset.writable(for: delivery)
-        let system = preset.guidance(writable: writable)
+    func command(_ invocation: AgentPreset.Invocation, prompt: String, model: String,
+                 effort: String = "", session: String?) throws -> AgentCommand {
+        let writable = invocation.writable
+        let system = invocation.instructions
         let content = self == .agy || self == .opencode ? system + "\n\n任务\n" + prompt : prompt
         let request = self == .agy
             ? #"{"event":"user","message":{"content":\#(try quoted(content))}}"# + "\n" : content
@@ -75,7 +76,7 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
         switch self {
         case .claude:
             // Skill 只加载 ~/.claude/skills 的说明，没有写入工具时也是只读的，预设里的技能才能用上。
-            let allowed = preset.allowedTools(writable: writable)
+            let allowed = invocation.tools.map(\.rawValue)
             args = ["-p"] + AgentCommand.claudeStreamOptions + [
                     "--permission-mode", "dontAsk", "--append-system-prompt", system,
                     "--tools", (allowed + (writable ? ["Bash"] : [])).joined(separator: ","),
@@ -84,7 +85,7 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
             if let session { args += ["--resume", session] }
         case .codex:
             args = ["--disable", "hooks", "exec", "--json", "--skip-git-repo-check", "--sandbox", writable ? "workspace-write" : "read-only",
-                    "-c", "approval_policy=\"never\"", "-c", writable || preset.webTools.contains("WebSearch") ? "web_search=\"live\"" : "web_search=\"disabled\"",
+                    "-c", "approval_policy=\"never\"", "-c", invocation.tools.contains(.webSearch) ? "web_search=\"live\"" : "web_search=\"disabled\"",
                     "-c", "sandbox_workspace_write.network_access=\(writable)", "-c", "developer_instructions=" + (try quoted(system))]
             if !effort.isEmpty { args += ["-c", "model_reasoning_effort=" + (try quoted(effort))] }
             args += selection
@@ -231,14 +232,14 @@ extension ProcessingRun {
         let agent = selection.agent
         try beginInvocation(agent.name)
         defer { endInvocation() }
+        let invocation = try AgentPreset.Invocation(preset, delivery: delivery)
         if !agent.isLocal {
-            let writable = try preset.writable(for: delivery)
             if let missing = selection.missing(executable: nil) { throw FacetError(missing) }
-            return try responses(selection, workspace: Workspace(workspace), preset: preset,
-                                 prompt: prompt, writable: writable, session: session)
+            return try responses(selection, workspace: Workspace(workspace), invocation: invocation,
+                                 prompt: prompt, session: session)
         }
-        let command = try agent.command(preset: preset, prompt: prompt, model: selection.model, effort: selection.effort,
-                                        session: session, delivery: delivery)
+        let command = try agent.command(invocation, prompt: prompt, model: selection.model, effort: selection.effort,
+                                        session: session)
         guard let tool = executable ?? agent.executable else { throw FacetError(selection.missingLocal) }
         var reply = FinalReply()
         try execute(command, executable: tool, in: workspace) { try reply.consume($0, agent: agent) }

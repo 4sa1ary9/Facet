@@ -39,7 +39,7 @@ struct TrackTests {
         for online in [true, false] {
             let role = try AgentPreset(id: "track", source: online ? source : source.replacing(", WebSearch, WebFetch", with: ""))
             #expect(role.output == .track && !role.quick)
-            let command = try agent.command(preset: role, prompt: "调研", model: "", session: nil, delivery: nil)
+            let command = try agent.command(.init(role), prompt: "调研", model: "", session: nil)
             let args = command.arguments
             switch agent {
             case .claude:
@@ -56,7 +56,7 @@ struct TrackTests {
             default: Issue.record("应为本机 Agent")
             }
             #expect(throws: FacetError.self) {
-                try agent.command(preset: role, prompt: "", model: "", session: nil, delivery: .knowledge)
+                try agent.command(.init(role, delivery: .knowledge), prompt: "", model: "", session: nil)
             }
         }
     }

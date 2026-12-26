@@ -66,7 +66,7 @@ struct ModelCatalogTests {
             }
         }
         func args(_ agent: RecordAgent) throws -> [String] {
-            try agent.command(preset: role, prompt: "", model: "p/model", effort: "high", session: "id", delivery: nil).arguments
+            try agent.command(.init(role), prompt: "", model: "p/model", effort: "high", session: "id").arguments
         }
         #expect(try args(.claude).joined(separator: " ").contains("--effort high"))
         #expect(try args(.codex).joined(separator: " ").contains(#"-c model_reasoning_effort="high" --model p/model resume id"#))

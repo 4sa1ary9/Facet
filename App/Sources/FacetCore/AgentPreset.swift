@@ -2,14 +2,26 @@ import Foundation
 import Yams
 
 package struct AgentPreset: Identifiable, Equatable, Sendable {
-    static let readTools = ["Read", "Glob", "Grep"]
-    static let webTools = ["WebSearch", "WebFetch"]
-    static let knowledgeTools = ["Edit", "Write", "WebFetch", "WebSearch"]
+    enum Tool: String, Sendable {
+        case read = "Read", glob = "Glob", grep = "Grep", skill = "Skill"
+        case edit = "Edit", write = "Write", webFetch = "WebFetch", webSearch = "WebSearch"
+    }
+
+    private static let readTools: [Tool] = [.read, .glob, .grep]
+    private static let webTools: [Tool] = [.webSearch, .webFetch]
+    private static let knowledgeTools: [Tool] = [.edit, .write, .webFetch, .webSearch]
+
+    private static func toolNames(_ tools: [Tool], writable: Bool) -> [String] {
+        tools.filter { $0 != .skill }.map(\.rawValue) + (writable ? ["defuddle"] : [])
+    }
 
     package enum Output: String, Codable, Sendable {
         case text, picks, study, records, track
         var permission: String { self == .records ? "write" : "read" }
-        var defaultTools: [String] { readTools + (self == .records ? knowledgeTools + ["defuddle"] : self == .track ? webTools : []) }
+        var defaultTools: [String] {
+            let extra = self == .records ? knowledgeTools : self == .track ? webTools : []
+            return toolNames(readTools + extra, writable: self == .records)
+        }
     }
 
     private struct Header: Decodable {
@@ -48,20 +60,29 @@ package struct AgentPreset: Identifiable, Equatable, Sendable {
         output = h.output
     }
 
-    var webTools: [String] { output == .track ? Self.webTools.filter(tools.contains) : [] }
-
-    func writable(for delivery: DeliveryMethod?) throws -> Bool {
-        guard (output == .records) == (delivery != nil), delivery != .later else { throw FacetError.denied }
-        return delivery == .knowledge
+    var webTools: [Tool] {
+        output == .track ? Self.webTools.filter { tools.contains($0.rawValue) } : []
     }
 
-    func allowedTools(writable: Bool) -> [String] {
-        Self.readTools.filter(tools.contains) + ["Skill"] + webTools + (writable ? Self.knowledgeTools : [])
+    struct Invocation: Sendable {
+        let output: Output
+        let writable: Bool
+        let tools: [Tool]
+        let instructions: String
+
+        init(_ preset: AgentPreset, delivery: DeliveryMethod? = nil) throws {
+            guard (preset.output == .records) == (delivery != nil), delivery != .later else { throw FacetError.denied }
+            output = preset.output
+            writable = delivery == .knowledge
+            let reads = readTools.filter { preset.tools.contains($0.rawValue) }
+            tools = reads + [.skill] + preset.webTools + (writable ? knowledgeTools : [])
+            instructions = preset.guidance(tools, writable: writable)
+        }
     }
 
-    func guidance(writable: Bool) -> String {
-        let available = writable ? tools : tools.filter(Self.readTools.contains) + webTools
-        let readOnly = webTools.isEmpty ? "严格只读，不联网、不改文件、不代用户执行写操作，仅给出建议。"
+    private func guidance(_ allowed: [Tool], writable: Bool) -> String {
+        let available = Self.toolNames(allowed, writable: writable)
+        let readOnly = allowed.allSatisfy { !Self.webTools.contains($0) } ? "严格只读，不联网、不改文件、不代用户执行写操作，仅给出建议。"
             : "严格只读，可按需联网查证公开信息，不改文件、不代用户执行写操作。"
         let instructions = switch output {
         case .picks: """

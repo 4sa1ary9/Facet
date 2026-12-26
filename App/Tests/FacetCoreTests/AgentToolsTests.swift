@@ -3,12 +3,47 @@ import Testing
 @testable import FacetCore
 
 struct AgentToolsTests {
+    @Test func apiFunctionsFollowTheSameInvocationAsLocalCommands() throws {
+        try withWorkspace { root, _ in
+            let workspace = try Workspace(root)
+            let source = try #require(AgentPreset.defaults["ask"])
+            let role = try AgentPreset(id: "ask", source: source.replacing("[Read, Glob, Grep]",
+                with: "[Read, Write, Bash, WebSearch, WebFetch, Unknown]"))
+            let query = try AgentPreset.Invocation(role)
+            let tools = AgentTools(workspace: workspace, invocation: query, run: ProcessingRun())
+            let functions = tools.definitions(for: .openai)
+            #expect(functions.count == 1 && functions.first?["type"] as? String == "function")
+            #expect(functions.first?["name"] as? String == "Read")
+            for name in ["Unknown", "Bash", "Skill", "Write", "WebFetch", "WebSearch"] {
+                do {
+                    _ = try tools.execute(name, [:])
+                    Issue.record("执行了未授权工具 \(name)")
+                } catch let error as FacetError {
+                    #expect(error.errorDescription == FacetError.denied.errorDescription)
+                }
+            }
+            #expect(throws: FacetError.self) { try AgentPreset.Invocation(role, delivery: .knowledge) }
+            let records = try #require(AgentPreset.defaults["records"])
+            let delivery = try AgentPreset(id: "records", source: records.replacing(
+                "[Read, Glob, Grep, Edit, Write, WebFetch, WebSearch, defuddle]", with: "[Read, Unknown]"))
+            let knowledge = try AgentPreset.Invocation(delivery, delivery: .knowledge)
+            #expect(knowledge.instructions.contains("工具：Read、Edit、Write、WebFetch、WebSearch、defuddle。"))
+            #expect(!knowledge.instructions.contains("Unknown"))
+            let track = try AgentPreset.Invocation(workspace.preset("track"))
+            let research = AgentTools(workspace: workspace, invocation: track, run: ProcessingRun())
+            let definitions = research.definitions(for: .openai)
+            #expect(definitions.compactMap { $0["name"] as? String } == ["Read", "Glob", "Grep", "WebFetch"])
+            #expect(definitions.contains { $0["type"] as? String == "web_search" })
+            #expect(throws: FacetError.self) { try research.execute("WebSearch", [:]) }
+        }
+    }
+
     @Test func writingAndRawBoundaries() throws {
         try withWorkspace { root, _ in
             let ws = try Workspace(root)
             let role = try ws.preset("records")
-            let tools = AgentTools(workspace: ws, preset: role, writable: true, run: ProcessingRun())
-            let readOnly = AgentTools(workspace: ws, preset: role, writable: false, run: ProcessingRun())
+            let tools = try AgentTools(workspace: ws, invocation: .init(role, delivery: .knowledge), run: ProcessingRun())
+            let readOnly = try AgentTools(workspace: ws, invocation: .init(role, delivery: .memory), run: ProcessingRun())
             let search = tools.definitions(for: .openrouter).last
             #expect(search?["type"] as? String == "openrouter:web_search")
             #expect(tools.definitions(for: .deepseek).last?["type"] as? String == "web_search")
@@ -60,7 +95,7 @@ struct AgentToolsTests {
             let file = external.appendingPathComponent("article.md")
             try Data("第一行\n第二行\n第三行".utf8).write(to: file)
             let ws = try Workspace(root)
-            let tools = AgentTools(workspace: ws, preset: try ws.preset("ask"), writable: false, run: ProcessingRun())
+            let tools = try AgentTools(workspace: ws, invocation: .init(ws.preset("ask")), run: ProcessingRun())
             let text = try tools.execute("Read", ["file_path": "extra/article.md", "offset": 2, "limit": 1])
             #expect(text.hasPrefix("第二行") && text.contains("offset=3"))
             #expect(try tools.execute("Read", ["file_path": file.path]).contains("第一行"))

@@ -136,8 +136,8 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 12. **先选择，再用最新快照确认。** `TodayModel.updateStudy` 在用户操作前读取最新学习状态，读取失败就返回错误。尝试写入后重新加载，即使阅读快照生成失败也能显示已追加的日志。`WorkspaceDocument` 保存手动选中的任务、来源任务和阅读行。`Learning.scheduledTask` 依次按这三项匹配，都没有时取本页第一项。整篇确认独立匹配整页任务。`StudyTask.needsGrade` 标明知识点已学过、完成时要自评。确认材料或退回候选时核对原任务及其加入时间，避免操作已替换的任务。整页阅读与对应复习一起完成时只扣阅读分钟，题块按独立 ID 计时。
 13. **锁住进度文件所在目录。** 原子替换会改变文件描述符对应的对象。投递执行、重新处理、整理为笔记、人工核对与已有 .facet 的实际移动共用同一目录锁。空工作区的移动不会为取锁新建 .facet。稍后读使用文件原位追加和勾选，保留自身的文件锁。
 14. **区分执行结果和回写状态。** `DeliveryOutcome` 只表示产出链接或处理错误。回写本身失败时 `ProcessingResult.Status.check` 可同时带原链接和新错误。保留 processing.json 的可空字段和独立的 finished 标记。
-15. **传输层只交付最终回复。** 本机 Agent 读取 CLI 结果和会话。API 在每轮 SSE 完整结束后解析，原样保留返回项，按顺序补齐工具结果。自由对话续接沿用原指令和工具，仅追加消息并更新思考强度。`AgentResponse.decode` 处理说明文字。Recommendation、RecordDelivery 和 StudyAdvice 分别解释各自的结构。
-16. **由操作决定写权限。** `ProcessingRun.ask` 没有写入参数。只有 records 预设与 knowledge 投递配对才能请求写操作。Claude 与 API 共用工具名单，API 执行时再次检查权限和路径，raw 只允许新建和更新 README.md。其他 CLI 传各自的只读或写入模式，未假设它们提供相同的文件系统隔离。
+15. **传输层只交付最终回复。** 本机 Agent 读取 CLI 结果和会话。API 在每轮 SSE 完整结束后解析，原样保留返回项，按顺序补齐工具结果。续接 API 自由对话时沿用原指令，追加消息并更新思考强度。发出的函数声明和本地执行都限于原会话与当前授权的交集。收窄时仅在本轮补充实际可用工具，不改写原会话的指令和授权上限。`AgentResponse.decode` 处理说明文字。Recommendation、RecordDelivery 和 StudyAdvice 分别解释各自的结构。
+16. **由操作决定写权限。** `ProcessingRun.ask` 没有写入参数。只有 records 预设与 knowledge 投递配对才能请求写操作。`ProcessingRun.invoke` 在分流前生成 `AgentPreset.Invocation`，用同一组工具生成提示、Claude 参数和 API 声明。Skill 只由 Claude 调用，API 的搜索由服务商执行。`AgentTools` 按枚举检查函数权限和路径，raw 只允许新建和更新 README.md。其他 CLI 传各自的只读或写入模式，未假设它们提供相同的文件系统隔离。
 17. **每个 ProcessingRun 同时只允许一次调用。** 同一把锁管理调用时限、进程组和当前网络请求。每次调用共用 20 分钟，API 最多 50 轮，defuddle 和模型目录命令各限 60 秒。进程异常退出也要等待输入写入结束并回收子进程。
 18. **在传输边界验证协议。** CLI 测试以只读 fixture 和库外缓存启动与实际命令相同的服务器。SDK 内存传输只替换 stdio。Core 测试不依赖 MCP、ArgumentParser 或可执行目标。
 19. **查询规则属于 Core。** `QueryLimits` 管理条数与页长，`Index.list` 用枚举穷举列表类别，接口仍接收字符串。可执行程序只翻译为选项和 MCP schema。`FACET_WORKSPACE` 仍只影响 App，CLI 使用显式参数。

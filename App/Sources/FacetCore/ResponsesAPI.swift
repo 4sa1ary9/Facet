@@ -14,28 +14,45 @@ extension AgentSelection {
 }
 
 extension ProcessingRun {
-    func responses(_ selection: AgentSelection, workspace: Workspace, preset: AgentPreset,
-                   prompt: String, writable: Bool, session: String?) throws -> AgentResponse {
-        let tools = AgentTools(workspace: workspace, preset: preset, writable: writable, run: self)
+    func responses(_ selection: AgentSelection, workspace: Workspace, invocation: AgentPreset.Invocation,
+                   prompt: String, session: String?) throws -> AgentResponse {
+        let tools = AgentTools(workspace: workspace, invocation: invocation, run: self)
         let id = session ?? UUID().uuidString
         let file = sessionsDirectory.appendingPathComponent(id + ".json")
-        var body: Item
+        var definitions = tools.definitions(for: selection.agent)
+        var functions = definitions.compactMap { $0["name"] as? String }
+        var sessionBody: Item
         var input: [Item]
-        if preset.output == .text, session != nil {
+        let instructions: String
+        if invocation.output == .text, session != nil {
             guard UUID(uuidString: id) != nil, FileManager.default.fileExists(atPath: file.path) else {
                 throw FacetError("上次会话已过期，请新建对话。")
             }
-            guard let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? Item,
-                  let history = saved["input"] as? [Item], saved["model"] as? String == selection.model
+            guard var saved = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? Item,
+                  let original = saved["tools"] as? [Item],
+                  let originalInstructions = saved["instructions"] as? String,
+                  let history = saved.removeValue(forKey: "input") as? [Item], saved["model"] as? String == selection.model
             else { throw FacetError("无法读取上次会话，请新建对话。") }
-            body = saved
+            // 续接只开放原会话与当前预设都允许的函数，不覆盖会话最初的授权。
+            definitions = original.filter { item in
+                guard let name = item["name"] as? String, item["type"] as? String == "function" else { return false }
+                return functions.contains(name)
+            }
+            functions = definitions.compactMap { $0["name"] as? String }
+            instructions = original.count == definitions.count ? originalInstructions
+                : originalInstructions + "\n本轮可用工具以此为准：\(functions.isEmpty ? "无" : functions.joined(separator: "、"))。"
+            sessionBody = saved
             input = history
         } else {
-            body = ["model": selection.model, "instructions": preset.guidance(writable: writable),
-                    "tools": tools.definitions(for: selection.agent), "store": false, "stream": true]
+            instructions = invocation.instructions
+            sessionBody = ["model": selection.model, "instructions": instructions,
+                           "tools": definitions, "store": false, "stream": true]
             input = []
         }
-        body["reasoning"] = selection.effort.isEmpty ? nil : ["effort": selection.effort]
+        sessionBody["reasoning"] = selection.effort.isEmpty ? nil : ["effort": selection.effort]
+        var body = sessionBody
+        body["tools"] = definitions
+        body["instructions"] = instructions
         input.append(["role": "user", "content": prompt])
         var request = try selection.request("responses")
         request.timeoutInterval = Double(Self.timeout)
@@ -62,11 +79,11 @@ extension ProcessingRun {
                 let content = message?["content"] as? [Item] ?? []
                 let text = content.filter { $0["type"] as? String == "output_text" }.compactMap { $0["text"] as? String }.joined()
                 guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw incomplete }
-                if preset.output == .text {
-                    body["input"] = input
-                    try saveSession(body, to: file)
+                if invocation.output == .text {
+                    sessionBody["input"] = input
+                    try saveSession(sessionBody, to: file)
                 }
-                return AgentResponse(text: text, session: preset.output == .text ? id : nil)
+                return AgentResponse(text: text, session: invocation.output == .text ? id : nil)
             }
             for call in calls {
                 try checkCancellation()
@@ -74,6 +91,7 @@ extension ProcessingRun {
                       let arguments = call["arguments"] as? String else { throw incomplete }
                 let output: String
                 do {
+                    guard functions.contains(name) else { throw FacetError.denied }
                     guard let args = try JSONSerialization.jsonObject(with: Data(arguments.utf8)) as? Item
                     else { throw FacetError("工具参数无效。") }
                     output = try tools.execute(name, args)

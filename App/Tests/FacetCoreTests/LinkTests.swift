@@ -299,6 +299,57 @@ extension IndexTests {
         }
     }
 
+    @Test func renamedLibraryKeepsItsCardRulesDuringProjection() throws {
+        try withWorkspace { root, db in
+            let library = root.appendingPathComponent("archive")
+            try FileManager.default.createDirectory(at: library.appendingPathComponent("wiki"), withIntermediateDirectories: true)
+            try Data("facet: 1\ncards: []\nmodes:\n  sources: {include: ['wiki/**']}\n".utf8)
+                .write(to: library.appendingPathComponent("facet.yaml"))
+            // 入库的原始文档允许相同的外部 ID，清单明确不从它们生成卡片。
+            for name in ["甲", "乙"] {
+                try Data("---\nid: duplicate\n---\n".utf8).write(to: library.appendingPathComponent("wiki/\(name).md"))
+            }
+            let index = try Index(workspace: root, databaseURL: db)
+            #expect(try index.list(library: "archive", filter: "cards").isEmpty)
+            let moves = [("archive", "sources")]
+            let preview = try index.move(moves)
+            let applied = try index.move(moves, apply: true)
+            #expect(preview.total.movedFiles == applied.total.movedFiles)
+            let renamed = try Index(workspace: root, scope: "sources:sources", databaseURL: db)
+            #expect(try renamed.list(filter: "documents").count == 2)
+            #expect(try renamed.list(filter: "cards").isEmpty)
+        }
+    }
+
+    @Test func fixedLibraryIDDoesNotFreezeDirectoryRules() throws {
+        try withWorkspace { root, db in
+            let library = root.appendingPathComponent("career")
+            let config = root.appendingPathComponent(".facet/workspace.json")
+            for folder in [library, config.deletingLastPathComponent()] {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+            try Data(#"{"scopes":{"work":["jobs"]}}"#.utf8).write(to: config)
+            try Data("facet: 1\nid: jobs\n".utf8).write(to: library.appendingPathComponent("facet.yaml"))
+            let question = Data("---\nid: bank\n---\n问题 ^q-one\n".utf8)
+            let practice = library.appendingPathComponent("qbank-practice.md")
+            try question.write(to: library.appendingPathComponent("qbank.md"))
+            try question.write(to: practice)
+            var index = try Index(workspace: root, databaseURL: db)
+            #expect(try index.list(library: "jobs", filter: "cards").count == 1)
+            #expect(throws: FacetError.self) { try index.move([("career", "archive")]) }
+            #expect(throws: FacetError.self) { try index.move([("agent", "work")]) }
+
+            try Data("甲 ^q-two\n乙 ^q-two\n".utf8).write(to: practice)
+            try index.refresh()
+            #expect(throws: FacetError.self) { try index.move([("career", "archive")]) }
+            try Data("另一题 ^q-two\n".utf8).write(to: practice)
+            try index.refresh()
+            _ = try index.move([("career", "work")], apply: true)
+            let renamed = try Index(workspace: root, scope: "work", databaseURL: db)
+            #expect(try renamed.list(filter: "cards").compactMap(\.block).sorted() == ["q-one", "q-two"])
+        }
+    }
+
     @Test func careerAsLibrary() throws {
         try withWorkspace { root, db in
             let before = try Index(workspace: root, databaseURL: db)

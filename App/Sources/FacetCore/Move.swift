@@ -50,7 +50,7 @@ extension Index {
 private struct MovePlan {
     private let index: Index
     private let moves: [(String, String)]
-    private var ids = [String: String]()
+    private var destinations = [String: Library]()
     private var redirects = [String: String]()
     private var physical = [String: String]()
     private var writes = [String: (original: Data, edited: Data)]()
@@ -99,9 +99,8 @@ private struct MovePlan {
         let fm = FileManager.default
         for library in index.libraries {
             let folder = index.graph.folders[library.id]!
-            if folder.hasPrefix("/") { ids[folder] = library.id; continue }
-            guard !folder.contains("/") else { throw FacetError("移动仅支持工作区内的一级目录库。") }
-            ids[folder] = library.id
+            guard folder.hasPrefix("/") || !folder.contains("/") else { throw FacetError("移动仅支持工作区内的一级目录库。") }
+            destinations[folder] = library
         }
         var endpoints = [String]()
         for (src, dst) in moves {
@@ -127,30 +126,30 @@ private struct MovePlan {
             }
             let folder = String(src.split(separator: "/")[0])
             let dest = String(dst.split(separator: "/")[0])
-            guard let id = ids[folder], let library = index.libraries.first(where: { $0.id == id }),
-                  !dest.contains(":"), !workspace.scopes.keys.contains(dest) else { throw FacetError("无效的库：\(src) → \(dst)") }
+            guard let library = destinations[folder], !dest.contains(":") else { throw FacetError("无效的库：\(src) → \(dst)") }
             let directory = try from.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
             guard directory || (dst.contains("/") && (from.pathExtension.lowercased() == "md") == (to.pathExtension.lowercased() == "md")) else {
                 throw FacetError("文件必须留在库内，且不能改变 Markdown 类型。")
             }
             if !src.contains("/") {
                 guard !workspace.explicitLibraries, !dst.contains("/") else { throw FacetError("整库改名需要自动发现库和新的一级目录。") }
-                ids.removeValue(forKey: src)
-                ids[dest] = library.manifest.id ?? dest
-            } else if ids[dest] == nil {
+                destinations.removeValue(forKey: src)
+                destinations[dest] = Library(root: to, manifest: library.manifest)
+            } else if destinations[dest] == nil {
                 guard !workspace.explicitLibraries else { throw FacetError("目标库未列入 workspace.json。") }
-                ids[dest] = dest
+                destinations[dest] = Library(root: workspace.root.appendingPathComponent(dest, isDirectory: true))
             }
             guard src.lowercased() != folder.lowercased() + "/facet.yaml", dst.lowercased() != dest.lowercased() + "/facet.yaml",
                   src == folder || dst != dest || !fm.fileExists(atPath: from.appendingPathComponent("facet.yaml").path) else {
                 throw FacetError("不能单独移动库清单或改变库 ID 配置。")
             }
-            report.count(id, moved: directory ? try fileCount(in: from) : 1)
+            report.count(library.id, moved: directory ? try fileCount(in: from) : 1)
         }
         var seen = Set<String>()
-        for id in ids.values where !seen.insert(id).inserted {
-            throw FacetError("移动后库 ID 重复：\(id)")
+        for library in destinations.values where !seen.insert(library.id).inserted {
+            throw FacetError("移动后库 ID 重复：\(library.id)")
         }
+        try workspace.validateScopeNames(against: seen)
     }
 
     private func fileCount(in directory: URL) throws -> Int {
@@ -171,53 +170,60 @@ private struct MovePlan {
         return dst + file.dropFirst(src.count)
     }
 
-    private func project(_ key: String) -> String {
-        let file = moved(index.graph.physical(key))
-        if file.hasPrefix("/") { return key }
+    private func destination(of file: String) -> (library: Library, relative: String, path: String) {
         let pieces = file.split(separator: "/", maxSplits: 1)
-        return ids[String(pieces[0])]! + "/" + pieces[1]
+        let library = destinations[String(pieces[0])]!
+        let relative = String(pieces[1])
+        return (library, relative, library.id + "/" + relative)
+    }
+
+    private func project(_ key: String) -> String {
+        let source = index.graph.physical(key)
+        let file = moved(source)
+        return source == file ? key : destination(of: file).path
     }
 
     private mutating func projectLearning() throws {
-        let libraries = Dictionary(uniqueKeysWithValues: index.libraries.map { ($0.id, $0) })
         var original = [String: String]()
         var owners = [String: String]()
         for (key, doc) in index.documents {
-            let new = project(key)
             let source = index.graph.physical(key)
-            let destination = moved(source)
-            if source != destination {
-                physical[source] = destination
+            let file = moved(source)
+            let target = source == file ? nil : destination(of: file)
+            let new = target?.path ?? key
+            var projected = Set<String>()
+            if let target {
+                physical[source] = file
                 redirects[key] = new
+                // 整库改名可能保留库 ID 却改变题库规则，先检查目标文件自身的卡片。
+                for card in doc.note.cards(in: target.library, relative: target.relative) {
+                    let id = doc.cardID(card, at: new)
+                    guard projected.insert(id).inserted else {
+                        throw FacetError("移动后知识点 ID 重复：\(id)（\(new)）。")
+                    }
+                }
             }
-            var cards = doc.cards
-            for card in cards {
+            // 即使目标规则不再生成原卡片，也要为它的历史保留 ID。
+            for card in doc.cards {
                 let id = doc.cardID(card)
-                if let other = original.updateValue(key, forKey: id), new != key || project(other) != other {
+                if let other = original.updateValue(key, forKey: id), target != nil || redirects[other] != nil {
                     throw FacetError("知识点 ID 已重复，无法判断历史归属：\(id)（\(other)、\(key)）。")
                 }
-                if new != key { redirects[id] = doc.cardID(card, at: new) }
+                let next = new == key ? id : doc.cardID(card, at: new)
+                if new != key { redirects[id] = next }
+                projected.insert(next)
             }
-            if new != key {
-                // 只有原卡片有历史。目标规则新增的卡片只参与冲突检查。
-                let parts = new.split(separator: "/", maxSplits: 1)
-                let id = String(parts[0])
-                let target = libraries[id] ?? Library(id: id, root: index.workspace.root.appendingPathComponent(id), manifest: Manifest())
-                cards += doc.note.cards(in: target, relative: String(parts[1]))
-            }
-            for card in cards {
-                let projected = doc.cardID(card, at: new)
-                if let other = owners[projected], other != key, new != key || project(other) != other {
-                    throw FacetError("移动会合并不同知识点的记录：\(projected)（\(other)、\(key)）。")
+            for id in projected {
+                if let other = owners.updateValue(key, forKey: id), target != nil || redirects[other] != nil {
+                    throw FacetError("移动会合并不同知识点的记录：\(id)（\(other)、\(key)）。")
                 }
-                owners[projected] = key
             }
         }
     }
 
     private mutating func rewriteNotes() throws -> LinkGraph {
         let graph = index.graph
-        let folders = ids.map { ($1, $0) }
+        let folders = destinations.map { ($1.id, $0) }
         var assets = [String: String]()
         for (key, actual) in graph.assets {
             if key != actual && project(actual) != actual { throw FacetError("移动目标涉及符号链接：\(key)") }
@@ -238,7 +244,7 @@ private struct MovePlan {
                 notes[new] = doc.note
             }
         }
-        let rules = Dictionary(uniqueKeysWithValues: ids.values.map { ($0, Rule.all) })
+        let rules = Dictionary(uniqueKeysWithValues: destinations.values.map { ($0.id, Rule.all) })
         let projected = LinkGraph(folders: folders, rules: rules, notes: notes, assets: assets)
 
         for (key, doc) in index.documents {

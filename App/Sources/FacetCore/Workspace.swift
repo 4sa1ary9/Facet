@@ -58,8 +58,8 @@ package struct Library: Sendable {
     let manifest: Manifest
     fileprivate(set) var protectedRawPaths = Set<String>()
 
-    init(id: String, root: URL, manifest: Manifest) {
-        self.id = id
+    init(id: String? = nil, root: URL, manifest: Manifest = Manifest()) {
+        self.id = id ?? manifest.id ?? root.lastPathComponent
         self.root = root
         self.manifest = manifest
         protectedRawPaths = Set(declaredRawDirectories.map { $0.path.lowercased() })
@@ -169,10 +169,10 @@ package struct Workspace: Sendable {
                     throw FacetError("“\(file.path)”中的 color 请使用 \(names)。")
                 }
             }
-            let id = source.id ?? manifest.id ?? dir.lastPathComponent
+            let library = Library(id: source.id, root: dir, manifest: manifest)
+            let id = library.id
             guard !id.isEmpty, !id.hasPrefix("."), !id.contains("/"), !id.contains(":"),
                   ids.insert(id).inserted else { throw FacetError("库 ID“\(id)”无效或重复，请使用唯一名称，不能以点开头或包含斜杠、冒号。") }
-            let library = Library(id: id, root: dir, manifest: manifest)
             guard Set(library.modes.keys).isDisjoint(with: (manifest.scopes ?? [:]).keys) else {
                 throw FacetError("库“\(id)”的模式与专题重名，请修改 facet.yaml。")
             }
@@ -187,6 +187,10 @@ package struct Workspace: Sendable {
             }
             return library
         }
+        try validateScopeNames(against: ids)
+    }
+
+    func validateScopeNames(against ids: Set<String>) throws {
         guard ids.isDisjoint(with: scopes.keys), scopes.keys.allSatisfy({ !$0.isEmpty && !$0.contains(":") }) else {
             throw FacetError("工作区范围名称不能为空、与库重名或包含冒号。")
         }

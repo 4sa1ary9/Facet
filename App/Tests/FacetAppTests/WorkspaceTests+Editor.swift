@@ -95,8 +95,17 @@ extension WorkspaceTests {
     }
 
     /// 把视图画成位图，返回查询某一行实际画出的左右边界的函数。
-    private func inkReader(of view: NSView) throws -> (CGRect) -> (CGFloat, CGFloat)? {
-        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    private func inkReader(of view: NSView, force1x: Bool = false) throws -> (CGRect) -> (CGFloat, CGFloat)? {
+        let bitmap: NSBitmapImageRep
+        if force1x {
+            // 在 Retina 屏幕上也按每点一个像素检查，超宽公式缩小后可能丢失笔画。
+            bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(ceil(view.bounds.width)),
+                pixelsHigh: Int(ceil(view.bounds.height)), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            bitmap.size = view.bounds.size
+        } else {
+            bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        }
         view.cacheDisplay(in: view.bounds, to: bitmap)
         let pixels = try #require(bitmap.bitmapData)
         let alpha = bitmap.bitmapFormat.contains(.alphaFirst) ? 0 : 3
@@ -177,7 +186,7 @@ extension WorkspaceTests {
         #expect(editor.text == text)
     }
 
-    @Test func displayMathFollowsTheColumn() async throws {
+    @Test(.serialized, arguments: [false, true]) func displayMathFollowsTheColumn(force1x: Bool) async throws {
         let document = WorkspaceDocument()
         let editor = document.editor
         let view = editor.textView
@@ -206,21 +215,22 @@ extension WorkspaceTests {
                     editor.scrollView.frame.size.width = width
                     editor.layoutColumn()
                     editor.ensureFullLayout()
-                    let ink = try inkReader(of: view)
+                    let ink = try inkReader(of: view, force1x: force1x)
                     let origin = view.textContainerOrigin
                     let right = origin.x + (view.textContainer?.size.width ?? 0)
                     let left = view.bounds.width - right  // 正文列在视图里居中
+                    let label = "\(size) · \(document.mode) · \(width)"
                     let bounds = try starts.map { start in
                         let location = try #require(content.location(content.documentRange.location, offsetBy: start))
                         let fragment = try #require(layout.textLayoutFragment(for: location))
-                        return try #require(ink(fragment.layoutFragmentFrame.offsetBy(dx: origin.x, dy: origin.y)))
+                        return try #require(ink(fragment.layoutFragmentFrame.offsetBy(dx: origin.x, dy: origin.y)), "\(label) · \(start)")
                     }
-                    let label = "\(size) · \(document.mode) · \(width)"
                     let edge = CGFloat(size) / 4
                     #expect(abs(bounds[0].0 + bounds[0].1 - left - right) < edge, "没有居中：\(label)")
                     halves.insert(Int((view.bounds.midX - bounds[1].0).rounded()))
                     #expect(abs(bounds[1].1 - right) < edge, "编号没有靠右：\(label)")
-                    #expect(abs(bounds[2].0 - left) < edge && abs(bounds[2].1 - right) < edge, "超宽公式没有铺满正文列：\(label)")
+                    #expect(abs(bounds[2].0 - left) < edge && abs(bounds[2].1 - right) < edge,
+                            "超宽公式没有铺满正文列：\(label) · \(bounds[2]) · \(left)...\(right)")
                     #expect(abs(bounds[3].1 - right) < edge, "引用里的公式没有收在正文列内：\(label)")
                 }
                 #expect(halves.max()! - halves.min()! <= 1, "带编号的公式没有居中：\(size) · \(document.mode)")

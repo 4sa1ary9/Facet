@@ -51,15 +51,23 @@ final class MathRenderer: NSObject, WKNavigationDelegate {
 
         /// 块级公式在正文列里居中，编号靠右；两者会相碰时公式左移让开。
         func drawDisplay(from left: CGFloat, to right: CGFloat, top: CGFloat) {
-            let split = width - tag + 2 * pad, k = image.size.width / (width + 2 * pad)
-            func draw(_ from: CGFloat, _ to: CGFloat, at x: CGFloat) {
+            let full = width + 2 * pad
+            let scale = full / image.size.width
+            func draw(_ from: CGFloat, _ to: CGFloat, at x: CGFloat, opacity: CGFloat = 1) {
                 image.draw(in: CGRect(x: x, y: top - pad, width: to - from, height: lineHeight + 2 * pad),
-                           from: CGRect(x: from * k, y: 0, width: (to - from) * k, height: image.size.height),
-                           operation: .sourceOver, fraction: 1, respectFlipped: true,
+                           from: CGRect(x: from / scale, y: 0, width: (to - from) / scale, height: image.size.height),
+                           operation: .sourceOver, fraction: opacity, respectFlipped: true,
                            hints: [.interpolation: NSImageInterpolation.high.rawValue])
             }
-            draw(0, split, at: min((left + right - width + tag) / 2, right - width) - pad)
-            if tag > 0 { draw(split, width + 2 * pad, at: right - tag + pad) }
+            if width + tag >= right - left {
+                // 公式与编号已经相邻。整张缩小时细笔画会被平均成近乎透明的像素，按缩小比例补绘。
+                let x = right - width - pad
+                draw(0, full, at: x)
+                if scale < 1 { draw(0, full, at: x, opacity: 1 - scale) }
+            } else {
+                draw(0, full - tag, at: (left + right - width + tag) / 2 - pad)
+                if tag > 0 { draw(full - tag, full, at: right - tag + pad) }
+            }
         }
     }
 

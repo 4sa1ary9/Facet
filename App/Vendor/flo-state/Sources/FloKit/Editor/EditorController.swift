@@ -64,9 +64,22 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         set { applier.images.resolvePath = newValue }
     }
 
-    @MainActor public var editingTableCell: Bool {
-        guard let cell = textView.window?.firstResponder as? CellEditor else { return false }
-        return cell.isDescendant(of: scrollView)
+    @MainActor private var activeCell: CellEditor? {
+        guard let cell = textView.window?.firstResponder as? CellEditor, cell.isDescendant(of: scrollView) else { return nil }
+        return cell
+    }
+
+    @MainActor public var editingTableCell: Bool { activeCell != nil }
+    @MainActor package var composingInCell: Bool { activeCell?.hasMarkedText() == true }
+
+    // 保留整篇 Markdown 上下文，预演不结束组字，也不写入编辑历史。
+    @MainActor package var draftText: String? {
+        guard let cell = activeCell else { return text }
+        guard let table = cell.delegate as? TableOverlayView else { return nil }
+        guard let change = table.draftChange else { return text }
+        let doc = state.doc
+        guard change.to <= doc.length else { return nil }
+        return ChangeSet([change], docLength: doc.length).apply(to: doc).string
     }
 
     @MainActor package func setMode(_ mode: RenderPlanner.Mode) {
@@ -357,7 +370,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
         let reflow = widthChanged || theme.baseSize != size || theme.lineHeight != lineHeight
             || theme.paragraphSpacing != paragraphSpacing || theme.fontFamilies != families || theme.codeFamily != codeFamily
         // 跟随系统切换深浅色时，不结束正在编辑的单元格。
-        if reflow, (textView.window?.firstResponder as? CellEditor)?.hasMarkedText() != true {
+        if reflow, !composingInCell {
             commitTableCell()
         }
         let anchor = scrollAnchor()

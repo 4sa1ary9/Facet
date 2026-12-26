@@ -259,8 +259,7 @@ extension BrowserModel {
     }
 
     private func finishEditing(_ tab: WorkspaceDocument) {
-        guard !tab.composing else { return }
-        tab.editor.commitTableCell()
+        guard tab.commitInput() else { return }
         autosaveIfNeeded(tab)
     }
 

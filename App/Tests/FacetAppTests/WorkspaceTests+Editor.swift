@@ -5,6 +5,64 @@ import Testing
 @testable import FloKit
 
 extension WorkspaceTests {
+    @Test func composingInTableDoesNotCommitOnSaveMoveOrModeChange() async throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 540),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let folder = app.root.appendingPathComponent("books/wiki", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let note = folder.appendingPathComponent("表格.md")
+        let source = "|标题|数量|\n|---|---|\n|旧|1|\n\n表格下方"
+        try Data(source.utf8).write(to: note)
+        let linked = folder.appendingPathComponent("乙.md")
+        let other = folder.appendingPathComponent("丙.md")
+        try Data("乙".utf8).write(to: linked)
+        try Data("丙".utf8).write(to: other)
+        let browser = app.browser()
+        browser.openNote(note)
+        let document = browser.active
+        let editor = document.editor
+        window.contentView = editor.scrollView
+        editor.layoutColumn()
+        editor.ensureFullLayout()
+        let overlay = try #require(editor.tableOverlay)
+        overlay.pendingEdit = (0, 1, 0)
+        overlay.sync()
+        let field = try #require(window.firstResponder as? CellEditor)
+        field.setMarkedText("旧 ", selectedRange: NSRange(location: 2, length: 0),
+                            replacementRange: NSRange(location: 0, length: 1))
+        #expect(editor.draftText == source)
+        // 单元格开头的波浪线位于表格行内，不会开启代码围栏。
+        let draft = "~~~ [[乙]]"
+        field.insertText(draft, replacementRange: field.markedRange())
+        field.setMarkedText("pin", selectedRange: NSRange(location: 3, length: 0),
+                            replacementRange: NSRange(location: NSNotFound, length: 0))
+        try #require(document.composing)
+        try #require(field.string == draft + "pin")
+        browser.save()
+        #expect(document.composing && editor.text == source)
+        #expect(throws: FacetError.self) { try browser.relocate(note, into: folder, name: "改名") }
+        while browser.refreshing { await Task.yield() }
+        #expect(throws: FacetError.self) { try browser.relocate(linked, into: folder, name: "新乙") }
+        while browser.refreshing { await Task.yield() }
+        try browser.relocate(other, into: folder, name: "新丙")
+        while browser.refreshing { await Task.yield() }
+        #expect(fm.fileExists(atPath: linked.path) && fm.fileExists(atPath: folder.appendingPathComponent("新丙.md").path))
+        browser.activate(document)
+        #expect(document.composing && window.firstResponder === field)
+        let size = browser.reading.size
+        browser.resizeText(by: 1)
+        #expect(browser.reading.size == size)
+        browser.chooseMode(.source)
+        #expect(document.mode == .live && app.defaults.string(forKey: DefaultsKey.noteMode) == nil)
+        #expect(try String(contentsOf: note, encoding: .utf8) == source)
+        try #require(field.hasMarkedText() && window.firstResponder === field)
+        field.insertText("拼", replacementRange: field.markedRange())
+        browser.save()
+        let saved = try String(contentsOf: note, encoding: .utf8)
+        #expect(saved.contains(draft + "拼") && !saved.contains("pin") && !document.modified)
+    }
+
     @Test func tableSelectionCopiesRenderedText() throws {
         let editor = WorkspaceDocument().editor
         let source = "| 甲 | 乙 |\n| --- | --- |\n| `code` $x$ | ![示意图](missing.png) |\n| **重点** | [资料](url) |"

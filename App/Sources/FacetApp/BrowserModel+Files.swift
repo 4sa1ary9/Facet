@@ -60,8 +60,7 @@ extension BrowserModel {
             let workspace = try Workspace(root)
             let tab = creating ? nil : documents.first { $0.file == url }
             if let tab {
-                guard !tab.composing else { throw FacetError("请先完成输入。") }
-                tab.editor.commitTableCell()
+                guard tab.commitInput() else { throw FacetError("请先完成输入。") }
                 guard !tab.modified else { throw FacetError("笔记有未保存的修改，请先保存。") }
             }
             if action == .trash {
@@ -97,9 +96,10 @@ extension BrowserModel {
         var drafts = Set<String>()
         for tab in documents {
             guard let relative = tab.file?.path(relativeTo: root), let path = tab.path else { continue }
-            tab.editor.commitTableCell()
-            guard tab.modified || tab.editor.textView.hasMarkedText() else { continue }
-            if current.draftReferences(tab.editor.text, from: path, target: old) {
+            let committed = tab.commitInput()
+            guard !committed || tab.modified else { continue }
+            guard let draft = tab.editor.draftText else { throw FacetError("表格正在更新，请完成输入后再移动。") }
+            if current.draftReferences(draft, from: path, target: old) {
                 throw FacetError("“\(title(of: tab))”的草稿引用了要移动的内容，请先保存。")
             }
             drafts.insert(relative)

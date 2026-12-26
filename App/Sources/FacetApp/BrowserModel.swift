@@ -80,7 +80,7 @@ final class BrowserModel {
             }
             return
         }
-        guard !isPDF, !editor.textView.hasMarkedText() else { return }
+        guard !isPDF, !active.composing else { return }
         let sizes = ReadingStyle.sizes
         reading.size = step == 0 ? ReadingStyle().size : min(sizes.upperBound, max(sizes.lowerBound, reading.size + step))
     }
@@ -461,10 +461,7 @@ final class BrowserModel {
 
     private func save(_ tab: WorkspaceDocument, automatic: Bool = false) {
         let editor = tab.editor
-        if !automatic {
-            guard !tab.composing else { message = "请先完成输入再保存。"; return }
-            editor.commitTableCell()
-        }
+        guard automatic || tab.commitInput() else { message = "请先完成输入再保存。"; return }
         guard let file = tab.file, let library = tab.library, tab.editable, tab.modified else { return }
         tab.autosaveTask?.cancel()
         do {
@@ -496,8 +493,7 @@ final class BrowserModel {
     }
 
     func saveCopy(_ tab: WorkspaceDocument, to target: URL) throws {
-        guard !tab.composing else { throw FacetError("请先完成输入再另存。") }
-        tab.editor.commitTableCell()
+        guard tab.commitInput() else { throw FacetError("请先完成输入再另存。") }
         let data = tab.encodedText
         let library = try Workspace(root).saveDraftCopy(data, to: target)
         tab.relocate(to: target, in: library)
@@ -527,8 +523,7 @@ final class BrowserModel {
     }
 
     func canLeave(_ tab: WorkspaceDocument) -> Bool {
-        guard !tab.composing else { message = "请先完成输入再关闭。"; return false }
-        tab.editor.commitTableCell()
+        guard tab.commitInput() else { message = "请先完成输入再关闭。"; return false }
         autosaveIfNeeded(tab)
         guard tab.modified else { return true }
         let alert = NSAlert()

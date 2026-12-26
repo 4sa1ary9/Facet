@@ -617,17 +617,29 @@ final class TableOverlayView: NSView, NSTextViewDelegate {
         needsDisplay = true
     }
 
+    private var editedGrid: TableGrid {
+        var result = grid!
+        if let e = editing, let field = editorField, field.string != field.original {
+            result.setCell(e.row, e.col, editable: field.string)
+        }
+        return result
+    }
+
+    var draftChange: Change? {
+        let draft = editedGrid
+        guard draft != grid else { return nil }
+        return Change(from: from, to: to, insert: draft.markdown)
+    }
+
     /// Ends editing; `move` = then edit another cell (row/col deltas; Tab past the last cell adds a row).
     /// `refocus`: give the text back the keyboard (not when focus already went elsewhere).
     func endEditing(commit doCommit: Bool, move: (dr: Int, dc: Int)? = nil, refocus: Bool = true) {
         guard let e = editing, let ed = editorField else { return }
+        var g = doCommit ? editedGrid : grid!
         editing = nil
-        let text = ed.string
         ed.onResign = nil
         ed.delegate = nil
         editorField = nil
-        var g = grid!
-        if doCommit && text != ed.original { g.setCell(e.row, e.col, editable: text) }
         var nextCell: (Int, Int)? = nil
         if let m = move {
             var r = e.row + m.dr, c = e.col + m.dc

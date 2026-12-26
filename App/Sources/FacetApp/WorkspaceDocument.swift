@@ -93,9 +93,12 @@ final class WorkspaceDocument: Identifiable {
     }
 
     @ObservationIgnored var autosaveTask: Task<Void, Never>?
-    var composing: Bool {
-        editor.textView.hasMarkedText() || (editor.editingTableCell &&
-            (editor.textView.window?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true)
+    var composing: Bool { editor.textView.hasMarkedText() || editor.composingInCell }
+
+    func commitInput() -> Bool {
+        guard !composing else { return false }
+        editor.commitTableCell()
+        return true
     }
 
     var documentModified = false
@@ -161,7 +164,7 @@ final class WorkspaceDocument: Identifiable {
         headingColor: .labelColor, subheadingColor: .labelColor, background: .textBackgroundColor))
 
     func setMode(_ value: RenderPlanner.Mode) {
-        guard mode != value, !editor.textView.hasMarkedText() else { return }
+        guard mode != value, !composing else { return }
         dismissHighlight()
         editor.features.closeFind()
         editor.setMode(value)

@@ -84,6 +84,52 @@ struct AgentToolsTests {
         }
     }
 
+    @Test func queryArgumentsPreserveTheRequestedScopeAndPage() throws {
+        try withWorkspace { root, _ in
+            let ws = try Workspace(root)
+            let tools = try AgentTools(workspace: ws, invocation: .init(ws.preset("ask")), run: ProcessingRun())
+            let path = "llm/wiki/模型 A.md"
+            for tool in ["Glob", "Grep"] {
+                #expect(throws: FacetError.self) { try tools.execute(tool, ["path": ["llm"], "pattern": "模型"]) }
+            }
+            #expect(throws: FacetError.self) { try tools.execute("Grep", ["glob": ["*.md"], "pattern": "模型"]) }
+            for value in ["true", #""3""#, "1.5"] {
+                let data = Data(#"{"file_path":"\#(path)","limit":\#(value)}"#.utf8)
+                let args = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                #expect(throws: FacetError.self) { try tools.execute("Read", args) }
+            }
+            let data = Data(#"{"file_path":"\#(path)","offset":null,"limit":1}"#.utf8)
+            let args = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            #expect(try tools.execute("Read", args).contains("offset=2"))
+        }
+    }
+
+    @Test func truncationOnlyOffersExistingResultsAndLines() throws {
+        try withWorkspace { root, _ in
+            let ws = try Workspace(root)
+            let tools = try AgentTools(workspace: ws, invocation: .init(ws.preset("ask")), run: ProcessingRun())
+            let path = "llm/wiki/模型 A.md"
+            let params = ["path": path, "pattern": "内容"]
+            let page = String(repeating: "内容\n", count: 200)
+            let file = root.appendingPathComponent(path)
+            try Data(page.utf8).write(to: file)
+            let full = try tools.execute("Grep", params)
+            #expect(full.split(separator: "\n").count == 200)
+            try Data((page + "更多内容").utf8).write(to: file)
+            #expect(try tools.execute("Grep", params) == full + "\n仅显示前 200 条，请缩小范围。")
+
+            let longLine = String(repeating: "字", count: 40_001)
+            for ending in ["", "\n"] {
+                try Data((longLine + ending).utf8).write(to: file)
+                let last = try tools.execute("Read", ["file_path": path])
+                #expect(last.hasSuffix("本行过长，已截断。"))
+            }
+            try Data((longLine + "\n下文").utf8).write(to: file)
+            #expect(try tools.execute("Read", ["file_path": path]).hasSuffix("用 offset=2 续读。"))
+            #expect(try tools.execute("Read", ["file_path": path, "offset": 2]) == "下文")
+        }
+    }
+
     @Test func externalLibraryAndSearch() throws {
         try withWorkspace { root, _ in
             let fm = FileManager.default

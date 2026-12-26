@@ -150,6 +150,10 @@ struct ResponsesTests {
             let tools = try #require(requests[0]["tools"] as? [Object])
             #expect(tools.compactMap { $0["name"] as? String } == ["Read", "Glob", "Grep"])
             #expect(tools.allSatisfy { $0["strict"] as? Bool == false })
+            let readParameters = try #require(tools.first?["parameters"] as? Object)
+            #expect(readParameters["required"] as? [String] == ["file_path"])
+            let fields = try #require(readParameters["properties"] as? [String: [String: String]])
+            #expect(fields == ["file_path": ["type": "string"], "offset": ["type": "integer"], "limit": ["type": "integer"]])
             let second = try #require(requests[1]["input"] as? [Object])
             try #require(second.count == 6)
             let original = try JSONSerialization.jsonObject(with: Data(reasoning.utf8)) as? NSDictionary

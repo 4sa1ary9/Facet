@@ -9,7 +9,8 @@ struct AgentChoice: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        let preferences = model.agentPreferences
+        let preferences = model.agents.preferences
+        let choice = model.agents.choice(preset)
         Button {
             draft = preferences
             editing = true
@@ -17,12 +18,13 @@ struct AgentChoice: View {
             Label(preferences.source?.name ?? "跟随预设", systemImage: "slider.horizontal.3")
         }
         .disabled(model.busy)
-        .help("选择 Agent 与模型 · " + preferences.choice(preset).summary)
+        .help("选择 Agent 与模型 · " + choice.summary)
         .popover(isPresented: $editing) {
+            let canApply = model.agents.canApply(draft)
             VStack(alignment: .leading, spacing: 12) {
                 Text("Agent 与模型").interfaceFont(.headline)
                 AgentForm(model: model, preset: preset, preferences: $draft)
-                if draft.changesChat(from: preferences, preset: preset) {
+                if canApply, model.agents.choice(preset, using: draft).changesChat(from: choice) {
                     if model.hasChatProposal {
                         Text("应用后将开始新对话，并清除本次对话中未确认的建议。").foregroundStyle(.secondary)
                     } else if model.pending != nil || model.quickReply != nil {
@@ -40,10 +42,10 @@ struct AgentChoice: View {
                     Spacer()
                     Button("取消") { editing = false }.keyboardShortcut(.cancelAction)
                     Button("应用") {
-                        model.apply(draft)
+                        model.agents.apply(draft)
                         editing = false
                     }.keyboardShortcut(.defaultAction)
-                        .disabled(model.busy || draft == preferences)
+                        .disabled(model.busy || !canApply || draft == preferences)
                 }
             }.labeledContentStyle(PreferenceRow()).frame(width: 340).padding(16).controlStyles()
         }

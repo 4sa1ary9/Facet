@@ -27,7 +27,7 @@ struct AgentForm: View {
     private static let width = 260.0
 
     var body: some View {
-        let choice = preferences.choice(preset)
+        let choice = model.agents.choice(preset, using: preferences)
         let agent = choice.agent
         let options = model.options(for: agent) ?? []
         let efforts = options.first { $0.id == choice.model }?.efforts ?? []
@@ -73,7 +73,7 @@ struct AgentForm: View {
 
     private func note(_ agent: RecordAgent) -> String {
         if !model.connected(agent) {
-            if preferences.useAPI { return "\(agent.name) 尚未添加。" }
+            if preferences.useAPI { return "\(agent.name) 尚未添加，请切换来源或在设置中添加。" }
             return model.installed == nil ? "正在查找本机 Agent…" : "未找到 \(agent.name)。"
         }
         if let message = model.catalogErrors[agent] { return message }
@@ -118,16 +118,16 @@ struct ProviderAccess: View {
         self.agent = agent
         _adding = adding
         _expanded = State(initialValue: adding.wrappedValue == agent)
-        _key = State(initialValue: model.connection(for: agent).key)
-        _address = State(initialValue: model.agentPreferences.apiBaseURL)
+        _key = State(initialValue: model.agents.connection(for: agent).key)
+        _address = State(initialValue: model.agents.apiBaseURL)
     }
 
     private var trimmedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        let saved = model.connection(for: agent)
+        let saved = model.agents.connection(for: agent)
         let added = saved.missingAPI == nil
-        let changed = key != saved.key || (agent == .custom && address != model.agentPreferences.apiBaseURL)
+        let changed = key != saved.key || (agent == .custom && address != model.agents.apiBaseURL)
         let draft = AgentSelection(agent, key: trimmedKey, baseURL: address)
         let canSave = draft.missingAPI == nil && (draft.key != saved.key || draft.baseURL != saved.baseURL)
         let error = model.catalogErrors[agent]
@@ -161,7 +161,7 @@ struct ProviderAccess: View {
                         Button("取消") {
                             if !added { adding = nil }
                             key = saved.key
-                            address = model.agentPreferences.apiBaseURL
+                            address = model.agents.apiBaseURL
                             revealed = false
                         }
                     }
@@ -190,7 +190,7 @@ struct ProviderAccess: View {
         .task { if added { await model.refreshModels(agent) } }
         .onChange(of: expanded) { if !expanded { revealed = false } }
         .alert("移除 \(agent.name)？", isPresented: $confirmingRemoval) {
-            Button("移除", role: .destructive) { model.removeAPI(agent) }
+            Button("移除", role: .destructive) { model.agents.removeAPI(agent) }
             Button("取消", role: .cancel) {}
         } message: {
             Text(agent == .custom ? "将删除已保存的 API Key 和接口地址。" : "将删除已保存的 API Key。")
@@ -198,10 +198,10 @@ struct ProviderAccess: View {
     }
 
     private func save(_ draft: AgentSelection) {
-        guard model.saveAPI(draft) else { return }
+        guard model.agents.saveAPI(draft) else { return }
         if adding == agent { adding = nil }
         key = draft.key
-        address = model.agentPreferences.apiBaseURL
+        address = model.agents.apiBaseURL
         revealed = false
         Task { await model.refreshModels(agent, force: true) }
     }

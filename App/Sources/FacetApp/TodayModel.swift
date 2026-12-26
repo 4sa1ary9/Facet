@@ -14,51 +14,6 @@ struct Proposal {
     let day: String
 }
 
-struct AgentPreferences: Equatable {
-    var agent: RecordAgent?
-    var models = [String: String]()
-    var useAPI = false
-    var provider: RecordAgent = .openai
-    var apiBaseURL = ""
-    var efforts = [String: String]()
-    fileprivate var keys = [String: String]()
-
-    // 界面只选一个来源，nil 表示跟随预设。
-    var source: RecordAgent? {
-        get { useAPI ? provider : agent }
-        set {
-            if let newValue, !newValue.isLocal {
-                provider = newValue
-                useAPI = true
-            } else {
-                agent = newValue
-                useAPI = false
-            }
-        }
-    }
-
-    func choice(_ preset: AgentPreset?) -> AgentSelection {
-        let backend = useAPI ? provider : agent ?? preset?.agent ?? .claude
-        let model = models[backend.rawValue] ?? ""
-        return AgentSelection(backend, model: model.isEmpty && backend == preset?.agent ? preset?.model ?? "" : model,
-                              effort: efforts[backend.rawValue] ?? "", key: keys[backend.rawValue] ?? "", baseURL: apiBaseURL)
-    }
-
-    func changesChat(from previous: Self, preset: AgentPreset?) -> Bool {
-        let old = previous.choice(preset), new = choice(preset)
-        return old.agent != new.agent || old.model != new.model || old.baseURL != new.baseURL
-    }
-
-    mutating func selectModel(_ id: String, preset: AgentPreset?, options: [ModelOption]) {
-        let backend = choice(preset).agent.rawValue
-        models[backend] = id.isEmpty ? nil : id
-        let selected = choice(preset)
-        if options.first(where: { $0.id == selected.model })?.efforts.contains(selected.effort) != true {
-            efforts[backend] = nil
-        }
-    }
-}
-
 private struct CachedModels: Codable {
     let options: [ModelOption]
     var updated: Date
@@ -69,8 +24,6 @@ final class TodayModel {
     let root: URL
     private let defaults: UserDefaults
     private let slotsURL: URL
-    private let keysURL: URL?
-    private(set) var keyError: String?
     var showAgentSettings = false
     private(set) var installed: Set<RecordAgent>?
     private var catalogs = [RecordAgent: CachedModels]()
@@ -85,77 +38,7 @@ final class TodayModel {
         self.root = root
         self.defaults = defaults
         minutes = defaults.object(forKey: "studyMinutes") as? Int ?? Learning.defaultMinutes
-        let agent = defaults.string(forKey: "agent").flatMap(RecordAgent.init)
-        let provider = defaults.string(forKey: "apiProvider").flatMap(RecordAgent.init)
-        var preferences = AgentPreferences(
-            agent: agent.flatMap { $0.isLocal ? $0 : nil },
-            models: defaults.dictionary(forKey: "agentModels") as? [String: String] ?? [:],
-            useAPI: defaults.bool(forKey: "useAPI"),
-            provider: provider.flatMap { !$0.isLocal ? $0 : nil } ?? .openai,
-            apiBaseURL: defaults.string(forKey: "apiBaseURL") ?? "",
-            efforts: defaults.dictionary(forKey: "agentEfforts") as? [String: String] ?? [:])
-        do {
-            if FileManager.default.fileExists(atPath: keysURL.path) {
-                preferences.keys = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: keysURL))
-            }
-            self.keysURL = keysURL
-        } catch {
-            // 读取失败时不能用空字典覆盖其他服务商的 Key。
-            self.keysURL = nil
-            keyError = "无法读取 API Key，请检查文件和访问权限：" + (keysURL.path as NSString).abbreviatingWithTildeInPath
-        }
-        agentPreferences = preferences
-    }
-
-    @discardableResult
-    func saveAPI(_ connection: AgentSelection) -> Bool {
-        guard connection.missingAPI == nil, let url = connection.baseURL else { return false }
-        var changes = agentPreferences
-        let key = connection.key.trimmingCharacters(in: .whitespacesAndNewlines)
-        if connection.agent == .custom { changes.apiBaseURL = url.absoluteString }
-        else if key.isEmpty { return false }
-        changes.keys[connection.agent.rawValue] = key.isEmpty ? nil : key
-        return writeAPI(changes)
-    }
-
-    func removeAPI(_ agent: RecordAgent) {
-        var changes = agentPreferences
-        changes.keys[agent.rawValue] = nil
-        if agent == .custom { changes.apiBaseURL = "" }
-        if changes.source == agent { changes.source = nil }
-        writeAPI(changes)
-    }
-
-    @discardableResult
-    private func writeAPI(_ changes: AgentPreferences) -> Bool {
-        guard let keysURL else { return false }
-        let fm = FileManager.default
-        let folder = keysURL.deletingLastPathComponent()
-        let temp = folder.appendingPathComponent(UUID().uuidString)
-        do {
-            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            let fd = Darwin.open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
-            guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
-            defer { try? fm.removeItem(at: temp) }
-            let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            try file.write(contentsOf: JSONEncoder().encode(changes.keys))
-            try file.close()
-            guard rename(temp.path, keysURL.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
-            agentPreferences = changes
-            keyError = nil
-            return true
-        } catch {
-            keyError = "无法保存 API 配置，请检查文件和访问权限。"
-            return false
-        }
-    }
-
-    // 草稿打开后 Key 可能已在设置里更新，以当前保存的为准。
-    func apply(_ draft: AgentPreferences) {
-        var changes = draft
-        changes.keys = agentPreferences.keys
-        changes.apiBaseURL = agentPreferences.apiBaseURL
-        agentPreferences = changes
+        agents = AgentConfiguration(defaults: defaults, keysURL: keysURL)
     }
 
     private func catalogKey(_ agent: RecordAgent) -> String {
@@ -178,12 +61,8 @@ final class TodayModel {
 
     func options(for agent: RecordAgent) -> [ModelOption]? { catalogs[agent]?.options }
 
-    func connection(for agent: RecordAgent) -> AgentSelection {
-        AgentSelection(agent, key: agentPreferences.keys[agent.rawValue] ?? "", baseURL: agentPreferences.apiBaseURL)
-    }
-
     func connected(_ agent: RecordAgent) -> Bool {
-        agent.isLocal ? installed?.contains(agent) == true : connection(for: agent).missingAPI == nil
+        agent.isLocal ? installed?.contains(agent) == true : agents.connection(for: agent).missingAPI == nil
     }
 
     func findAgents() async {
@@ -192,7 +71,7 @@ final class TodayModel {
 
     func refreshModels(_ agent: RecordAgent, force: Bool = false,
                        load: @escaping @Sendable (AgentSelection) async throws -> [ModelOption] = ModelCatalog.load) async {
-        let selection = connection(for: agent)
+        let selection = agents.connection(for: agent)
         guard agent.isLocal || selection.missingAPI == nil else { return }
         let key = catalogKey(agent)
         if catalogs[agent] == nil, let data = defaults.data(forKey: key) {
@@ -256,24 +135,16 @@ final class TodayModel {
     var pending: Proposal? { proposal?.value }
     var hasChatProposal: Bool { proposal?.inChat == true }
     private(set) var session: String?
-    var agentPreferences: AgentPreferences {
+    var agents: AgentConfiguration {
         didSet {
-            guard oldValue != agentPreferences else { return }
-            defaults.set(agentPreferences.agent?.rawValue, forKey: "agent")
-            defaults.set(agentPreferences.models, forKey: "agentModels")
-            defaults.set(agentPreferences.useAPI, forKey: "useAPI")
-            defaults.set(agentPreferences.provider.rawValue, forKey: "apiProvider")
-            defaults.set(agentPreferences.efforts, forKey: "agentEfforts")
-            defaults.set(agentPreferences.apiBaseURL, forKey: "apiBaseURL")
             for agent in RecordAgent.api {
-                let changed = agent == .custom && oldValue.apiBaseURL != agentPreferences.apiBaseURL
-                let key = agentPreferences.keys[agent.rawValue]
-                if changed || oldValue.keys[agent.rawValue] != key {
-                    invalidateModels(agent, discard: changed || key == nil)
+                let old = oldValue.connection(for: agent), new = agents.connection(for: agent)
+                if old.baseURL != new.baseURL || old.key != new.key {
+                    invalidateModels(agent, discard: old.baseURL != new.baseURL || new.key.isEmpty)
                 }
             }
-            if agentPreferences.changesChat(from: oldValue, preset: preset) { newChat() }
-            let old = oldValue.choice(recordsPreset), new = agentPreferences.choice(recordsPreset)
+            if agents.choice(preset).changesChat(from: oldValue.choice(preset)) { newChat() }
+            let old = oldValue.choice(recordsPreset), new = agents.choice(recordsPreset)
             if old.agent != new.agent || old.key != new.key || old.baseURL != new.baseURL || old.model.isEmpty != new.model.isEmpty { refresh() }
         }
     }
@@ -337,7 +208,7 @@ final class TodayModel {
                 }
             }
             do {
-                let selection = agentPreferences.choice(recordsPreset)
+                let selection = agents.choice(recordsPreset)
                 let (snapshot, slots) = try await Task.detached(priority: .utility) { [root, slotsURL] in
                     var inbox = try Workspace(root).inbox(selection: selection)
                     let names = Self.slotNames(from: slotsURL, hints: &inbox.hints)
@@ -361,7 +232,7 @@ final class TodayModel {
         case .organize(let item): guard browser?.saveRecord(item.path) == true else { return }
         default: break
         }
-        let selection = agentPreferences.choice(recordsPreset)
+        let selection = agents.choice(recordsPreset)
         let current = ProcessingRun()
         deliveryRun = current
         deliveryHints = []
@@ -613,7 +484,7 @@ extension TodayModel {
             presets = try Workspace(root).presets()
             if preset == nil { presetID = "ask" }
             if previous != preset { newChat() }
-            if let records, agentPreferences.choice(records).agent != agentPreferences.choice(recordsPreset).agent {
+            if let records, agents.choice(records).agent != agents.choice(recordsPreset).agent {
                 refresh()
             }
             return nil
@@ -624,9 +495,9 @@ extension TodayModel {
     }
 
     private var sessionKey: String {
-        let selection = agentPreferences.choice(preset)
+        let selection = agents.choice(preset)
         let key = "lastSession:\(root.path):\(presetID):\(selection.agent.rawValue):\(selection.model)"
-        return selection.agent == .custom ? key + ":" + agentPreferences.apiBaseURL : key
+        return selection.agent == .custom ? key + ":" + agents.apiBaseURL : key
     }
 
     var lastSession: String? { defaults.string(forKey: sessionKey) }
@@ -707,7 +578,7 @@ extension TodayModel {
             selectionMessage = studyError ?? "正在准备索引，请稍后重试。"
             return
         }
-        let selection = agentPreferences.choice(role)
+        let selection = agents.choice(role)
         let current = ProcessingRun()
         let text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         let request = (text.isEmpty ? role.name : text) + context
@@ -758,7 +629,7 @@ extension TodayModel {
                            date: String, executable: URL?) {
         let index = browser.index
         let recent = browser.recent
-        let selection = agentPreferences.choice(role)
+        let selection = agents.choice(role)
         let current = ProcessingRun()
         run = current
         recommending = true
@@ -900,7 +771,7 @@ extension TodayModel {
         let (id, executable) = researchQueue.removeFirst()
         let run = ProcessingRun()
         research = (id, run)
-        let selection = agentPreferences.choice(presets.first { $0.id == "track" })
+        let selection = agents.choice(presets.first { $0.id == "track" })
         Task {
             var saved = false
             defer {

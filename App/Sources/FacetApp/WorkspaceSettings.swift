@@ -88,7 +88,7 @@ struct AgentSettings: View {
 
     var body: some View {
         SettingsGroup("使用") {
-            AgentForm(model: model, preset: model.preset, preferences: $model.agentPreferences)
+            AgentForm(model: model, preset: model.preset, preferences: $model.agents.preferences)
         }.disabled(model.busy)
         SettingsGroup("本机 Agent") {
             ForEach(RecordAgent.local, id: \.self) { agent in
@@ -101,7 +101,7 @@ struct AgentSettings: View {
         SettingsGroup("API") {
             let remaining = RecordAgent.api.filter { !model.connected($0) }
             let visible = RecordAgent.api.filter { !remaining.contains($0) || adding == $0 }
-            if let error = model.keyError { Text(error).foregroundStyle(.red) }
+            if let error = model.agents.keyError { Text(error).foregroundStyle(.red) }
             ForEach(visible, id: \.self) { agent in
                 ProviderAccess(model: model, agent: agent, adding: $adding)
             }
@@ -133,7 +133,7 @@ struct PresetSettings: View {
             }
             if let reloadMessage { Text(reloadMessage).interfaceFont(.callout).textSelection(.enabled) }
             ForEach(model.presets) { preset in
-                let choice = model.agentPreferences.choice(preset)
+                let choice = model.agents.choice(preset)
                 DisclosureGroup {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(preset.output == .records ? "可按投递规则写入" : "只读")
@@ -164,7 +164,7 @@ struct DeliverySettings: View {
         SettingsGroup("Clewline") {
             Toggle(Copy.automatic, isOn: $automatic).onChange(of: automatic) { model.tick() }
             Text(Copy.automaticNote).interfaceFont(.callout).foregroundStyle(.secondary)
-            let choice = model.agentPreferences.choice(model.recordsPreset)
+            let choice = model.agents.choice(model.recordsPreset)
             LabeledContent("处理投递") { Text(choice.summary) }
             HStack {
                 Text("待处理 \(model.inbox.pending.count) · 处理失败 \(model.inbox.failed.count) · 需要核对 \(model.inbox.check.count)")

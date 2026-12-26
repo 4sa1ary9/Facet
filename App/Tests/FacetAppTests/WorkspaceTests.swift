@@ -1053,7 +1053,7 @@ struct WorkspaceTests {
         while browser.refreshing { await Task.yield() }
         let model = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
         model.loadPresets()
-        model.agentPreferences = AgentPreferences(agent: .claude)
+        model.agents.preferences = AgentPreferences(agent: .claude)
         model.draft = "检查回复排版"
         model.send(try #require(model.preset), browser: browser, input: .draft(context: ""),
                    executable: root.appendingPathComponent("fake-agent"))
@@ -1230,7 +1230,7 @@ struct WorkspaceTests {
         model.newChat()
         model.selectPreset(ask.id)
         model.newChat(resuming: "fixture")
-        model.agentPreferences.models["claude"] = "another"
+        model.agents.preferences.models["claude"] = "another"
         #expect(model.session == nil && model.conversation.isEmpty)
         #expect(model.pending?.advice.items.map(\.question) == ["问题"])
         model.discardProposal()
@@ -1259,22 +1259,22 @@ struct WorkspaceTests {
         let role = try String(contentsOf: file, encoding: .utf8).replacing("model: \"\"", with: "model: preset-model")
         try role.write(to: file, atomically: true, encoding: .utf8)
         model.loadPresets()
-        #expect(model.agentPreferences.choice(model.preset).model == "preset-model")
+        #expect(model.agents.choice(model.preset).model == "preset-model")
         model.newChat(resuming: "session")
-        model.agentPreferences.models["codex"] = "other"
-        model.agentPreferences.models["claude"] = "preset-model"
+        model.agents.preferences.models["codex"] = "other"
+        model.agents.preferences.models["claude"] = "preset-model"
         #expect(model.session == "session")
-        model.agentPreferences.models["claude"] = "custom"
+        model.agents.preferences.models["claude"] = "custom"
         #expect(model.session == nil)
         let reopened = TodayModel(root: root, defaults: defaults, keysURL: root.appendingPathComponent("unused-keys.json"))
-        #expect(reopened.agentPreferences.choice(model.preset).model == "custom")
+        #expect(reopened.agents.choice(model.preset).model == "custom")
 
-        var draft = model.agentPreferences
+        var draft = model.agents.preferences
         draft.agent = .codex
-        #expect(draft.choice(model.preset).model == "other")
+        #expect(model.agents.choice(model.preset, using: draft).model == "other")
         draft.models["codex"] = nil
-        #expect(draft.choice(model.preset).model.isEmpty)
-        #expect(model.agentPreferences.choice(model.preset).model == "custom")
+        #expect(model.agents.choice(model.preset, using: draft).model.isEmpty)
+        #expect(model.agents.choice(model.preset).model == "custom")
     }
 }
 

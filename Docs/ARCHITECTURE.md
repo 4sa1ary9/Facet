@@ -15,12 +15,52 @@ flowchart LR
     app --> kit[FloKit]
     app --> flo[FloCore]
     kit --> flo
+    kit --> draw["AppKit / Quartz / PDFKit / WebKit / ImageIO / UniformTypeIdentifiers / CoreText"]
+    flo --> js["Foundation / JavaScriptCore"]
     core --> data["GRDB / Yams / NaturalLanguage"]
     core --> fsrs[FSRS]
     core --> system["Foundation / os / POSIX"]
+    appTests[FacetAppTests] --> app & core & kit
+    coreTests[FacetCoreTests] --> core & flo & fsrs
+    cliTests[FacetCLITests] --> cli & transport
 ```
 
-自有源码在 `App/Sources`。公开的检索接口属于 `Index`，同包的界面和命令用 `package` 接口，文件格式、数据库行、进程细节留在模块内。两个可执行程序互不调用。FacetCoreTests 可直接使用 FloCore 检查编辑行为，用 FSRS 检查排期。FacetCLITests 导入 FacetCLI、MCP 和 ArgumentParser，覆盖范围与传输协议。FacetAppTests 在临时工作区和独立偏好域验证会话状态与真实的 FSEvents 通知。
+自有源码在 `App/Sources`。公开的检索接口属于 `Index`，同包的界面和命令用 `package` 接口，文件格式、数据库行、进程细节留在模块内。两个可执行程序互不调用。FacetCoreTests 可直接使用 FloCore 检查编辑行为，用 FSRS 检查排期。FacetCLITests 导入 FacetCLI、MCP 和 ArgumentParser，覆盖范围与传输协议。FacetAppTests 直接使用 FloKit 验证编辑器，用临时工作区和独立偏好域验证会话状态与真实的 FSEvents 通知。
+
+## 业务之间怎样交接
+
+下图只画一次读写中的数据流。一次操作结束后，下一次刷新从磁盘重新取数。扩展同一个 Swift 类型的文件共同实现一个模块。
+
+```mermaid
+flowchart LR
+    manifest["workspace.json / facet.yaml"] --> space["Workspace · Library · Rule"]
+    notes["Markdown / 附件"] --> scan["IndexCache.scan"]
+    space --> scan --> index["Index · LinkGraph"]
+    index --> query["查询 / 导航 / 移动预演"]
+    index --> study["Learning · ReadingPlan"]
+    log["按设备追加的日志"] --> replay["WorkspaceLog"]
+    replay --> study & today["today / recall"]
+    index --> today
+    study --> selection["候选、待办、知识点复习"]
+    study --> marks["划线与划线复习"]
+    study --> tracks["主线目标与学习进度"]
+    records["Clewline 记录"] --> queue["DeliveryQueue"]
+    queue --> delivery["投递 / 补写"]
+    records -->|重新处理或整理为笔记| delivery
+    selection -->|选文| run["ProcessingRun"]
+    tracks -->|调研| run
+    delivery -->|尚无进度的知识或记忆投递| run
+    chat["预设对话"] --> run
+    run --> local["本机命令"]
+    run --> api["Responses API / AgentTools"]
+```
+
+| 改动范围 | 写入权与交接条件 | 不可替代的另一条路径 |
+|---|---|---|
+| 编辑与导航 | SwiftUI 创建窗口，AppDelegate 持有 BrowserModel 与 TodayModel。BrowserModel 管标签、分屏和索引。每份 WorkspaceDocument 自管缓冲、基准原文、自动保存任务、选区和 PDF 位置。刷新成功后重新定位已打开的文件 | FloKit 维护编辑事务。索引解析不负责光标、组字和增量排版 |
+| 学习与对话 | TodayModel 维护已发布的学习结果、提示、会话和未确认建议。BrowserModel 对它只持弱引用。复习中的队列与撤销点由 ReviewSession 维护 | CLI 与 MCP 按用途重放工作区日志，只输出当前范围允许的结果 |
+| 记录与系统数据 | Clewline 决定原投递。后台催处理、定时和手动处理到期项使用同一队列。单条重试和整理直接核对目标记录。AgendaView 持有 EventKit 请求和取消句柄，换范围只对 Agenda 的结果分组 | 阅读清单无需 Agent。日历与系统提醒不进入提示词 |
+| 外部调用 | 交互与推荐互斥，共用 `TodayModel.run`。投递与主线调研各有独立的运行句柄。开始时固定选择，停止只作用于对应运行 | API 会话保存对话历史，本机命令只交还会话 ID。两种模式都由业务模块解释最终答复 |
 
 ## 改一条规则时从哪里开始
 
@@ -69,11 +109,11 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 
 | 权威状态 | 写入者 | 派生状态及失效条件 |
 |---|---|---|
-| 领域库原文件 | 用户编辑后的手动或自动保存、显式 mv、知识投递 | BrowserModel 持有未保存缓冲和磁盘原文。保存要复核权限和原文。WorkspaceWatcher 随库清单更新 FSEvents 监听，触发重新索引，外部更改不能覆盖编辑。 |
+| 领域库原文件 | 用户编辑后的手动或自动保存、显式 mv、知识投递 | WorkspaceDocument 持有未保存缓冲和磁盘原文。保存要复核权限和原文。WorkspaceWatcher 随库清单更新 FSEvents 监听，触发重新索引，外部更改不能覆盖编辑。 |
 | records 原文件 | Clewline 创建与投递。用户在 Facet 改正文，Facet 写处理字段，仅整理为笔记时改投 | `.facet/processing.json` 按路径、槽和时间识别同次投递。已有产出只补回写。锁内重试先删除同次旧进度再恢复待处理。整理为笔记先改投再勾清单。两者只处理目标记录。 |
 | `.facet/log` 各设备追加日志 | 决策、阅读、评分、划线、暂存、建议、移动共用 `Workspace.appendLog` | WorkspaceLog 按需重放，Learning 持有本次阅读计划。设备快照可重建，手写计划独立保留。 |
 | `.facet/tracks.json` | TodayModel 按 ID 读改写，Workspace 原子保存 | Learning 每次刷新读取主线，调研队列与额外推荐标记只保留在内存。 |
-| 预设与建议 | 用户编辑 `.facet/presets`，应用只补缺失文件 | TodayModel 持有交互请求、待确认建议与会话。选文校验后直接保存候选，加入今日待办、保存自测题或写入系统提醒各有独立的用户操作。 |
+| 预设与建议 | 用户编辑 `.facet/presets`，应用补缺失文件并处理已退役的待办预设 | TodayModel 持有交互请求、待确认建议与会话。选文校验后直接保存候选，加入今日待办、保存自测题各有独立的用户操作。 |
 | 本机偏好和系统数据 | UserDefaults 记录外观、排版、划线样式与颜色、最近阅读、所选来源、自定义接口地址 `apiBaseURL`、各后端的模型与思考强度、模型列表与更新时间、会话 ID 和分钟预算。系统管理授权和日历 | 模型表单出现和切换来源时按小时刷新。保存 API 后立即验证并读取模型，忽略旧请求的结果。地址变更或认证失败时清空列表，断网保留缓存。API 自由对话存于 Application Support/Facet/sessions，保存时清理超过 30 天未更新的会话。主题跟随 AppKit 外观。无日历权限时仍能浏览知识库。 |
 | 可丢弃缓存 | GRDB WAL 按真实库根和相对路径索引 | 修改时间、大小和数据库行号决定复用。MCP Session 串行刷新固定范围，App 重新发现库。数据库不回写笔记。 |
 
@@ -82,7 +122,7 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 1. **保留三层和本地编辑器。** SwiftPM 已隔离可执行程序和核心。继续用具体值类型与窄接口，按规则所有权组织源码，不增设通用仓储、服务容器或全局状态。Vendor 保持独立的 Swift 5 编译模式。上游基点见 [依赖记录](OPEN_SOURCE_REFERENCES.md)，本地补丁以 `git log -- App/Vendor` 为准。
 2. **按语义区分路径。** 对外检索和编辑器用库 ID 路径，它与文件位置的换算只在 `Library`，按路径或文件找库只在 `[Library]` 的扩展。记录链接、移动计划和阅读日志用工作区实际目录。卡片用库 ID、稳定标识或相对路径以及可选块 ID。换库 ID、换目录、换文件名是三个不同操作。
 3. **保留有契约的差异。** 编辑器增量语法树与知识索引的全文解析有不同的性能和原文需求。宽容索引可以跳过错误 YAML，严格记录回写必须保留字节和换行。手写计划、设备快照、稍后读清单各有写入者，不作格式迁移。
-4. **用编译器约束模块方向。** SwiftPM 管理目标图和版本，实际测试时 `swiftc -emit-imported-modules` 校验生产源码的直接导入，覆盖重导出和指定类型的导入。Core 按文件检查，GRDB 和 NaturalLanguage 只由 IndexCache 导入，FSRS 只由 Scheduling 导入。仅开 SwiftPM 显式依赖检查会漏掉当前 App 的 `import struct FloCore.…`。本地和 CI 共用 [验证入口](../Scripts/swiftpm.sh)，[macOS 镜像](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md)使用 26.5 SDK。
+4. **用编译器约束模块方向。** SwiftPM 管理目标图和版本，测试时 `swiftc -emit-imported-modules` 校验生产源码和三个测试目标的直接导入，覆盖重导出、`@testable` 和指定类型的导入。Core 按文件检查，GRDB 和 NaturalLanguage 只由 IndexCache 导入，FSRS 只由 Scheduling 导入。Yams 限于工作区清单、Markdown、记录和预设的解析，os 限于进程与写入状态的锁。仅开 SwiftPM 显式依赖检查会漏掉部分传递依赖。本地和 CI 共用 [验证入口](../Scripts/swiftpm.sh)，[macOS 镜像](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md)使用 26.5 SDK。
 5. **权限按操作叠加。** `Workspace.file` 检查物理路径每一层，允许尚未创建的末级。`Library.allowsEditing` 约束可编辑目录，`Library.allowsCreatingNote` 据此判断目录里能否新建笔记。`Workspace.knowledgeLink` 额外要求可链接且已落盘的 Markdown。`Library.rawDirectories` 同时供只读判断和投递前后比对使用。阅读 raw、更新目录索引和显式移动仍按各自契约处理。
 6. **范围在加载工作区时选定。** `Workspace.select` 合并同库规则，`Index` 只遍历选中库，先识别磁盘上仍存在的文件再过滤范围。`LinkGraph` 也保留范围外的库名以区分越界和断链。移动必须使用完整范围，投影和改写后各建一次查找表。
 7. **只发布完整快照。** `IndexCache.scan` 只接收已选中的库和匹配规则，事务结束后才构造链接图并替换整个 Index。允许重用上一版解析结果的条件是同一数据库、同一库根、同一路径和同一行号。

@@ -26,13 +26,18 @@ case $command in
             case "$unit" in
                 App/Sources/FacetCore/IndexCache.swift) check_imports "$unit" 6 Foundation GRDB NaturalLanguage ;;
                 App/Sources/FacetCore/Scheduling.swift) check_imports "$unit" 6 Foundation FSRS ;;
-                *) check_imports "$unit" 6 Foundation os Yams ;;
+                App/Sources/FacetCore/(AgentPreset|Markdown|Records|Workspace).swift) check_imports "$unit" 6 Foundation Yams ;;
+                App/Sources/FacetCore/(AgentProcess|ReadingPlan).swift) check_imports "$unit" 6 Foundation os ;;
+                *) check_imports "$unit" 6 Foundation ;;
             esac
         done
         check_imports App/Sources/FacetCLI 6 Foundation FacetCore ArgumentParser MCP
         check_imports App/Sources/FacetApp 6 Foundation Observation SwiftUI AppKit PDFKit CoreServices EventKit ServiceManagement FacetCore FloCore FloKit
         check_imports App/Vendor/flo-state/Sources/FloCore 5 Foundation JavaScriptCore
         check_imports App/Vendor/flo-state/Sources/FloKit 5 Foundation AppKit Quartz PDFKit WebKit ImageIO UniformTypeIdentifiers CoreText FloCore
+        check_imports App/Tests/FacetCoreTests 6 Foundation Testing os FacetCore FloCore FSRS
+        check_imports App/Tests/FacetAppTests 6 Foundation Testing AppKit PDFKit FacetApp FacetCore FloKit
+        check_imports App/Tests/FacetCLITests 6 Foundation Testing FacetCLI ArgumentParser MCP
         if [[ "$sdk" == /Library/Developer/CommandLineTools/* ]]; then
             args+=(--disable-sandbox -Xswiftc -load-plugin-library -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib)
         fi

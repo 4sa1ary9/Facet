@@ -33,7 +33,7 @@ let package = Package(
         .testTarget(name: "FacetCoreTests", dependencies: [
             "FacetCore", "FloCore", .product(name: "FSRS", package: "swift-fsrs"),
         ], resources: [.copy("Fixtures")]),
-        .testTarget(name: "FacetAppTests", dependencies: ["FacetApp", "FacetCore"]),
+        .testTarget(name: "FacetAppTests", dependencies: ["FacetApp", "FacetCore", "FloKit"]),
         .testTarget(name: "FacetCLITests", dependencies: [
             "FacetCLI", .product(name: "MCP", package: "swift-sdk"),
             .product(name: "ArgumentParser", package: "swift-argument-parser"),

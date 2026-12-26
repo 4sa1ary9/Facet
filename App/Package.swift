@@ -33,9 +33,9 @@ let package = Package(
         .target(name: "FacetFixtures", path: "Tests/FacetFixtures",
                 resources: [.copy("Fixtures"), .copy("fake-agent")]),
         .testTarget(name: "FacetCoreTests", dependencies: [
-            "FacetCore", "FloCore", "FacetFixtures", .product(name: "FSRS", package: "swift-fsrs"),
+            "FacetCore", "FacetFixtures", .product(name: "FSRS", package: "swift-fsrs"),
         ]),
-        .testTarget(name: "FacetAppTests", dependencies: ["FacetApp", "FacetCore", "FloKit", "FacetFixtures"]),
+        .testTarget(name: "FacetAppTests", dependencies: ["FacetApp", "FacetCore", "FloCore", "FloKit", "FacetFixtures"]),
         .testTarget(name: "FacetCLITests", dependencies: [
             "FacetCLI", "FacetFixtures", .product(name: "MCP", package: "swift-sdk"),
             .product(name: "ArgumentParser", package: "swift-argument-parser"),

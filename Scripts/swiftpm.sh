@@ -44,8 +44,8 @@ case $command in
         check_imports App/Vendor/flo-state/Sources/FloCore 5 Foundation JavaScriptCore
         check_imports App/Vendor/flo-state/Sources/FloKit 5 Foundation AppKit Quartz PDFKit WebKit ImageIO UniformTypeIdentifiers CoreText FloCore
         check_imports App/Tests/FacetFixtures 6 Foundation
-        check_imports App/Tests/FacetCoreTests 6 Foundation Testing os FacetFixtures FacetCore FloCore FSRS
-        check_imports App/Tests/FacetAppTests 6 Foundation Testing AppKit PDFKit FacetFixtures FacetApp FacetCore FloKit
+        check_imports App/Tests/FacetCoreTests 6 Foundation Testing os FacetFixtures FacetCore FSRS
+        check_imports App/Tests/FacetAppTests 6 Foundation Testing AppKit PDFKit FacetFixtures FacetApp FacetCore FloCore FloKit
         check_imports App/Tests/FacetCLITests 6 Foundation Testing FacetFixtures FacetCLI ArgumentParser MCP
         if [[ "$sdk" == /Library/Developer/CommandLineTools/* ]]; then
             args+=(--disable-sandbox -Xswiftc -load-plugin-library -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib)

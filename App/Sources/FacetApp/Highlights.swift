@@ -132,7 +132,7 @@ extension WorkspaceDocument {
 
     func showHighlight(_ id: UUID, line: CGRect, rightClick: Bool) {
         dismissHighlight()
-        guard pdf != nil || (mode != .source && !composing && !editor.editingTableCell) else { return }
+        guard pdf != nil || (mode != .source && !hasPendingInput) else { return }
         let placement = HighlightPlacement(id: id, line: line)
         if rightClick {
             highlightButton = placement
@@ -155,7 +155,7 @@ extension WorkspaceDocument {
 
     func showHighlightButton(multipleClick: Bool = false) {
         dismissHighlight()
-        guard mode != .source, !composing, !editor.editingTableCell else { return }
+        guard mode != .source, !hasPendingInput else { return }
         let range = editor.textView.selectedRange()
         guard range.length > 0, editor.textView.selectedRanges.count == 1 else { return }
         let id = highlight(at: range)
@@ -163,7 +163,7 @@ extension WorkspaceDocument {
         highlightDelay = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
             guard let self, editor.textView.window?.isKeyWindow == true,
-                  editor.textView.selectedRange() == range, !composing else { return }
+                  editor.textView.selectedRange() == range, !hasPendingInput else { return }
             let view = editor.textView
             guard let rect = editor.segmentRects(range.location, NSMaxRange(range)).first(where: { $0.intersects(view.visibleRect) }) else { return }
             highlightButton = HighlightPlacement(id: id, line: paneRect(rect))
@@ -384,8 +384,8 @@ extension BrowserModel {
     func toggleHighlight(_ tab: WorkspaceDocument, range: NSRange) {
         tab.dismissHighlight()
         if tab.pdf != nil { togglePDFHighlight(tab); return }
-        guard active === tab, isNote, let path, let studyModel, !tab.composing,
-              !editor.editingTableCell, editor.textView.selectedRanges.count == 1 else { return }
+        guard active === tab, isNote, let path, let studyModel, !tab.hasPendingInput,
+              editor.textView.selectedRanges.count == 1 else { return }
         if let id = tab.highlight(at: range) {
             studyModel.removeHighlight(id, browser: self)
             return

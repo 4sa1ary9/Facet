@@ -241,6 +241,33 @@ struct WorkspaceTests {
         #expect(try String(contentsOf: original, encoding: .utf8) == "继续修改原文")
     }
 
+    @Test func reloadChecksLineEndingsBeforeAllowingEdits() async throws {
+        let note = app.root.appendingPathComponent("a/wiki/换行.md")
+        try fm.createDirectory(at: note.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let mixed = Data("标题\r\n第一行\n第二行".utf8)
+        try mixed.write(to: note)
+        let browser = app.browser()
+        browser.openNote(note)
+        let document = browser.active
+        #expect(!document.editable && !document.editor.textView.isEditable)
+        browser.autosaveAll()
+        #expect(try Data(contentsOf: note) == mixed)
+
+        let crlf = "标题\r\n第一行\r\n第二行"
+        try Data(crlf.utf8).write(to: note, options: .atomic)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        try #require(browser.active === document && document.editable && document.editor.textView.isEditable)
+        browser.autosave = false
+        document.editor.textView.insertText("新", replacementRange: NSRange(location: 0, length: 0))
+        browser.autosaveAll()
+        #expect(try Data(contentsOf: note) == Data(crlf.utf8))
+        browser.autosave = true
+        browser.autosaveAll()
+        #expect(try Data(contentsOf: note) == Data(("新" + crlf).utf8))
+        #expect(!document.modified)
+    }
+
     @Test func autosaveStopsOnConflictAndRespectsManualMode() throws {
         let file = app.root.appendingPathComponent("a/wiki/冲突.md")
         try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

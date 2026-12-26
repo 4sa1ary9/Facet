@@ -89,7 +89,7 @@ final class BrowserModel {
     var autosave: Bool {
         didSet {
             defaults.set(autosave, forKey: DefaultsKey.autosave)
-            for tab in documents { scheduleSave(tab) }
+            for tab in documents { tab.onAutosave = autosaveAction }
         }
     }
     var newNotesAtRoot: Bool {
@@ -180,19 +180,7 @@ final class BrowserModel {
         editor.textView.checksSpelling = false
         editor.textView.isEditable = false
         configureHighlights(tab)
-        editor.features.onFindVisibilityChanged = { [weak tab] in tab?.findOpen = $0 }
-        editor.onDocChanged = { [weak self, weak tab] state in
-            // 外部移动使文件变为只读后，表格或输入法仍可能提交最后一次编辑。
-            guard let tab, tab.editable || tab.conflict else { return }
-            tab.invalidateOutline()
-            tab.documentModified = state.doc.units != tab.savedUnits
-            self?.scheduleSave(tab)
-        }
-        editor.onTableCellModified = { [weak self, weak tab] changed in
-            guard let tab else { return }
-            tab.cellModified = changed
-            self?.scheduleSave(tab)
-        }
+        tab.onAutosave = autosaveAction
         editor.onLinkClick = { [weak self, weak tab] click in
             guard let self, let tab else { return }
             self.focus(tab)
@@ -317,7 +305,7 @@ final class BrowserModel {
         let current = libraries.first { $0.root.path == tab.library?.root.path }
         guard let file = tab.file else { tab.library = current ?? libraries.first; return }
         let editor = tab.editor
-        let editing = editor.textView.hasMarkedText() || editor.editingTableCell
+        let editing = tab.hasPendingInput
         guard let current, file.matchesResolvedPath,
               FileManager.default.fileExists(atPath: file.path) else {
             if tab.modified || editing {
@@ -346,14 +334,14 @@ final class BrowserModel {
                 message = "“\(title(of: tab))”已在磁盘更改，已保留编辑内容，可另存副本。"
             } else {
                 try load(data, into: tab, restoring: visit(tab))
+                tab.trackFile()
+                return
             }
         } else {
             if !tab.modified { tab.conflict = false }
             if images && !editing { editor.reloadImages() }
         }
         tab.updateEditingPermission(in: root)
-        if !tab.editable && (tab.modified || editing) { tab.conflict = true }
-        tab.applyEditability()
         if !tab.conflict { tab.trackFile() }
     }
 
@@ -398,61 +386,34 @@ final class BrowserModel {
 
 
     func load(_ data: Data, into tab: WorkspaceDocument, restoring position: Visit?) throws {
-        guard let url = tab.file, let library = tab.library,
-              let text = String(data: data, encoding: .utf8) else { throw FacetError("无法按 UTF-8 读取笔记。") }
-        let editor = tab.editor
+        guard let url = tab.file, let library = tab.library else { throw FacetError("无法按 UTF-8 读取笔记。") }
+        let folded = tab.mode != .source && (position?.propertiesFolded ?? !defaults.bool(forKey: DefaultsKey.expandProperties))
+        try tab.loadText(data, foldProperties: folded, in: root)
         var folder = url.deletingLastPathComponent()
         while folder.path(relativeTo: library.root) != nil {
             expanded.insert(folder.path)
             folder.deleteLastPathComponent()
         }
-        editor.features.closeFind()
-        tab.invalidateOutline()
-        let folded = tab.mode != .source && (position?.propertiesFolded ?? !defaults.bool(forKey: DefaultsKey.expandProperties))
-        tab.usesCRLF = text.contains("\r\n")
-        let normalized = tab.usesCRLF ? text.replacingOccurrences(of: "\r\n", with: "\n") : text
-        editor.load(normalized, foldProperties: folded)
-        tab.acceptSavedText(data)
-        tab.dismissHighlight()
         tab.syncHighlights(studyModel?.learning, reloaded: true)
-        // FloKit 会归一化换行，只允许原文可逐字节往返的文件进入编辑。
-        tab.roundTrips = data == tab.encodedText
-        tab.updateEditingPermission(in: root)
-        tab.applyEditability()
         if let position { restore(position, in: tab) }
-        else { editor.scrollView.contentView.scroll(to: .zero) }
-        tab.selection = editor.textView.selectedRange()
+        else { tab.editor.scrollView.contentView.scroll(to: .zero) }
+        tab.selection = tab.editor.textView.selectedRange()
     }
 
-
-    private func scheduleSave(_ tab: WorkspaceDocument) {
-        tab.autosaveTask?.cancel()
-        guard autosave, tab.editable, tab.documentModified, !tab.cellModified, !tab.conflict else { return }
-        tab.autosaveTask = Task { [weak self, weak tab] in
-            // 输入法取消组字时不一定再发正文变更通知。
-            repeat {
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            } while tab?.composing == true && !Task.isCancelled
-            guard !Task.isCancelled, let tab else { return }
-            self?.autosaveIfNeeded(tab)
-        }
+    private var autosaveAction: ((WorkspaceDocument) -> Void)? {
+        guard autosave else { return nil }
+        return { [weak self] in self?.save($0, automatic: true) }
     }
 
     func autosaveAll() {
-        for tab in documents { autosaveIfNeeded(tab) }
-    }
-
-    func autosaveIfNeeded(_ tab: WorkspaceDocument) {
-        guard autosave, tab.documentModified, !tab.conflict, !tab.editor.textView.hasMarkedText(),
-              !tab.editor.editingTableCell, !tab.cellModified else { return }
-        save(tab, automatic: true)
+        for tab in documents { tab.autosaveIfNeeded() }
     }
 
     func save() { save(active) }
 
     func saveRecord(_ path: String) -> Bool {
         let file = root.appendingPathComponent(path)
-        for tab in documents where tab.file?.path == file.path && (tab.modified || tab.composing || tab.editor.editingTableCell) {
+        for tab in documents where tab.file?.path == file.path && (tab.modified || tab.hasPendingInput) {
             save(tab)
             if tab.modified || tab.composing { return false }
         }
@@ -460,23 +421,12 @@ final class BrowserModel {
     }
 
     private func save(_ tab: WorkspaceDocument, automatic: Bool = false) {
-        let editor = tab.editor
         guard automatic || tab.commitInput() else { message = "请先完成输入再保存。"; return }
-        guard let file = tab.file, let library = tab.library, tab.editable, tab.modified else { return }
-        tab.autosaveTask?.cancel()
         do {
-            let data = tab.encodedText
-            // 文件事件可能还没送达，保存时按磁盘上的最新清单核对权限。
-            try Workspace(root).saveNote(data, at: file, in: library, replacing: tab.original)
-            tab.trackFile()
-            tab.acceptSavedText(data)
+            guard try tab.saveChanges(in: root) else { return }
             saveHighlights(tab)
-            if !automatic { editor.refreshViewport() }
-        } catch {
-            // 误改记录属性不是磁盘冲突，改回后应继续自动保存。
-            tab.conflict = !(error is RecordHeaderError)
-            message = error.localizedDescription
-        }
+            if !automatic { tab.editor.refreshViewport() }
+        } catch { message = error.localizedDescription }
     }
 
     func saveCopy(_ tab: WorkspaceDocument) {
@@ -524,7 +474,7 @@ final class BrowserModel {
 
     func canLeave(_ tab: WorkspaceDocument) -> Bool {
         guard tab.commitInput() else { message = "请先完成输入再关闭。"; return false }
-        autosaveIfNeeded(tab)
+        tab.autosaveIfNeeded()
         guard tab.modified else { return true }
         let alert = NSAlert()
         alert.messageText = "要保存对“\(title(of: tab))”的修改吗？"

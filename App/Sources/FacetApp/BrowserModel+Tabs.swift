@@ -260,7 +260,7 @@ extension BrowserModel {
 
     private func finishEditing(_ tab: WorkspaceDocument) {
         guard tab.commitInput() else { return }
-        autosaveIfNeeded(tab)
+        tab.autosaveIfNeeded()
     }
 
     func focus(_ tab: WorkspaceDocument) {
@@ -348,7 +348,7 @@ extension BrowserModel {
             if closedTabs.count > 10 { closedTabs.removeFirst() }
         }
         for document in group.documents {
-            document.autosaveTask?.cancel()
+            document.onAutosave = nil
             rememberReadingLine(document)
         }
         if tab === companion { unsplit() }
@@ -382,6 +382,7 @@ extension BrowserModel {
     func removeDocument(_ document: WorkspaceDocument) {
         guard let owner = tabs.first(where: { $0.contains(document) }) else { return }
         guard let other = owner.documents.first(where: { $0 !== document }) else { close(document, remember: false); return }
+        document.onAutosave = nil
         owner.documents.removeAll { $0 === document }
         if owner.current === document { owner.current = other }
     }

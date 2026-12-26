@@ -64,19 +64,71 @@ final class WorkspaceDocument: Identifiable {
         page = min(page, document.pageCount)
         pdf = document
     }
+
     var path: String? { file.flatMap { library?.documentPath(for: $0) } }
     private(set) var editable = false
-    var roundTrips = false
-    var usesCRLF = false
-
-    func updateEditingPermission(in workspace: URL) {
-        guard let file, let library else { editable = false; return }
-        editable = library.allowsTextEditing(file, workspace: workspace) && roundTrips
+    private(set) var mode = RenderPlanner.Mode.live
+    private var roundTrips = false
+    private var usesCRLF = false
+    private var documentModified = false
+    private var cellModified = false
+    var conflict = false
+    var modified: Bool { documentModified || cellModified }
+    var composing: Bool { editor.textView.hasMarkedText() || editor.composingInCell }
+    var hasPendingInput: Bool { editor.textView.hasMarkedText() || editor.editingTableCell }
+    @ObservationIgnored private(set) var original = Data()
+    @ObservationIgnored private var savedUnits = [UInt16]()
+    @ObservationIgnored private var autosaveTask: Task<Void, Never>?
+    @ObservationIgnored var onAutosave: ((WorkspaceDocument) -> Void)? {
+        didSet { scheduleAutosave() }
     }
 
-    func applyEditability() {
+    init() {
+        editor.features.onFindVisibilityChanged = { [weak self] in self?.findOpen = $0 }
+        editor.onDocChanged = { [weak self] state in
+            // 外部移动使文件变为只读后，表格或输入法仍可能提交最后一次编辑。
+            guard let self, editable || conflict else { return }
+            invalidateOutline()
+            documentModified = state.doc.units != savedUnits
+            scheduleAutosave()
+        }
+        editor.onTableCellModified = { [weak self] changed in
+            guard let self else { return }
+            cellModified = changed
+            scheduleAutosave()
+        }
+    }
+
+    func commitInput() -> Bool {
+        guard !composing else { return false }
+        editor.commitTableCell()
+        return true
+    }
+
+    func updateEditingPermission(in workspace: URL) {
+        if let file, let library {
+            editable = roundTrips && library.allowsTextEditing(file, workspace: workspace)
+        } else { editable = false }
+        if !editable && (modified || hasPendingInput) { conflict = true }
+        applyEditability()
+    }
+
+    private func applyEditability() {
         let enabled = editable && mode != .preview
         if editor.textView.isEditable != enabled { editor.textView.isEditable = enabled }
+    }
+
+    func loadText(_ data: Data, foldProperties: Bool, in workspace: URL) throws {
+        guard let text = String(data: data, encoding: .utf8) else { throw FacetError("无法按 UTF-8 读取笔记。") }
+        editor.features.closeFind()
+        invalidateOutline()
+        usesCRLF = text.contains("\r\n")
+        editor.load(usesCRLF ? text.replacingOccurrences(of: "\r\n", with: "\n") : text, foldProperties: foldProperties)
+        acceptSavedText(data)
+        dismissHighlight()
+        // FloKit 会归一化换行，只允许原文可逐字节往返的文件进入编辑。
+        roundTrips = data == encodedText
+        updateEditingPermission(in: workspace)
     }
 
     var encodedText: Data {
@@ -92,22 +144,41 @@ final class WorkspaceDocument: Identifiable {
         conflict = false
     }
 
-    @ObservationIgnored var autosaveTask: Task<Void, Never>?
-    var composing: Bool { editor.textView.hasMarkedText() || editor.composingInCell }
-
-    func commitInput() -> Bool {
-        guard !composing else { return false }
-        editor.commitTableCell()
-        return true
+    func saveChanges(in workspace: URL) throws -> Bool {
+        guard let file, let library, editable, modified else { return false }
+        autosaveTask?.cancel()
+        do {
+            let data = encodedText
+            // 文件事件可能还没送达，保存时按磁盘上的最新清单核对权限。
+            try Workspace(workspace).saveNote(data, at: file, in: library, replacing: original)
+            trackFile()
+            acceptSavedText(data)
+            return true
+        } catch {
+            // 误改记录属性不是磁盘冲突，改回后应继续自动保存。
+            conflict = !(error is RecordHeaderError)
+            throw error
+        }
     }
 
-    var documentModified = false
-    var cellModified = false
-    var conflict = false
-    var modified: Bool { documentModified || cellModified }
-    var mode = RenderPlanner.Mode.live
-    @ObservationIgnored var original = Data()
-    @ObservationIgnored var savedUnits = [UInt16]()
+    private var needsAutosave: Bool { editable && documentModified && !cellModified && !conflict }
+
+    private func scheduleAutosave() {
+        autosaveTask?.cancel()
+        guard onAutosave != nil, needsAutosave else { return }
+        autosaveTask = Task { [weak self] in
+            // 输入法取消组字时不一定再发正文变更通知。
+            repeat {
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            } while self?.composing == true && !Task.isCancelled
+            if !Task.isCancelled { self?.autosaveIfNeeded() }
+        }
+    }
+
+    func autosaveIfNeeded() {
+        if needsAutosave && !hasPendingInput { onAutosave?(self) }
+    }
+
     @ObservationIgnored var outlineTask: Task<(navigation: [Heading], headings: [Heading]), Never>?
     var textRevision = 0
     var highlightJump: UUID?
@@ -130,7 +201,7 @@ final class WorkspaceDocument: Identifiable {
         study.scheduledTask(for: path, selectedID: selectedTaskID, taskID: taskID, line: readingLine)
     }
 
-    func invalidateOutline() {
+    private func invalidateOutline() {
         outlineTask = nil
         textRevision += 1
     }

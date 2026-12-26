@@ -138,6 +138,8 @@ struct WorkspaceTests {
         #expect(browser.editable)
         let tab = browser.active
         tab.setMode(.source)
+        tab.editor.features.paste(PastePayload(image: (Data([1]), "png", "图片")))
+        #expect(!tab.modified && !fm.fileExists(atPath: file.deletingLastPathComponent().appendingPathComponent("attachments").path))
         let view = tab.editor.textView
         view.insertText("补充", replacementRange: NSRange(location: tab.editor.state.doc.length, length: 0))
         browser.save()
@@ -1277,6 +1279,49 @@ struct WorkspaceTests {
 }
 
 extension WorkspaceTests {
+    @Test func imagePasteChecksTheCurrentWorkspaceBeforeInserting() throws {
+        let fm = FileManager.default
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let base = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
+        let root = base.appendingPathComponent("Knowledge")
+        let folder = root.appendingPathComponent("books/wiki")
+        let outside = base.appendingPathComponent("outside")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? fm.removeItem(at: base)
+        }
+        try fm.createDirectory(at: outside, withIntermediateDirectories: false)
+        let note = folder.appendingPathComponent("笔记.md")
+        let attachments = folder.appendingPathComponent("attachments")
+        try Data().write(to: note)
+        let browser = BrowserModel(root: root, defaults: defaults)
+        browser.autosave = false
+        browser.openNote(note)
+        browser.active.setMode(.source)
+        let bytes = Data([1, 2, 3])
+        let image = PastePayload(image: (bytes, "jpeg", "截图"))
+        try fm.createSymbolicLink(at: attachments, withDestinationURL: outside)
+        browser.editor.features.paste(image)
+        #expect(try fm.contentsOfDirectory(atPath: outside.path).isEmpty)
+        #expect(browser.editor.text.isEmpty && browser.message != nil)
+        try fm.removeItem(at: attachments)
+
+        browser.editor.features.paste(image)
+        let names = try fm.contentsOfDirectory(atPath: attachments.path)
+        let file = try #require(names.first)
+        #expect(names.count == 1 && file.wholeMatch(of: #/\d{8}-\d{6}-[a-f0-9]{4}\.jpg/#) != nil)
+        #expect(try Data(contentsOf: attachments.appendingPathComponent(file)) == bytes)
+        let inserted = "![截图](attachments/\(file))\n"
+        #expect(browser.editor.text == inserted && browser.active.modified)
+
+        try Data("facet: 1\nid: renamed\n".utf8).write(to: root.appendingPathComponent("books/facet.yaml"))
+        browser.editor.features.paste(image)
+        #expect(try fm.contentsOfDirectory(atPath: attachments.path) == names)
+        #expect(browser.editor.text == inserted)
+    }
+
     @Test func editorPreferencesRespectOpenDocumentsAndEmptyNotes() throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))

@@ -40,7 +40,7 @@ FloKit 源码固定在 [Altimor/flo-state 5e36d503395c4e58b3ebe4d3d9e740d45fa4b4
 - FloCore 的 `Render/RenderPlanner.swift` 让 `Mode` 带字符串原始值，用于保存默认文档模式。
 - `Render/RenderPlanner.swift` 在代码块首行只显示语言名，末行和没有语言的首行收成留白。光标进入代码块时仍显示完整标记。
 - FloKit 的 `Editor/FindOverlay.swift` 按文字段绘制高亮和下划线并检测点击。`Editor/EditorTheme.swift` 不再定义固定划线颜色，配色由 FacetApp 提供。`Editor/EditorController.swift` 将单击、选区和只读菜单交给 Facet，`Editor/TableOverlay.swift` 的闭包菜单项供正文和 PDF 共用。
-- `Editor/EditorController.swift` 让自定义按键、输入、命令、复选框、粘贴和右键菜单遵守 `isEditable`。这些操作可以绕过 NSTextView 的原生编辑流程，图片粘贴甚至会先写附件再改文本。
+- `Editor/EditorController.swift` 让自定义按键、输入、命令、复选框、粘贴和右键菜单遵守 `isEditable`。这些操作可以绕过 NSTextView 的原生编辑流程，图片粘贴保留 5 MiB 限制。`Editor/Paste.swift` 通过 `savePastedImage` 让宿主核对当前工作区并保存，失败不改编辑器，不引入上游 WorkspaceFS、忽略规则或独立配置存储。
 - `Editor/Folding.swift` 和 `Editor/EditorController.swift` 在折叠或展开时保持标题的屏幕位置，批量操作保持视口顶部的内容。光标移出被折叠的正文时不滚动，先排好并显示可见段落，再按全文排版结果校正滚动条和视口。正文样式改变并重排后总会重排视口，避免页面停在空白。
 - `Editor/TableOverlay.swift` 在只读时让表格点击穿透到正文，避免独立的单元格编辑框接管输入。
 - `Editor/Images.swift` 按正文栏 2 倍宽（最宽 1600 像素）解码位图，原样解码论文大图时 Topograph 峰值约 500 MiB。

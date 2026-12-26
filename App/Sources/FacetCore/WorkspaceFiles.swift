@@ -147,8 +147,12 @@ extension Workspace {
         try root.checkedFile(path)
     }
 
+    func library(matching opened: Library) -> Library? {
+        libraries.first { $0.root == opened.root && $0.id == opened.id }
+    }
+
     package func saveNote(_ data: Data, at url: URL, in opened: Library, replacing original: Data) throws {
-        guard let library = libraries.first(where: { $0.root == opened.root && $0.id == opened.id }),
+        guard let library = library(matching: opened),
               url.pathExtension.lowercased() == "md", library.allowsTextEditing(url, workspace: root) else {
             throw FacetError("路径或编辑权限已变化，未覆盖原文件。请另存副本。")
         }
@@ -165,6 +169,32 @@ extension Workspace {
             }
         }
         try data.write(to: url, options: .atomic)
+    }
+
+    package func savePastedImage(_ data: Data, format: String, beside note: URL, in opened: Library) throws -> String {
+        guard let library = library(matching: opened), note.pathExtension.lowercased() == "md",
+              library.allowsEditing(note, workspace: root),
+              try note.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw FacetError("当前笔记已移动或不允许添加附件。")
+        }
+        let ext = switch format {
+        case "jpeg", "jpg": "jpg"
+        case "webp": "webp"
+        default: "png"
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .gmt
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let suffix = UUID().uuidString.lowercased().prefix(4)
+        let relative = "attachments/\(formatter.string(from: Date()))-\(suffix).\(ext)"
+        let target = note.deletingLastPathComponent().appendingPathComponent(relative)
+        guard library.allowsEditing(target, workspace: root) else {
+            throw FacetError("附件目录只读或路径无效。")
+        }
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: target, options: .withoutOverwriting)
+        return relative
     }
 
     package func createPaperFile(_ part: Paper.Part, for paper: Paper, beside note: URL, data: Data) throws -> URL {

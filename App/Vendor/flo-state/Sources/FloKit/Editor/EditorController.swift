@@ -58,6 +58,7 @@ public final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutM
     public var onSelectionChanged: ((EditorState) -> Void)?
     /// A click on a rendered link / URL (`href`) or wiki link (`wiki` = inner text).
     public var onLinkClick: ((LinkClick) -> Void)?
+    package var savePastedImage: ((_ data: Data, _ format: String) -> String?)?
     public var resolveImage: ((LinkClick) -> URL?)? {
         get { applier.images.resolvePath }
         set { applier.images.resolvePath = newValue }

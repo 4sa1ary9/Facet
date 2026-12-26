@@ -199,6 +199,11 @@ final class BrowserModel {
             self.follow(click, from: tab.path)
         }
         editor.resolveImage = { [weak self, weak tab] in self?.resolveImage($0, from: tab?.path) }
+        editor.savePastedImage = { [weak self, weak tab] data, format in
+            guard let self, let tab, tab.editor.textView.isEditable, let file = tab.file, let library = tab.library else { return nil }
+            do { return try Workspace(self.root).savePastedImage(data, format: format, beside: file, in: library) }
+            catch { self.message = error.localizedDescription; return nil }
+        }
         editor.openImageFile = { [weak self, weak tab] url in
             guard let self, let tab else { return }
             self.focus(tab)

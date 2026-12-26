@@ -7,19 +7,6 @@ public enum LinkPaths {
 
     private static func rangeLoc(_ r: NSRange) -> Int { r.location == NSNotFound ? -1 : r.location }
 
-    public static func getFileName(_ path: String) -> String {
-        let ns = path as NSString
-        let lastSlash = max(rangeLoc(ns.range(of: "/", options: .backwards)), rangeLoc(ns.range(of: "\\", options: .backwards)))
-        return ns.substring(from: lastSlash + 1)
-    }
-
-    public static func getFileStem(_ path: String) -> String {
-        let name = getFileName(path) as NSString
-        let lastDot = rangeLoc(name.range(of: ".", options: .backwards))
-        if lastDot <= 0 { return name as String }
-        return name.substring(to: lastDot)
-    }
-
     public static func getParentDir(_ path: String) -> String {
         let normalized = path.replacingOccurrences(of: "\\", with: "/") as NSString
         let lastSlash = rangeLoc(normalized.range(of: "/", options: .backwards))

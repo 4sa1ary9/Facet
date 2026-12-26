@@ -111,9 +111,8 @@ extension EditorFeatures {
     /// line and put the caret on the next line, so the image renders right away
     /// (with the caret on its line it would stay as source).
     func pasteImage(_ data: Data, format: String, name: String) {
-        guard data.count <= maxPasteImageSize, let doc = editor.documentPath else { return }
-        guard let saved = try? WorkspaceFS.saveClipboardImage(markdownFilePath: doc, data: data, format: format.isEmpty ? "png" : format) else { return }
-        let md = "![\(name)](\(LinkPaths.formatMarkdownDestination(saved.relativePath)))"
+        guard data.count <= maxPasteImageSize, let path = editor.savePastedImage?(data, format) else { return }
+        let md = "![\(name)](\(LinkPaths.formatMarkdownDestination(path)))"
         editor.run { t in
             let sel = t.state.selection.main
             let lineStart = t.state.doc.lineAt(sel.from).from == sel.from

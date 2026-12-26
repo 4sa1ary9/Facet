@@ -18,15 +18,14 @@ package enum ModelCatalog {
     package static func load(_ selection: AgentSelection) async throws -> [ModelOption] {
         let agent = selection.agent
         var output = Data()
-        if RecordAgent.local.contains(agent) {
+        if agent.isLocal {
             guard let executable = agent.executable else { throw FacetError(AgentSelection(agent).missingLocal) }
             let command: AgentCommand
             switch agent {
             case .claude:
-                command = AgentCommand(name: agent.name, arguments: [
-                    "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-                    "--strict-mcp-config", "--settings", #"{"disableAllHooks":true}"#, "--no-session-persistence"
-                ], request: #"{"type":"control_request","request_id":"1","request":{"subtype":"initialize"}}"# + "\n")
+                let args = ["-p", "--input-format", "stream-json"] + AgentCommand.claudeStreamOptions + ["--no-session-persistence"]
+                command = AgentCommand(name: agent.name, arguments: args,
+                    request: #"{"type":"control_request","request_id":"1","request":{"subtype":"initialize"}}"# + "\n")
             case .codex: command = AgentCommand(name: agent.name, arguments: ["debug", "models"], request: "")
             default: command = AgentCommand(name: agent.name, arguments: ["models"], request: "")
             }

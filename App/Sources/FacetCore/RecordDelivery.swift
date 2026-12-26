@@ -1,6 +1,6 @@
 import Foundation
 
-package enum DeliveryMethod: String, Sendable { case knowledge, memory, later }
+package enum DeliveryMethod: String, CaseIterable, Sendable { case knowledge, memory, later }
 
 private extension Workspace {
     func memory(title: String, body: String, record: Record) throws -> String {

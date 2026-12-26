@@ -4,8 +4,15 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
     case claude, codex, agy, opencode
     case openai, deepseek, alibabaCN = "alibaba-cn", openrouter, custom
 
-    package static let local: [Self] = [.claude, .codex, .agy, .opencode]
-    package static let api: [Self] = [.openai, .deepseek, .alibabaCN, .openrouter, .custom]
+    package var isLocal: Bool {
+        switch self {
+        case .claude, .codex, .agy, .opencode: true
+        case .openai, .deepseek, .alibabaCN, .openrouter, .custom: false
+        }
+    }
+
+    package static let local = allCases.filter(\.isLocal)
+    package static let api = allCases.filter { !$0.isLocal }
 
     var baseURL: URL? {
         switch self {
@@ -31,7 +38,7 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
         }
     }
 
-    package var executable: URL? { Self.local.contains(self) ? Self.executable(named: rawValue) : nil }
+    package var executable: URL? { isLocal ? Self.executable(named: rawValue) : nil }
 
     static func executable(named name: String) -> URL? {
         let env = ProcessInfo.processInfo.environment
@@ -69,8 +76,7 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
         case .claude:
             // Skill 只加载 ~/.claude/skills 的说明，没有写入工具时也是只读的，预设里的技能才能用上。
             let allowed = preset.allowedTools(writable: writable)
-            args = ["-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config",
-                    "--settings", #"{"disableAllHooks":true}"#,
+            args = ["-p"] + AgentCommand.claudeStreamOptions + [
                     "--permission-mode", "dontAsk", "--append-system-prompt", system,
                     "--tools", (allowed + (writable ? ["Bash"] : [])).joined(separator: ","),
                     "--allowedTools", (allowed + (writable ? ["Bash(defuddle:*)"] : [])).joined(separator: ",")]
@@ -99,6 +105,9 @@ package enum RecordAgent: String, CaseIterable, Codable, Sendable {
 }
 
 struct AgentCommand: Sendable {
+    static let claudeStreamOptions = ["--output-format", "stream-json", "--verbose", "--strict-mcp-config",
+                                      "--settings", #"{"disableAllHooks":true}"#]
+
     let name: String
     let arguments: [String]
     let request: String
@@ -192,10 +201,8 @@ package struct AgentSelection: Sendable {
         self.baseURL = agent == .custom ? Self.customURL(baseURL) : agent.baseURL
     }
 
-    package var needsKey: Bool { !RecordAgent.local.contains(agent) && agent != .custom && key.isEmpty }
-
     package var missingAPI: String? {
-        if needsKey { return "请在「设置 › Agent 与模型」填写 \(agent.name) 的 API Key。" }
+        if !agent.isLocal, agent != .custom, key.isEmpty { return "请在「设置 › Agent 与模型」填写 \(agent.name) 的 API Key。" }
         if baseURL == nil { return "请在「设置 › Agent 与模型」填写有效的接口地址。" }
         return nil
     }
@@ -203,7 +210,7 @@ package struct AgentSelection: Sendable {
     var missingLocal: String { "未找到 \(agent.name)。请检查是否已安装，或在设置中切换其他 Agent。" }
 
     func missing(executable: URL?) -> String? {
-        if RecordAgent.local.contains(agent) {
+        if agent.isLocal {
             return executable == nil ? missingLocal : nil
         }
         if let missingAPI { return missingAPI }
@@ -224,7 +231,7 @@ extension ProcessingRun {
         let agent = selection.agent
         try beginInvocation(agent.name)
         defer { endInvocation() }
-        if !RecordAgent.local.contains(agent) {
+        if !agent.isLocal {
             let writable = try preset.writable(for: delivery)
             if let missing = selection.missing(executable: nil) { throw FacetError(missing) }
             return try responses(selection, workspace: Workspace(workspace), preset: preset,

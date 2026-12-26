@@ -210,7 +210,8 @@ extension ProcessingRun {
             guard !list, record["processed_at"] != nil, record["result"] == Workspace.readingResult else {
                 return ["原记录的投递已变更，请刷新后查看。"]
             }
-            let slot = workspace.slots.filter { $0.value == "knowledge" }.keys.min() ?? "knowledge"
+            let knowledge = DeliveryMethod.knowledge.rawValue
+            let slot = workspace.slots.filter { $0.value == knowledge }.keys.min() ?? knowledge
             guard workspace.method(slot) == .knowledge else { return ["请在 workspace.json 中配置融入知识库的队列。"] }
             if let missing { return [missing] }
             let (key, text) = try record.pending(knowledgeSlot: slot)

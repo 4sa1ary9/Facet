@@ -3,7 +3,7 @@ import SwiftUI
 
 extension AgentSelection {
     var summary: String {
-        agent.name + " · " + (model.isEmpty ? (RecordAgent.local.contains(agent) ? "默认模型" : "未选择模型") : model)
+        agent.name + " · " + (model.isEmpty ? (agent.isLocal ? "默认模型" : "未选择模型") : model)
     }
 }
 

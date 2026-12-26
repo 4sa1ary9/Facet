@@ -176,7 +176,7 @@ struct DeliverySettings: View {
         SettingsGroup("队列与处理方式") {
             let workspace = browser.index?.workspace
             let keys = Set(model.names.keys).union((workspace?.slots ?? [:]).keys)
-            ForEach(keys.isEmpty ? ["knowledge", "memory", "later"] : keys.sorted(), id: \.self) { id in
+            ForEach(keys.isEmpty ? DeliveryMethod.allCases.map(\.rawValue) : keys.sorted(), id: \.self) { id in
                 let method = if let workspace { workspace.method(id) } else { DeliveryMethod(rawValue: id) }
                 LabeledContent(model.names[id] ?? id) {
                     Text(method.map(Copy.slotName) ?? "未映射").foregroundStyle(.secondary)

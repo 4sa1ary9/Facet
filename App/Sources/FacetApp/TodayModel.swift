@@ -27,7 +27,7 @@ struct AgentPreferences: Equatable {
     var source: RecordAgent? {
         get { useAPI ? provider : agent }
         set {
-            if let newValue, RecordAgent.api.contains(newValue) {
+            if let newValue, !newValue.isLocal {
                 provider = newValue
                 useAPI = true
             } else {
@@ -88,10 +88,10 @@ final class TodayModel {
         let agent = defaults.string(forKey: "agent").flatMap(RecordAgent.init)
         let provider = defaults.string(forKey: "apiProvider").flatMap(RecordAgent.init)
         var preferences = AgentPreferences(
-            agent: agent.flatMap { RecordAgent.local.contains($0) ? $0 : nil },
+            agent: agent.flatMap { $0.isLocal ? $0 : nil },
             models: defaults.dictionary(forKey: "agentModels") as? [String: String] ?? [:],
             useAPI: defaults.bool(forKey: "useAPI"),
-            provider: provider.flatMap { RecordAgent.api.contains($0) ? $0 : nil } ?? .openai,
+            provider: provider.flatMap { !$0.isLocal ? $0 : nil } ?? .openai,
             apiBaseURL: defaults.string(forKey: "apiBaseURL") ?? "",
             efforts: defaults.dictionary(forKey: "agentEfforts") as? [String: String] ?? [:])
         do {
@@ -159,7 +159,7 @@ final class TodayModel {
     }
 
     private func catalogKey(_ agent: RecordAgent) -> String {
-        (RecordAgent.local.contains(agent) ? "modelCatalog." : "availableModels.") + agent.rawValue
+        (agent.isLocal ? "modelCatalog." : "availableModels.") + agent.rawValue
     }
 
     private func invalidateModels(_ agent: RecordAgent, discard: Bool) {
@@ -183,7 +183,7 @@ final class TodayModel {
     }
 
     func connected(_ agent: RecordAgent) -> Bool {
-        RecordAgent.local.contains(agent) ? installed?.contains(agent) == true : connection(for: agent).missingAPI == nil
+        agent.isLocal ? installed?.contains(agent) == true : connection(for: agent).missingAPI == nil
     }
 
     func findAgents() async {
@@ -193,7 +193,7 @@ final class TodayModel {
     func refreshModels(_ agent: RecordAgent, force: Bool = false,
                        load: @escaping @Sendable (AgentSelection) async throws -> [ModelOption] = ModelCatalog.load) async {
         let selection = connection(for: agent)
-        guard RecordAgent.local.contains(agent) || selection.missingAPI == nil else { return }
+        guard agent.isLocal || selection.missingAPI == nil else { return }
         let key = catalogKey(agent)
         if catalogs[agent] == nil, let data = defaults.data(forKey: key) {
             catalogs[agent] = try? JSONDecoder().decode(CachedModels.self, from: data)
@@ -213,7 +213,7 @@ final class TodayModel {
             defaults.set(try JSONEncoder().encode(cached), forKey: key)
             catalogs[agent] = cached
         } catch {
-            if RecordAgent.local.contains(agent) {
+            if agent.isLocal {
                 catalogErrors[agent] = catalogs[agent] == nil ? "暂时无法读取模型列表。" : "更新失败，显示上次的模型列表。"
             } else if error is URLError {
                 catalogErrors[agent] = "无法连接，请检查网络。"

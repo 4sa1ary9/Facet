@@ -30,7 +30,7 @@ package struct AgentPreset: Identifiable, Equatable, Sendable {
         let lines = Markdown.lines(in: source)
         guard let header = Markdown.frontmatter(in: lines),
               let h = try? YAMLDecoder().decode(Header.self, from: header.yaml),
-              RecordAgent.local.contains(h.agent), !h.name.isEmpty, !h.scope.isEmpty, !h.tools.isEmpty,
+              h.agent.isLocal, !h.name.isEmpty, !h.scope.isEmpty, !h.tools.isEmpty,
               h.permission == h.output.permission,
               (h.output == .records) == (id == "records")
         else { throw FacetError("请检查预设 \(id).md 的头部、权限和输出类型。") }

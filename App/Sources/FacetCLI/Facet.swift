@@ -123,7 +123,7 @@ struct ProcessRecords: ParsableCommand {
     @Flag(help: "仅列出待处理记录（含未到期），不实际执行") var list = false
 
     func run() throws {
-        guard let agent = RecordAgent(rawValue: agent), RecordAgent.local.contains(agent) else {
+        guard let agent = RecordAgent(rawValue: agent), agent.isLocal else {
             throw ValidationError("无效的 --agent 值“\(self.agent)”，仅支持 \(Self.agents)。")
         }
         let run = ProcessingRun()

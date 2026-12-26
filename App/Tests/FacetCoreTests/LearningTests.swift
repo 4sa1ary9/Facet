@@ -376,16 +376,16 @@ struct LearningTests {
             func advice(_ question: String) -> StudyAdvice {
                 StudyAdvice(items: [.init(ids: ids, materials: [], keyPoints: ["重点"], question: question, reason: "复习")])
             }
-            #expect(throws: FacetError.self) { try study.confirm(StudyAdvice(items: []), at: start) }
-            #expect(throws: FacetError.self) { try study.confirm(advice("过期"), at: start + 86400) }
-            try study.confirm(advice("初稿"), at: start)
+            #expect(throws: FacetError.self) { try study.confirm(study.proposal(StudyAdvice(items: [])), at: start) }
+            #expect(throws: FacetError.self) { try study.confirm(study.proposal(advice("过期")), at: start + 86400) }
+            try study.confirm(study.proposal(advice("初稿")), at: start)
             let folder = root.appendingPathComponent(".facet/log/2026-12")
             try FileManager.default.moveItem(at: folder.appendingPathComponent(Workspace.logDevice + ".jsonl"),
                                              to: folder.appendingPathComponent("other.jsonl"))
             let restored = try Learning(index, at: start)
             #expect(restored.selected.isEmpty && !restored.advicePoints.isEmpty)
             #expect(restored.advicePoints.allSatisfy { $0.advice?.question == "初稿" && $0.advice?.keyPoints == ["重点"] })
-            try restored.confirm(advice("新题"), at: start + 1)
+            try restored.confirm(restored.proposal(advice("新题")), at: start + 1)
             let merged = try Learning(index, at: start + 2)
             #expect(merged.points[first]?.advice?.question == "新题")
             #expect(merged.history == study.history && merged.spent == study.spent)
@@ -400,7 +400,7 @@ struct LearningTests {
             let index = try Index(workspace: root, databaseURL: db)
             try Learning(index, at: start).learn([model], at: start)
             let study = try Learning(index, at: start + 86400, minutes: 5)
-            #expect(try index.studyPrompt(study).contains("核心理解"))
+            #expect(try study.studyPrompt().contains("核心理解"))
             let valid = StudyAdvice.Group(ids: [model], materials: ["llm/wiki/模型 A.md"], keyPoints: ["核心"], question: "是什么", reason: "复习")
             try StudyAdvice(items: [valid]).validate(study)
             #expect(throws: FacetError.self) { try StudyAdvice(items: []).validate(study) }

@@ -96,7 +96,7 @@ extension Learning {
             try confirm(request, chosen: pointID.map { [$0] } ?? [], at: at)
         case .unplanned:
             var sources = try StudySources(index)
-            try sources.check([], material: plan.canonical(path))
+            try sources.check([], materials: [plan.canonical(path)])
             var plan = plan
             try plan.finish(path, at: at, points: [])
         case .completed, .read: break
@@ -210,7 +210,7 @@ extension Learning {
     private func updatePins(_ path: String, from initial: Set<String>, to chosen: Set<String>,
                             displayed: [String: StudyPoint], at: Date) throws {
         let changed = try checkedPoints(chosen.symmetricDifference(initial), displayed: displayed,
-                                        material: chosen.isSubset(of: initial) ? nil : path)
+                                        materials: chosen.isSubset(of: initial) ? [] : [path])
         guard changed.allSatisfy({ $0.pins.contains(path) == initial.contains($0.id) }) else {
             throw FacetError("参考资料关联已变化，请重新选择。")
         }
@@ -220,23 +220,9 @@ extension Learning {
         try plan.appendLog(events)
     }
 
-    private func checkedPoints(_ ids: Set<String>, displayed: [String: StudyPoint], material: String?) throws -> [StudyPoint] {
-        let selected = try ids.sorted().map { id in
-            guard let point = points[id], point.matchesSource(displayed[id]) else {
-                throw FacetError("知识点已变化，请重新选择。")
-            }
-            return point
-        }
-        if !selected.isEmpty || material != nil {
-            var sources = try StudySources(index)
-            try sources.check(selected, material: material)
-        }
-        return selected
-    }
-
     func learn(_ ids: Set<String>, request: MaterialRequest? = nil, actualMinutes: Int? = nil, at: Date = .now) throws {
         guard day == localDay(at) else { throw FacetError("日期已过，请重新规划。") }
-        let selectedPoints = try checkedPoints(ids, displayed: request?.points ?? points, material: request?.id)
+        let selectedPoints = try checkedPoints(ids, displayed: request?.points ?? points, materials: request.map { [$0.id] } ?? [])
         let fresh = selectedPoints.filter { $0.due == nil }
         let item = request?.task?.article
         let events = fresh.map { point in

@@ -240,7 +240,7 @@ extension LearningTests {
                 try Data(change.utf8).write(to: question.file)
                 let result = try index.excerpt(StudyTask(point: question), readingLine: nil)
                 #expect(result.path == page.path && result.line == line && result.text.contains("延伸材料"))
-                let prompt = try index.studyPrompt(selected)
+                let prompt = try selected.studyPrompt()
                 #expect(prompt.contains("模型 A#" + anchor) && !prompt.contains("延伸材料"))
             }
             let text = try String(contentsOf: project.file, encoding: .utf8)
@@ -259,14 +259,50 @@ extension LearningTests {
             try initial.confirm(initial.material(note, finish: false), chosen: [id], at: start)
             try initial.addToToday(id, at: start + 1)
             let study = try Learning(index, at: start + 2)
-            #expect(try index.studyPrompt(study).contains("工具"))
+            #expect(try study.studyPrompt().contains("工具"))
             let original = try String(contentsOf: point.file, encoding: .utf8)
             try Data(original.replacing("如何减少推理开销？", with: "另一题？").utf8).write(to: point.file)
-            #expect(throws: FacetError.self) { try index.studyPrompt(study) }
+            #expect(throws: FacetError.self) { try study.studyPrompt() }
             try Data(original.utf8).write(to: point.file)
             let config = root.appendingPathComponent(".facet/workspace.json")
             try Data(#"{"libraries":[{"path":"artificial-intelligence"},{"path":"llm","id":"agent"}]}"#.utf8).write(to: config)
-            #expect(throws: FacetError.self) { try index.studyPrompt(study) }
+            #expect(throws: FacetError.self) { try study.studyPrompt() }
+        }
+    }
+
+    @Test func adviceKeepsTheOriginalMaterialUntilConfirmation() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let initial = try Learning(index, at: start)
+            try initial.confirm(initial.material(note, finish: false), chosen: [model], at: start)
+            try initial.addToToday(model, at: start + 1)
+            let study = try Learning(index, at: start + 2)
+            let group = StudyAdvice.Group(ids: [model], materials: [note], keyPoints: ["重点"], question: "问题", reason: "复习")
+            let pending = try study.proposal(StudyAdvice(items: [group]))
+            try pending.checkMaterial(note, in: index)
+            #expect(throws: FacetError.self) { try pending.checkMaterial("llm/wiki/模型 A.md", in: index) }
+            let log = try index.workspace.logFile(at: start)
+            let before = try Data(contentsOf: log)
+            let original = root.appendingPathComponent(note)
+            let copy = root.appendingPathComponent("second")
+            try FileManager.default.copyItem(at: root.appendingPathComponent("agent"), to: copy)
+            try FileManager.default.removeItem(at: original)
+            #expect(throws: FacetError.self) { try pending.checkMaterial(note, in: index) }
+            #expect(throws: FacetError.self) { try study.confirm(pending, at: start + 3) }
+            try FileManager.default.copyItem(at: copy.appendingPathComponent("wiki/工具.md"), to: original)
+            let config = root.appendingPathComponent(".facet/workspace.json")
+            try Data(#"{"libraries":[{"path":"second","id":"agent"},{"path":"llm"}]}"#.utf8).write(to: config)
+            #expect(throws: FacetError.self) { try pending.checkMaterial(note, in: index) }
+            #expect(throws: FacetError.self) { try study.confirm(pending, at: start + 4) }
+            let changed = try Learning(Index(workspace: root, databaseURL: db), at: start + 5)
+            try #require(changed.points[model]?.pins.contains(note) == true)
+            #expect(throws: FacetError.self) { try pending.checkMaterial(note, in: changed.index) }
+            #expect(throws: FacetError.self) { try changed.confirm(pending, at: start + 5) }
+            #expect(try Data(contentsOf: log) == before)
+            try FileManager.default.removeItem(at: config)
+            try pending.checkMaterial(note, in: index)
+            try study.confirm(pending, at: start + 6)
+            #expect(try Learning(index, at: start + 7).points[model]?.advice?.question == "问题")
         }
     }
 

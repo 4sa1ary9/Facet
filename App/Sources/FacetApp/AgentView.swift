@@ -105,12 +105,20 @@ struct AgentResult: View {
             }
             if let pending = model.pending {
                 ForEach(pending.advice.items, id: \.ids) { group in
-                    Text(group.ids.compactMap { model.learning?.points[$0]?.title }.joined(separator: "、")).bold()
+                    Text(group.ids.compactMap { pending.points[$0]?.title }.joined(separator: "、")).bold()
                     Text(group.question)
                     Text(group.reason).foregroundStyle(.secondary)
                     DisclosureGroup("查看重点与材料") {
                         Text(group.keyPoints.joined(separator: "\n"))
-                        ForEach(group.materials, id: \.self) { path in Button(path) { browser.resume(path) } }
+                        ForEach(group.materials, id: \.self) { path in
+                            Button(path) {
+                                guard let index = browser.index else { return }
+                                do {
+                                    try pending.checkMaterial(path, in: index)
+                                    browser.resume(path)
+                                } catch { browser.message = error.localizedDescription }
+                            }.disabled(browser.index == nil)
+                        }
                     }
                 }
                 HStack {

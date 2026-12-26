@@ -207,6 +207,40 @@ extension WorkspaceTests {
         #expect(model.pending == nil)
     }
 
+    @Test(arguments: [false, true]) func pendingAdviceStaysWithItsOriginalQuestion(reindex: Bool) async throws {
+        try app.copyFixtures()
+        let browser = app.browser()
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        let model = app.today()
+        model.loadPresets()
+        let study = try #require(model.presets.first { $0.output == .study })
+        let id = "llm:wiki/模型 A.md"
+        try model.updateStudy(browser.index) { try $0.addToToday(id) }
+        model.send(study, browser: browser, executable: Fixtures.agent)
+        while model.busy { await Task.yield() }
+        try #require(model.pending?.advice.items.first?.ids == [id])
+        let title = try #require(model.learning?.points[id]?.title)
+        let file = app.root.appendingPathComponent("llm/wiki/模型 A.md")
+        let original = try Data(contentsOf: file)
+        try Data("---\ntitle: 另一道题\n---\n# 另一道题\n## 核心理解\n已替换\n".utf8).write(to: file)
+        if reindex {
+            browser.refresh()
+            while browser.refreshing { await Task.yield() }
+            model.refreshStudy(browser)
+            try #require(model.learning?.points[id]?.title == "另一道题")
+        }
+        #expect(model.pending?.points[id]?.title == title)
+        model.confirmPending(browser: browser)
+        #expect(model.pending != nil && model.selectionMessage != nil)
+        #expect(model.learning?.points[id]?.advice == nil)
+        try original.write(to: file)
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        model.confirmPending(browser: browser)
+        #expect(model.pending == nil && model.learning?.points[id]?.advice?.question == "问题")
+    }
+
     @Test func effectiveModelOwnsTheConversation() throws {
         try fm.createDirectory(at: app.root, withIntermediateDirectories: true)
         let model = app.today()

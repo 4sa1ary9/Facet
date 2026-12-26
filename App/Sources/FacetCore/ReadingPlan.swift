@@ -217,9 +217,8 @@ package struct ReadingPlan: Sendable {
     }
 
     func valid(_ path: String) -> Bool {
-        guard targets[path] != nil, let url = try? workspace.file(path),
-              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return false }
-        return FileManager.default.isReadableFile(atPath: url.path)
+        guard targets[path] != nil, let url = try? workspace.file(path) else { return false }
+        return url.isReadableRegularFile
     }
 
     private func file(for path: String) throws -> String {

@@ -198,6 +198,14 @@ extension Index {
 
     public func check() -> LinkCheck { diagnostics }
 
+    package func citations(_ text: String, from path: String?) -> [ResolvedLink] {
+        Markdown.links(in: text, line: 0).compactMap {
+            let result = graph.resolve($0, from: path)
+            guard let path = result.path, documents[path] != nil else { return nil }
+            return result
+        }
+    }
+
     package struct Reference: Sendable {
         package let path: String
         package let line: Int

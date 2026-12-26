@@ -10,6 +10,12 @@ extension URL {
     // 比较既有路径的磁盘拼写。创建新文件时仍需 checkedFile 逐级检查。
     package var matchesResolvedPath: Bool { resolvingSymlinksInPath().path == path }
 
+    // 索引中的 URL 可能缓存了删除或替换之前的资源属性。
+    var isReadableRegularFile: Bool {
+        var info = stat()
+        return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && FileManager.default.isReadableFile(atPath: path)
+    }
+
     package func path(relativeTo directory: URL) -> String? {
         let prefix = directory.path + "/"
         return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : nil

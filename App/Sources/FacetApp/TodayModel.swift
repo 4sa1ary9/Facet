@@ -9,11 +9,6 @@ struct Turn: Identifiable {
     let links: [ResolvedLink]
 }
 
-struct Proposal {
-    let advice: StudyAdvice
-    let day: String
-}
-
 @Observable @MainActor
 final class TodayModel {
     let root: URL
@@ -73,8 +68,8 @@ final class TodayModel {
     var draft = ""
     private(set) var conversation = [Turn]()
     var quickReply: Turn?
-    private var proposal: (value: Proposal, inChat: Bool)?
-    var pending: Proposal? { proposal?.value }
+    private var proposal: (value: StudyProposal, inChat: Bool)?
+    var pending: StudyProposal? { proposal?.value }
     var hasChatProposal: Bool { proposal?.inChat == true }
     private(set) var session: String?
     var agents: AgentConfiguration {
@@ -354,7 +349,7 @@ extension TodayModel {
             do {
                 let response = try await Task.detached(priority: .userInitiated) { [root] in
                     var prompt = request
-                    if role.output == .study, let learning, let index { prompt += "\n" + (try index.studyPrompt(learning)) }
+                    if role.output == .study, let learning { prompt += "\n" + (try learning.studyPrompt()) }
                     return try current.ask(selection, workspace: root, preset: role, prompt: prompt,
                                            session: previous, executable: executable)
                 }.value
@@ -364,8 +359,7 @@ extension TodayModel {
                 case .study:
                     let advice = try response.decode(StudyAdvice.self)
                     guard let learning else { throw FacetError("学习计划不可用。") }
-                    try advice.validate(learning)
-                    proposal = (Proposal(advice: advice, day: date), input.inChat)
+                    proposal = (try learning.proposal(advice), input.inChat)
                 case .text:
                     let turn = Turn(prompt: request, reply: response.text, origin: origin, links: index?.citations(response.text, from: origin) ?? [])
                     if let key {
@@ -435,8 +429,7 @@ extension TodayModel {
     func confirmPending(browser: BrowserModel) {
         guard !busy, let pending else { return }
         do {
-            guard pending.day == localDay(.now) else { throw FacetError("日期已过，请重新规划。") }
-            try updateStudy(browser.index) { try $0.confirm(pending.advice) }
+            try updateStudy(browser.index) { try $0.confirm(pending) }
             selectionMessage = "已保存自测题和重点。"
             proposal = nil
         } catch { selectionMessage = error.localizedDescription }

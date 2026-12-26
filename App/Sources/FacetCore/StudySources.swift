@@ -98,9 +98,9 @@ struct StudySources {
         return file
     }
 
-    mutating func check(_ points: [StudyPoint], material: String?) throws {
+    mutating func check(_ points: [StudyPoint], materials: [String]) throws {
         let groups = Dictionary(grouping: points, by: \.path)
-        if let material, groups[material] == nil { _ = try document(material) }
+        for material in materials where groups[material] == nil { _ = try document(material) }
         for (path, selected) in groups { _ = try checkedFile(path, points: selected) }
     }
 
@@ -138,6 +138,22 @@ struct StudySources {
             }
             return try file.localAnswer(point, preview: preview)
         } catch { throw ReviewSourceError(cause: error) }
+    }
+}
+
+extension Learning {
+    func checkedPoints(_ ids: Set<String>, displayed: [String: StudyPoint], materials: [String]) throws -> [StudyPoint] {
+        let selected = try ids.sorted().map { id in
+            guard let point = points[id], point.matchesSource(displayed[id]) else {
+                throw FacetError("知识点已变化，请重新选择。")
+            }
+            return point
+        }
+        if !selected.isEmpty || !materials.isEmpty {
+            var sources = try StudySources(index)
+            try sources.check(selected, materials: materials)
+        }
+        return selected
     }
 }
 

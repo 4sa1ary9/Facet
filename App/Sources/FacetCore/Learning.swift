@@ -57,6 +57,11 @@ package struct StudyPoint: Identifiable, Sendable {
     package var library: String { String(topic.prefix { $0 != "/" }) }
 }
 
+package struct ReviewSourceError: LocalizedError {
+    let cause: any Error
+    package var errorDescription: String? { cause.localizedDescription }
+}
+
 package struct Learning: Sendable {
     let index: Index
     package let day: String
@@ -292,9 +297,11 @@ package struct Learning: Sendable {
         Self.nextReview(ratings[id] ?? [], grade: grade, at: at)
     }
 
-    package func rate(_ id: String, grade: Grade, at: Date = .now) throws {
+    func rate(_ id: String, grade: Grade, at: Date = .now) throws {
         guard day == localDay(at), let item = selected.first(where: { $0.id == id }), item.due != nil
         else { throw FacetError.denied }
+        do { try index.checkReviewSource(item) }
+        catch { throw ReviewSourceError(cause: error) }
         let event = PointEvent(type: .review, at: at, id: id, rating: grade,
                                minutes: item.assignment == nil ? item.minutes : 0)
         try record([event], finishing: item.assignment, at: at)
@@ -316,9 +323,10 @@ extension Index {
         let doc = try document(point.path)
         let source = try String(contentsOf: doc.url, encoding: .utf8)
         let note = Markdown(source, filename: doc.url.deletingPathExtension().lastPathComponent).note
-        guard note.id == doc.note.id, note.cards(in: doc.library, relative: doc.relative).contains(where: {
-            doc.cardID($0) == point.id && $0.title == point.title
-        }) else { throw FacetError("知识点已变化。") }
+        let matches = note.cards(in: doc.library, relative: doc.relative).filter { doc.cardID($0) == point.id }
+        guard note.id == doc.note.id, matches.count == 1, matches.first?.title == point.title else {
+            throw FacetError("知识点已变化。")
+        }
     }
 
     package func excerpt(_ task: StudyTask, readingLine: Int?) throws -> (path: String, line: Int?, text: String, truncated: Bool) {

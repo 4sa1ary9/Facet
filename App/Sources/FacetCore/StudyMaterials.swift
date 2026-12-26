@@ -58,6 +58,19 @@ extension Learning {
         return .unplanned
     }
 
+    package func complete(_ task: StudyTask, grade: Grade? = nil, at: Date = .now) throws {
+        if let grade {
+            guard let point = task.point, containsReview(point) else { throw FacetError("复习任务已变化。") }
+            try rate(point.id, grade: grade, at: at)
+        } else {
+            guard let latest = today.first(where: { $0.matchesAssignment(task) }), !latest.needsGrade else {
+                throw FacetError("待办已变化，请重新确认。")
+            }
+            let request = try material(latest.path, finish: true, pointID: latest.point?.id)
+            try confirm(request, chosen: request.preselected, at: at)
+        }
+    }
+
     package func finishDocument(_ path: String, status: DocumentStatus, grade: Grade? = nil, at: Date = .now) throws {
         guard day == localDay(at), documentStatus(path) == status else { throw FacetError("学习安排已更新，请重新确认。") }
         switch status {

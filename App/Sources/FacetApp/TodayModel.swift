@@ -312,16 +312,16 @@ extension TodayModel {
 
     @discardableResult
     func updateStudy(_ browser: BrowserModel, _ name: @autoclosure () -> String, undoable: Bool = true,
-                     _ change: (Learning) throws -> Void) -> (at: Date?, error: String?) {
+                     _ change: (Learning) throws -> Void) -> (at: Date?, error: (any Error)?) {
         let previous = lastStudy?.at
-        var failure: String?
+        var failure: (any Error)?
         let text: String
         do {
             try updateStudy(browser.index, name: undoable ? name() : nil, change)
             text = studyError.map { "无法刷新学习记录。" + $0 } ?? "已" + name()
         } catch {
             text = error.localizedDescription
-            failure = text
+            failure = error
         }
         guard let at = lastStudy?.at, at != previous else {
             if failure != nil || !undoable || studyError != nil { browser.message = text }
@@ -331,7 +331,7 @@ extension TodayModel {
             guard let self, let browser, lastStudy?.at == at else { return }
             undoStudy(browser)
         }))
-        return (at, failure ?? studyError)
+        return (at, failure ?? studyError.map(FacetError.init))
     }
 
     func undoStudy(_ browser: BrowserModel) {
@@ -378,16 +378,13 @@ extension TodayModel {
     func complete(_ task: StudyTask, browser: BrowserModel, grade: Learning.Grade? = nil, fromDocument: Bool = false) {
         let title = browser.taskTitle(task)
         let (at, error) = updateStudy(browser, grade == nil ? "完成 \(title)" : "为 \(title) 评分") { current in
-            if let grade {
-                guard let point = task.point, current.containsReview(point), review?.current?.id != task.id || review?.day == current.day
-                else { throw FacetError("复习任务已变化。") }
-                try current.rate(task.id, grade: grade)
-            } else {
-                guard let latest = current.today.first(where: { $0.matchesAssignment(task) }),
-                      !latest.needsGrade else { throw FacetError("待办已变化，请重新确认。") }
-                let request = try current.material(task.path, finish: true, pointID: task.point?.id)
-                try current.confirm(request, chosen: request.preselected)
+            if grade != nil, review?.current?.id == task.id, review?.day != current.day {
+                throw FacetError("复习任务已变化。")
             }
+            try current.complete(task, grade: grade)
+        }
+        if let error = error as? ReviewSourceError, let point = review?.current, point.id == task.id {
+            return skipReview(point, error: error, browser: browser)
         }
         guard error == nil else { return }
         if let grade, let at, review?.current?.id == task.id, let due = learning?.points[task.id]?.due {

@@ -253,6 +253,31 @@ struct LearningTests {
         }
     }
 
+    @Test func gradingRechecksTheQuestionBeforeTheWatcherRefreshes() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let id = "artificial-intelligence:career/qbank.md#^q-cache"
+            let next = start + 86400
+            try Learning(index, at: start).learn([id], at: start)
+            try Learning(index, at: next).generate([id], at: next)
+            let study = try Learning(index, at: next)
+            let point = try #require(study.reviews.first { $0.id == id })
+            let file = try index.document(point.path).url
+            let original = try String(contentsOf: file, encoding: .utf8)
+            for changed in [original.replacing("如何减少推理开销？", with: "什么是推理？"),
+                            original + "\n\n3. 重用旧题 ID？ ^q-cache\n"] {
+                try changed.write(to: file, atomically: true, encoding: .utf8)
+                #expect(throws: ReviewSourceError.self) {
+                    try study.complete(StudyTask(point: point), grade: .good, at: next + 1)
+                }
+                #expect(study.plan.lastWrite == nil)
+            }
+            try original.write(to: file, atomically: true, encoding: .utf8)
+            try study.complete(StudyTask(point: point), grade: .good, at: next + 2)
+            #expect(try Learning(index, at: next + 3).reviews.isEmpty)
+        }
+    }
+
     @Test func replayAndRecall() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)

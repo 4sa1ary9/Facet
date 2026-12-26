@@ -180,7 +180,7 @@ extension TodayModel {
         } catch { skipReview(point, error: error, browser: browser) }
     }
 
-    private func skipReview(_ point: StudyPoint, error: Error, browser: BrowserModel) {
+    func skipReview(_ point: StudyPoint, error: Error, browser: BrowserModel) {
         review?.advance()
         checkReview(browser)
         browser.message = "已跳过“\(point.title)”。\(error.localizedDescription)"
@@ -190,9 +190,7 @@ extension TodayModel {
         if review?.mark != nil { return reviewHighlight(grade, browser: browser) }
         guard let session = review, let point = session.current, session.answer != nil else { return }
         checkReview(browser)
-        guard review?.current?.id == point.id, let index = browser.index else { return }
-        do { try index.checkReviewSource(point) }
-        catch { return skipReview(point, error: error, browser: browser) }
+        guard review?.current?.id == point.id else { return }
         complete(StudyTask(point: point), browser: browser, grade: grade)
         checkReview(browser)
     }

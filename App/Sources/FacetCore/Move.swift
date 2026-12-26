@@ -103,13 +103,14 @@ private struct MovePlan {
             destinations[folder] = library
         }
         var endpoints = [String]()
+        var newPaths = [String: String]()
         for (src, dst) in moves {
             let from = try validatePath(src), to = try validatePath(dst)
             guard Workspace.isLinkable(dst) else { throw FacetError("目标路径不能包含 #、|、[、] 或换行：\(dst)") }
             guard !contains(Workspace.recordsDirectory, src.lowercased()), !contains(Workspace.recordsDirectory, dst.lowercased()) else {
                 throw FacetError("记录库由 Clewline 管理，无法移动：\(src) → \(dst)")
             }
-            for path in [src.lowercased(), dst.lowercased()] {
+            for path in [src, dst] {
                 guard !endpoints.contains(where: { contains($0, path) || contains(path, $0) }) else {
                     throw FacetError("移动路径重叠：\(path)")
                 }
@@ -119,8 +120,23 @@ private struct MovePlan {
                   !fm.fileExists(atPath: to.path) else { throw FacetError("源不存在或目标已存在：\(src) → \(dst)") }
             var dir: ObjCBool = false
             var parent = to.deletingLastPathComponent()
-            while !fm.fileExists(atPath: parent.path, isDirectory: &dir) { parent.deleteLastPathComponent() }
+            var missing = [to.path]
+            while !fm.fileExists(atPath: parent.path, isDirectory: &dir) {
+                missing.append(parent.path)
+                parent.deleteLastPathComponent()
+            }
             guard dir.boolValue else { throw FacetError("目标的上级不是目录：\(parent.path)") }
+            guard parent.matchesResolvedPath else { throw FacetError("请核对目标目录的大小写：\(dst)") }
+            // 已存在的路径按磁盘拼写比较。只折叠目标卷上尚未创建的部分。
+            let volume = try parent.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
+            if volume.volumeSupportsCaseSensitiveNames != true {
+                for path in missing {
+                    let key = parent.path + path.dropFirst(parent.path.count).lowercased()
+                    if let first = newPaths.updateValue(path, forKey: key), first != path {
+                        throw FacetError("计划中的目标路径大小写不一致：\(first) 与 \(path)")
+                    }
+                }
+            }
             guard fm.isDeletableFile(atPath: from.path), fm.isWritableFile(atPath: parent.path) else {
                 throw FacetError("没有移动权限：\(src) → \(dst)")
             }

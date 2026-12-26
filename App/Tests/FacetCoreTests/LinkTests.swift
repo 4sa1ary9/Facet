@@ -250,6 +250,34 @@ extension IndexTests {
         }
     }
 
+    @Test func moveUsesDiskSpellingForDestinationFolders() throws {
+        try withWorkspace { root, db in
+            let index = try Index(workspace: root, databaseURL: db)
+            let source = "llm/notes/资料.md"
+            let fm = FileManager.default
+            if fm.fileExists(atPath: root.appendingPathComponent("AGENT").path) {
+                for target in ["AGENT/wiki/乙.md", "agent/WIKI/新建/乙.md"] {
+                    #expect(throws: FacetError.self) { try index.move([(model, target)]) }
+                }
+                for (first, second) in [("agent/NEW.md", "agent/new.md"), ("agent/ARCHIVE.md", "agent/archive.md/乙.md")] {
+                    #expect(throws: FacetError.self) { try index.move([(model, first), (source, second)]) }
+                }
+                for folder in ["New", "agent/New"] {
+                    let moves = [(model, folder + "/甲.md"), (source, folder.lowercased() + "/乙.md")]
+                    #expect(throws: FacetError.self) { try index.move(moves) }
+                    #expect(throws: FacetError.self) { try index.move(moves, apply: true) }
+                    #expect(!fm.fileExists(atPath: root.appendingPathComponent(folder).path))
+                }
+            } else {
+                _ = try index.move([(model, "agent/New/甲.md"), (source, "agent/new/甲.md")])
+            }
+            let moves = [(model, "agent/New/甲.md"), (source, "agent/New/乙.md")]
+            #expect(try index.move(moves, apply: true).applied)
+            let updated = try Index(workspace: root, databaseURL: db)
+            #expect(try updated.links(tool).outgoing.contains { $0.path == "agent/New/甲.md" })
+        }
+    }
+
     @Test func moveRefusesShadowingAndUnsafePaths() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)

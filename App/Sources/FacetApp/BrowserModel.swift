@@ -498,14 +498,8 @@ final class BrowserModel {
     func saveCopy(_ tab: WorkspaceDocument, to target: URL) throws {
         guard !tab.composing else { throw FacetError("请先完成输入再另存。") }
         tab.editor.commitTableCell()
-        let workspace = try Workspace(root)
-        guard target.pathExtension.lowercased() == "md",
-              let library = workspace.libraries.first(where: { $0.allowsEditing(target, workspace: root) }),
-              let relative = target.path(relativeTo: root), Workspace.isLinkable(relative) else {
-            throw FacetError("请选择可写知识库中的新 Markdown 文件，名称不能包含 #、|、[ 或 ]。")
-        }
         let data = tab.encodedText
-        try data.write(to: target, options: .withoutOverwriting)
+        let library = try Workspace(root).saveDraftCopy(data, to: target)
         tab.relocate(to: target, in: library)
         try load(data, into: tab, restoring: visit(tab))
         if let path = tab.path { recordRecent(path) }

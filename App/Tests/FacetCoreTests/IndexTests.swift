@@ -76,12 +76,18 @@ struct IndexTests {
             let workspace = try Workspace(root)
             let library = try #require(workspace.libraries.first { $0.id == "agent" })
             #expect(!library.allowsOrganizing(library.root, workspace: workspace.root))
-            let folder = try library.sidebarDestination(in: library.root, name: "新目录", directory: true, workspace: workspace.root)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let folder = try workspace.createItem(in: library.root, name: "新目录", directory: true, library: library)
             #expect(library.allowsOrganizing(folder, workspace: workspace.root))
             #expect(try library.sidebarTree()[library.root.path]?.contains(folder) == true)
-            let note = try library.sidebarDestination(in: folder, name: "新笔记", directory: false, workspace: workspace.root)
+            let note = try workspace.createItem(in: folder, name: "新笔记", directory: false, library: library)
             #expect(note.lastPathComponent == "新笔记.md")
+            #expect(try Data(contentsOf: note).isEmpty)
+            let changed = Data("外部改动".utf8)
+            try changed.write(to: note)
+            #expect(throws: FacetError.self) { try workspace.trashNote(note, in: library, original: Data()) }
+            #expect(throws: FacetError.self) { try workspace.duplicateNote(note, in: library, name: "副本", original: Data()) }
+            #expect(try Data(contentsOf: note) == changed)
+            #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("副本.md").path))
             for name in ["", ".facet", "../笔记", "raw", "索引.md"] {
                 #expect(throws: FacetError.self) {
                     try library.sidebarDestination(in: library.root, name: name, directory: true, workspace: workspace.root)

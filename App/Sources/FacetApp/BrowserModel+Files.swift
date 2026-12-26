@@ -57,38 +57,22 @@ extension BrowserModel {
                 try relocate(url, into: folder, name: action == .move ? url.lastPathComponent : input.stringValue)
                 return
             }
-            guard let library = try Workspace(root).libraries.first(where: { $0.root == library.root && $0.id == library.id }) else {
-                throw FacetError("知识库已变化，请刷新后重试。")
-            }
-            let manager = FileManager.default
-            let tab = documents.first { $0.file == url }
-            if !creating {
-                guard library.allowsEditing(url, workspace: root), url.pathExtension.lowercased() == "md",
-                      try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-                    throw FacetError("原笔记已移动或只读。")
-                }
-                if let tab {
-                    tab.editor.commitTableCell()
-                    guard !tab.modified, !tab.editor.textView.hasMarkedText(), try Data(contentsOf: url) == tab.original else {
-                        throw FacetError("笔记有未保存的修改或已在磁盘更改，请先保存或刷新。")
-                    }
-                }
+            let workspace = try Workspace(root)
+            let tab = creating ? nil : documents.first { $0.file == url }
+            if let tab {
+                guard !tab.composing else { throw FacetError("请先完成输入。") }
+                tab.editor.commitTableCell()
+                guard !tab.modified else { throw FacetError("笔记有未保存的修改，请先保存。") }
             }
             if action == .trash {
-                try manager.trashItem(at: url, resultingItemURL: nil)
+                try workspace.trashNote(url, in: library, original: tab?.original)
                 if let tab { removeDocument(tab) }
             } else {
-                let target = try library.sidebarDestination(in: folder,
-                    name: input.stringValue,
-                    directory: action == .folder, workspace: root)
-                switch action {
-                case .folder: try manager.createDirectory(at: target, withIntermediateDirectories: false)
-                case .note: try Data().write(to: target, options: .withoutOverwriting)
-                case .duplicate:
-                    guard let relative = target.path(relativeTo: library.root) else { throw FacetError("目标目录只读或超出当前知识库。") }
-                    let data = try Markdown.copyData(Data(contentsOf: url), in: library, relative: relative)
-                    try data.write(to: target, options: .withoutOverwriting)
-                case .rename, .move, .trash: break
+                let target: URL
+                if action == .duplicate {
+                    target = try workspace.duplicateNote(url, in: library, name: input.stringValue, original: tab?.original)
+                } else {
+                    target = try workspace.createItem(in: folder, name: input.stringValue, directory: action == .folder, library: library)
                 }
                 expanded.insert(folder.path)
                 if action != .folder { openNote(target) }

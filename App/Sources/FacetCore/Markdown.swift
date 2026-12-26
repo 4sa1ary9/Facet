@@ -87,7 +87,7 @@ package struct Markdown {
         return fields?["id"]?.any is String
     }
 
-    package static func copyData(_ data: Data, in library: Library, relative: String) throws -> Data {
+    static func copyData(_ data: Data, in library: Library, relative: String) throws -> Data {
         let text = String(decoding: data, as: UTF8.self)
         let note = Markdown(text, filename: relative).note
         guard note.id != nil, !note.cards(in: library, relative: relative).isEmpty else { return data }

@@ -4,6 +4,35 @@ package enum SidebarPDF: String, Sendable {
     case documents, all, none
 }
 
+extension Workspace {
+    package func createItem(in folder: URL, name: String, directory: Bool, library opened: Library) throws -> URL {
+        guard let library = library(matching: opened) else { throw FacetError("知识库已变化，请刷新后重试。") }
+        let target = try library.sidebarDestination(in: folder, name: name, directory: directory, workspace: root)
+        if directory {
+            try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+        } else {
+            try Data().write(to: target, options: .withoutOverwriting)
+        }
+        return target
+    }
+
+    package func duplicateNote(_ note: URL, in opened: Library, name: String, original: Data?) throws -> URL {
+        let library = try writableNote(note, in: opened, original: original)
+        let target = try library.sidebarDestination(in: note.deletingLastPathComponent(), name: name,
+                                                    directory: false, workspace: root)
+        guard let relative = target.path(relativeTo: library.root) else { throw FacetError.denied }
+        let data = try original ?? Data(contentsOf: note)
+        let copy = try Markdown.copyData(data, in: library, relative: relative)
+        try copy.write(to: target, options: .withoutOverwriting)
+        return target
+    }
+
+    package func trashNote(_ note: URL, in opened: Library, original: Data?) throws {
+        _ = try writableNote(note, in: opened, original: original)
+        try FileManager.default.trashItem(at: note, resultingItemURL: nil)
+    }
+}
+
 extension Library {
     package func allowsCreatingNote(in folder: URL, workspace: URL) -> Bool {
         allowsEditing(folder.appendingPathComponent("笔记.md"), workspace: workspace)

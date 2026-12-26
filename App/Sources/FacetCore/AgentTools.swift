@@ -134,9 +134,7 @@ struct AgentTools {
         guard url.pathExtension.lowercased() == "md", !["agents.md", "claude.md"].contains(url.lastPathComponent.lowercased()),
               url.matchesResolvedPath else { throw FacetError.denied }
         let libraries = workspace.writableLibraries.map(\.library).filter { url.path(relativeTo: $0.root) != nil }
-        if libraries.contains(where: { library in
-            library.rawDirectories.contains { url.path.lowercased().hasPrefix($0.path.lowercased() + "/") }
-        }) {
+        if libraries.contains(where: { $0.protectsRawFile(url) }) {
             return (url, url.lastPathComponent != "README.md")
         }
         guard libraries.contains(where: { $0.allowsEditing(url, workspace: workspace.root) }) else { throw FacetError.denied }

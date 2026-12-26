@@ -97,7 +97,11 @@ struct LinkTests {
             let primary = root.appendingPathComponent("llm/wiki/原件.md")
             let duplicate = root.appendingPathComponent("llm/wiki/副本.md")
             try original.write(to: primary)
-            try original.write(to: duplicate)
+            let workspace = try Workspace(root)
+            let independent = try workspace.duplicateNote(primary, in: library, name: "独立学习", original: original)
+            #expect(try Data(contentsOf: independent) == copy)
+            _ = try workspace.saveDraftCopy(original, to: duplicate)
+            #expect(try Data(contentsOf: duplicate) == original)
             let index = try Index(workspace: root, databaseURL: db)
             let moves = [("llm/wiki/副本.md", "agent/wiki/副本.md")]
             #expect(throws: FacetError.self) { try index.move(moves, apply: true) }

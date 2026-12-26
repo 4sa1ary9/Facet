@@ -74,6 +74,11 @@ extension Library {
          root.appendingPathComponent(layer("raw"), isDirectory: true).standardizedFileURL]
     }
 
+    func protectsRawFile(_ url: URL) -> Bool {
+        let path = url.path.lowercased()
+        return rawDirectories.contains { path.hasPrefix($0.path.lowercased() + "/") }
+    }
+
     package func writableFolder(in workspace: URL) -> String? {
         guard let folder = root.path(relativeTo: workspace),
               !folder.lowercased().split(separator: "/").contains(where: {
@@ -95,8 +100,7 @@ extension Library {
         guard let folder = writableFolder(in: workspace), let relative = url.path(relativeTo: root),
               (try? workspace.checkedFile(folder + "/" + relative))?.path == url.path,
               url.matchesResolvedPath else { return false }
-        let path = url.path.lowercased()
-        return !rawDirectories.contains { path.hasPrefix($0.path.lowercased() + "/") }
+        return !protectsRawFile(url)
     }
 }
 
@@ -151,6 +155,18 @@ extension Workspace {
         libraries.first { $0.root == opened.root && $0.id == opened.id }
     }
 
+    func writableNote(_ url: URL, in opened: Library, original: Data? = nil) throws -> Library {
+        guard let library = library(matching: opened), url.pathExtension.lowercased() == "md",
+              library.allowsEditing(url, workspace: root),
+              try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw FacetError("原笔记已移动或不允许此操作。")
+        }
+        if let original, try Data(contentsOf: url) != original {
+            throw FacetError("笔记已在磁盘更改，请先刷新。")
+        }
+        return library
+    }
+
     package func saveNote(_ data: Data, at url: URL, in opened: Library, replacing original: Data) throws {
         guard let library = library(matching: opened),
               url.pathExtension.lowercased() == "md", library.allowsTextEditing(url, workspace: root) else {
@@ -171,12 +187,18 @@ extension Workspace {
         try data.write(to: url, options: .atomic)
     }
 
-    package func savePastedImage(_ data: Data, fileExtension ext: String, beside note: URL, in opened: Library) throws -> String {
-        guard let library = library(matching: opened), note.pathExtension.lowercased() == "md",
-              library.allowsEditing(note, workspace: root),
-              try note.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-            throw FacetError("当前笔记已移动或不允许添加附件。")
+    package func saveDraftCopy(_ data: Data, to target: URL) throws -> Library {
+        guard target.pathExtension.lowercased() == "md",
+              let library = libraries.first(where: { $0.allowsEditing(target, workspace: root) }),
+              let relative = target.path(relativeTo: root), Self.isLinkable(relative) else {
+            throw FacetError("请选择可写知识库中的新 Markdown 文件，名称不能包含 #、|、[ 或 ]。")
         }
+        try data.write(to: target, options: .withoutOverwriting)
+        return library
+    }
+
+    package func savePastedImage(_ data: Data, fileExtension ext: String, beside note: URL, in opened: Library) throws -> String {
+        let library = try writableNote(note, in: opened)
         guard ext.wholeMatch(of: #/[A-Za-z0-9]+/#) != nil else { throw FacetError("图片扩展名无效。") }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -219,7 +241,7 @@ extension Workspace {
         }
     }
 
-    package static func isLinkable(_ path: String) -> Bool {
+    static func isLinkable(_ path: String) -> Bool {
         !path.contains(where: { "#|[]".contains($0) || $0.isNewline })
             && !path.split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0.isEmpty || $0.hasPrefix(".") })
     }

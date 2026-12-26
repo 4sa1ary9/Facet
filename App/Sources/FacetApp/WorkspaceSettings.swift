@@ -49,7 +49,7 @@ struct LibrarySettings: View {
 struct StudySettings: View {
     let browser: BrowserModel
     let model: TodayModel
-    private var preferences = StudyPreferences()
+    var preferences = StudyPreferences()
 
     var body: some View {
         SettingsGroup("时间与记录") {

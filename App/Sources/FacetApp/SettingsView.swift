@@ -315,7 +315,7 @@ private struct DashboardSettings: View {
 
 private struct ToolbarSettings: View {
     @Bindable var browser: BrowserModel
-    private var sidebar = SidebarPreferences()
+    var sidebar = SidebarPreferences()
 
     var body: some View {
         SettingsGroup("工作台") {
@@ -340,7 +340,7 @@ private struct EditorSettings: View {
     @AppStorage(DefaultsKey.noteMode) private var mode = RenderPlanner.Mode.live
     @AppStorage(DefaultsKey.expandProperties) private var expand = false
     @AppStorage(DefaultsKey.wikiSuggestions) private var suggestions = true
-    private var editor = EditorPreferences()
+    var editor = EditorPreferences()
 
     var body: some View {
         SettingsGroup("打开笔记") {
@@ -373,26 +373,33 @@ private struct EditorSettings: View {
 private struct ShortcutSettings: View {
     @State private var filter = ""
 
-    private let bindings: [(String, String)] = [
-        ("新建笔记", "⌘N"), ("保存", "⌘S"), ("关闭标签页（控制台中关闭窗口）", "⌘W"),
-        ("关闭窗口", "⇧⌘W"), ("重新打开关闭的标签页", "⌃⇧T"),
-        ("下一个标签页", "⌃Tab"), ("上一个标签页", "⌃⇧Tab"),
-        ("控制台", "⌘1"), ("第 2 至 8 个标签页", "⌘2–⌘8"), ("最后一个标签页", "⌘9"),
-        ("快速打开", "⌘O"), ("全文搜索", "⇧⌘F"), ("在文档中查找", "⌘F"), ("查找下一个", "⌘G"), ("查找上一个", "⇧⌘G"),
-        ("大纲", "⇧⌘O"), ("反向链接", "⇧⌘L"), ("后退", "⌘["), ("前进", "⌘]"),
-        ("显示或隐藏边栏", "⌃⌘S")
-    ] + StudySection.allCases.enumerated().map { ($1.rawValue, "⌃⇧\($0 + 1)") } + [
-        ("Agent 侧栏", "⌥⌘A"), ("右侧控制台", "⌃⇧D"), ("左右分屏或合并分屏", "⌘\\"),
-    ] + RenderPlanner.Mode.displayOrder.enumerated().map { ($1.title, "⌃⌘\($0 + 1)") } + [
-        ("放大文字或 PDF", "⌘+"), ("缩小文字或 PDF", "⌘-"), ("恢复默认字号或适合宽度", "⌘0"),
-        ("划线或移除划线", "⌃⇧H"), ("开始复习", "⌃⇧R"), ("复习时显示学习重点", "空格"), ("复习评分", "1–4"),
-        ("复习时打开笔记", "O"), ("撤销上一次复习评分", "⌘Z"), ("退出复习", "Esc"), ("继续下一批复习", "↩"),
-        ("撤销学习操作", "⌥⌘Z"), ("处理投递", "⌘R"), ("设置", "⌘,")
-    ]
+    private static let bindings: [(String, String)] = {
+        var rows: [(String, String)] = [
+            ("新建笔记", "⌘N"), ("保存", "⌘S"), ("关闭标签页（控制台中关闭窗口）", "⌘W"),
+            ("关闭窗口", "⇧⌘W"), ("重新打开关闭的标签页", "⌃⇧T"),
+            ("下一个标签页", "⌃Tab"), ("上一个标签页", "⌃⇧Tab"),
+            ("控制台", "⌘1"), ("第 2 至 8 个标签页", "⌘2–⌘8"), ("最后一个标签页", "⌘9"),
+            ("快速打开", "⌘O"), ("全文搜索", "⇧⌘F"), ("在文档中查找", "⌘F"), ("查找下一个", "⌘G"), ("查找上一个", "⇧⌘G"),
+            ("大纲", "⇧⌘O"), ("反向链接", "⇧⌘L"), ("后退", "⌘["), ("前进", "⌘]"),
+            ("显示或隐藏边栏", "⌃⌘S")
+        ]
+        rows += StudySection.allCases.enumerated().map { ($1.rawValue, "⌃⇧\($0 + 1)") }
+        rows += [
+            ("Agent 侧栏", "⌥⌘A"), ("右侧控制台", "⌃⇧D"), ("左右分屏或合并分屏", "⌘\\"),
+        ]
+        rows += RenderPlanner.Mode.displayOrder.enumerated().map { ($1.title, "⌃⌘\($0 + 1)") }
+        rows += [
+            ("放大文字或 PDF", "⌘+"), ("缩小文字或 PDF", "⌘-"), ("恢复默认字号或适合宽度", "⌘0"),
+            ("划线或移除划线", "⌃⇧H"), ("开始复习", "⌃⇧R"), ("复习时显示学习重点", "空格"), ("复习评分", "1–4"),
+            ("复习时打开笔记", "O"), ("撤销上一次复习评分", "⌘Z"), ("退出复习", "Esc"), ("继续下一批复习", "↩"),
+            ("撤销学习操作", "⌥⌘Z"), ("处理投递", "⌘R"), ("设置", "⌘,")
+        ]
+        return rows
+    }()
 
     var body: some View {
         TextField("搜索命令或快捷键", text: $filter).inputField()
-        let matches = bindings.filter { filter.isEmpty || $0.0.localizedStandardContains(filter) || $0.1.localizedStandardContains(filter) }
+        let matches = Self.bindings.filter { filter.isEmpty || $0.0.localizedStandardContains(filter) || $0.1.localizedStandardContains(filter) }
         SettingsGroup("默认快捷键") {
             if matches.isEmpty { Text("未找到匹配的命令").foregroundStyle(.secondary) }
             ForEach(matches, id: \.0) { name, keys in

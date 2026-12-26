@@ -182,7 +182,7 @@ private struct HistorySheet: View {
     let study: Learning
     let browser: BrowserModel
     @Environment(\.dismiss) private var dismiss
-    private var preferences = StudyPreferences()
+    var preferences = StudyPreferences()
     @State private var showAll = false
 
     var body: some View {

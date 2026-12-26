@@ -406,7 +406,7 @@ struct StudyPreview: NSViewRepresentable {
     let path: String?
     let browser: BrowserModel
     var clipped: Binding<Bool>?
-    private var themes = ThemeChoice()
+    var themes = ThemeChoice()
 
     func makeCoordinator() -> EditorController {
         let editor = EditorController(isExcerpt: true)

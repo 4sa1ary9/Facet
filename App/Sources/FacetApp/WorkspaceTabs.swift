@@ -389,7 +389,7 @@ private struct PaneFocus: NSViewRepresentable {
 private struct EditorView<Footer: View>: NSViewRepresentable {
     let editor: EditorController
     @ViewBuilder let footer: Footer
-    private var preferences = EditorPreferences()
+    var preferences = EditorPreferences()
 
     func makeCoordinator() -> NSHostingView<Footer> {
         let view = NSHostingView(rootView: footer)

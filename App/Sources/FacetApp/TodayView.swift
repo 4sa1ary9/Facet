@@ -35,8 +35,8 @@ struct TodayView: View {
     var sidePanel = false
     @State private var recentExpanded = true
     @State private var now = Date()
-    private var preferences = StudyPreferences()
-    private var themes = ThemeChoice()
+    var preferences = StudyPreferences()
+    var themes = ThemeChoice()
     @FocusState private var selection: String?
     @State private var decision: Record?
 

@@ -130,7 +130,7 @@ struct PreferenceRow: LabeledContentStyle {
 struct AppearancePreferences: View {
     @Binding var style: ReadingStyle
     @AppStorage(DefaultsKey.appearance) private var appearance = Appearance.system
-    private var themes = ThemeChoice()
+    var themes = ThemeChoice()
 
     var body: some View {
         LabeledContent("界面模式") {
@@ -185,7 +185,7 @@ struct AppearancePreferences: View {
 
 struct FontPreferences: View {
     @Binding var style: ReadingStyle
-    private var interface = InterfacePreferences()
+    var interface = InterfacePreferences()
 
     var body: some View {
         ReadingSample(style: style)
@@ -220,7 +220,7 @@ struct FontPreferences: View {
 
 private struct ReadingSample: View {
     let style: ReadingStyle
-    private var themes = ThemeChoice()
+    var themes = ThemeChoice()
 
     var body: some View {
         let palette = themes.active.palette
@@ -242,7 +242,7 @@ private struct ReadingSample: View {
 }
 
 struct ReadingPreferences: View {
-    private var editor = EditorPreferences()
+    var editor = EditorPreferences()
     @Binding var style: ReadingStyle
 
     var body: some View {

@@ -46,7 +46,7 @@ struct WorkspaceLayout<Sidebar: View, Detail: View>: View {
     @ViewBuilder let sidebar: () -> Sidebar
     @ViewBuilder let detail: () -> Detail
 
-    private var preferences = SidebarPreferences()
+    var preferences = SidebarPreferences()
 
     var body: some View {
         GeometryReader { window in

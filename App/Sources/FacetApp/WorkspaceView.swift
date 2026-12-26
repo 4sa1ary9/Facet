@@ -353,7 +353,7 @@ private struct NoteList: View {
     let model: BrowserModel
     let today: TodayModel
     private var root: URL { library.root }
-    private var sidebar = SidebarPreferences()
+    var sidebar = SidebarPreferences()
     @State private var children = [String: [URL]]()
     @State private var error: String?
 

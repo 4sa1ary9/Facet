@@ -4,7 +4,7 @@ import SwiftUI
 struct ReadingOverlay: View {
     let tab: WorkspaceDocument
     let browser: BrowserModel
-    private var preferences = EditorPreferences()
+    var preferences = EditorPreferences()
     @State private var progress: CGFloat?
     @State private var room = false
     @State private var headings = [Heading]()

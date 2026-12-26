@@ -223,6 +223,17 @@ extension LinkGraph {
         return folders[String(parts[0])]! + "/" + parts[1]
     }
 
+    // 父库可能跳过隐藏目录或包内容，已有文件只认实际索引的来源。
+    func sourcePaths(for file: String, includingMissing: Bool = false) -> [String] {
+        orderedFolders.compactMap { id, folder in
+            guard file.hasPrefix(folder + "/") else { return nil }
+            let path = id + file.dropFirst(folder.count)
+            if notes[path] != nil || (assets[path] == path && path.lowercased().hasSuffix(".pdf")) { return path }
+            guard includingMissing, rules[id]?.matches(String(file.dropFirst(folder.count + 1))) == true else { return nil }
+            return path
+        }
+    }
+
     func recordTarget(_ link: Link) -> String? {
         guard let records = folders.first(where: { $0.value == Workspace.recordsDirectory }) else { return nil }
         guard !link.target.isEmpty else { return nil }
@@ -231,6 +242,17 @@ extension LinkGraph {
 }
 
 extension Index {
+    package func libraryPaths(for path: String) -> [String] {
+        guard libraries.count > 1, let slash = path.firstIndex(of: "/"),
+              let folder = graph.folders[String(path[..<slash])] else { return [path] }
+        // 已删除的资料仍需配对旧日志中的固定和解除事件。
+        let missing = documents[path] == nil && graph.assets[path] == nil
+        let paths = graph.sourcePaths(for: folder + path[slash...], includingMissing: missing)
+        return paths.contains(path) ? paths : [path]
+    }
+
+    func preferredPath(_ key: String) -> String { libraryPaths(for: key).first ?? key }
+
     package func recentNotes(in inbox: Inbox) -> [String] {
         var seen = Set<String>()
         return inbox.recentResults.compactMap { result in

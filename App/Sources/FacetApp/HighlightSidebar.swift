@@ -81,7 +81,7 @@ struct HighlightSidebar: View {
         let path = mark.currentOrOriginalPath
         let due = mark.isDue(on: study.day)
         let icon = mark.paused ? "pause.circle" : Learning.isMastered(intervalDays: mark.intervalDays) ? "circle.fill" : "circle.lefthalf.filled"
-        let current = browser.path == mark.path && browser.active.selectedHighlight == mark.id
+        let current = browser.active.selectedHighlight == mark.id
         return Button { browser.openHighlight(mark) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Image(systemName: icon).interfaceFont(.caption)

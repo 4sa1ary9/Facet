@@ -93,7 +93,7 @@ flowchart LR
 
 Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间不足时，打开右栏会临时收起左栏，关闭右栏后恢复原来的偏好。待办完成按钮悬浮在活动窗格的右下角，查找时隐藏，划线按钮或操作条与它重叠时让位。未安排笔记的已读操作放在编辑器的滚动留白内。悬停笔记标签可查看完整路径。窄窗口、分屏、论文、PDF 和保存冲突时，文档在 `workspaceHeader()` 内显示路径和相关操作。`WorkspaceLayout` 负责侧栏、拖动手柄和正文布局。侧栏切换、库选择和专注区共用一行。
 
-`WorkspaceTab` 保持标签身份和当前文档，`WorkspaceDocument` 按文件持有编辑器、草稿或 PDF 页码。论文标签按 `Index.papers` 归组。切换内容只更换当前文档，关闭标签、刷新、移动和退出时检查标签内的全部文档。多篇论文共用 PDF 时，`BrowserModel` 按 PDF 和关联论文分别记页，切换来源时优先复用已打开的文档。
+`WorkspaceTab` 保持标签身份和当前文档，`WorkspaceDocument` 按文件持有编辑器、草稿或 PDF 页码。论文标签按 `Index.papers` 归组。同一篇笔记和同一附件被多个库识别时只列一次。切换内容只更换当前文档，关闭标签、刷新、移动和退出时检查标签内的全部文档。多篇论文共用 PDF 时，`BrowserModel` 按 PDF 和关联论文分别记页，切换来源时优先复用已打开的文档。续读、恢复标签和页码兼容旧库路径。
 
 `WorkspaceAnchor` 负责标题栏和正文间的坐标换算，分屏点击监听据此排除右栏和论文浮层。窄窗搜索临时隐藏覆盖正文的右栏，退出搜索时恢复原状态。`LinkPicker` 按关键词、范围和来源笔记保留回车操作，索引刷新后只接受最新版本的结果。
 
@@ -132,7 +132,7 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 4. **用编译器约束模块方向。** SwiftPM 管理目标图和版本，测试时 `swiftc -emit-imported-modules` 校验生产源码和三个测试目标的直接导入，覆盖重导出、`@testable` 和指定类型的导入。Core 按文件检查，GRDB 和 NaturalLanguage 只由 IndexCache 导入，FSRS 只由 Scheduling 导入。Yams 限于工作区清单、Markdown、记录和预设的解析，os 限于进程与写入状态的锁。App 只允许 Agenda 直接导入 EventKit 和 Combine，WorkspaceWatcher 导入 CoreServices，FacetApp 入口导入 ServiceManagement。仅开 SwiftPM 显式依赖检查会漏掉部分传递依赖。本地和 CI 共用 [验证入口](../Scripts/swiftpm.sh)，[macOS 镜像](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md)使用 26.5 SDK。
 5. **权限按操作叠加。** `Workspace.file` 检查物理路径每一层，允许尚未创建的末级。`Library.allowsEditing` 约束可编辑目录，`Library.allowsCreatingNote` 据此判断目录里能否新建笔记。`Workspace.knowledgeLink` 额外要求可链接且已落盘的 Markdown。`Library.declaredRawDirectories` 给出本库默认和清单声明的原始资料目录，投递按这些实际目录比对。发现嵌套库时合并父子库的 `protectedRawPaths`，写入、主线推荐和快速打开按相同的大小写规则判定。`LinkDestination.Kind` 为快速打开提供排序类别与图标依据。阅读 raw、更新目录索引和显式移动仍按各自契约处理。
 6. **范围在加载工作区时选定。** `Library` 一次解析各层目录、论文单元、卡片来源、模式覆盖和显示配置。原始清单只在 `Workspace.swift` 中读取。论文单元里的 `{slug}` 可跨层，范围模式里的 `*` 只匹配一层。`Workspace.select` 合并同库规则，`Index` 只遍历选中库，先识别磁盘上仍存在的文件再过滤范围。`LinkGraph` 也保留范围外的库名以区分越界和断链。移动必须使用完整范围，投影和改写后各建一次查找表。
-7. **只发布完整快照。** `IndexCache.scan` 只接收已选中的库和匹配规则，事务结束后才构造链接图并替换整个 Index。App 重开和 MCP 刷新共用入口。SQLite 路径、设备号与 inode 一致才复用连接池及上一版快照。库根、文件路径和行号相同才复用笔记元数据，避免索引重建后行号重用串入旧标题。链接图保留清单顺序。记录里的真实路径可同时属于父库和子库，依次查找当前范围内可解析的目标，所有匹配库均不允许时才返回范围外。记录字段按库根目录名索引。`Library.isRecords(in:)` 以工作区内的真实路径判定记录库，处理用工作区清单，`recall` 只从当前范围选取。
+7. **只发布完整快照。** `IndexCache.scan` 只接收已选中的库和匹配规则，事务结束后才构造链接图并替换整个 Index。App 重开和 MCP 刷新共用入口。SQLite 路径、设备号与 inode 一致才复用连接池及上一版快照。库根、文件路径和行号相同才复用笔记元数据，避免索引重建后行号重用串入旧标题。链接图保留清单顺序。重叠库的阅读和划线日志用 `LinkGraph.sourcePaths` 取当前范围内第一份实际索引的笔记或 PDF，卡片和 `today` 共用阅读路径。`Index.libraryPaths` 按清单换算同文件路径。资料删除后仍可按范围配对旧日志中的固定和解除。窗口保留打开时的库 ID，复用标签和划线按实际文件识别。学习时先用 `ReadingPlan.primaryPath` 统一同文件的多个库路径，只有整篇阅读再用 `canonical` 把论文附页映射到主笔记。记录里的真实路径可同时属于父库和子库，依次查找当前范围内可解析的目标，所有匹配库均不允许时才返回范围外。记录字段按库根目录名索引。`Library.isRecords(in:)` 以工作区内的真实路径判定记录库，处理用工作区清单，`recall` 只从当前范围选取。
 8. **列表协议只在输出时构造。** `Document.cards` 解释库规则，`Document.cardID` 同时接受当前或投影路径。`Entry` 保持 CLI/MCP 字段和省略规则，不承载学习状态。
 9. **预演与执行共享计划。** 路径投影、链接目标与 UTF-16 原文区间分开处理。目标路径向上核对已存在目录的磁盘拼写。在不区分大小写的卷上，同批新目录的拼写也要一致。`MovePlan` 按目标目录保存移动后的 `Library`。整库改名携带原清单，新增一级目录用默认清单。链接和卡片冲突预演共用这份目标映射。用最终库 ID 检查范围重名。整库改名会移除旧 ID 时，按 `Workspace.select` 复核已有命名范围，拒绝让可用范围失效。文件位置变化就按目标规则重算卡片，先排除同文件重复，再合并原卡历史检查跨文件冲突。`MovePlan` 只有验证通过才可构造，`apply` 成功后才标记 applied。保留逐文件原子替换与原有 CLI 统计。
 10. **日志按用途读取。** `LogEvent.Kind` 声明磁盘上的 type，`WorkspaceLog` 把阅读、知识点和移动放在同一条时间线上，同一毫秒内按月份、设备文件名和行序重放。移动只改写先前事件的路径，磁盘路径和知识点 ID 分别映射。`today` 扫描一次日志，只有当天存在知识点待办才解码学习进度，再从当前范围内的唯一卡片生成链接并附上手写计划。读完和知识点事件同批追加。控制台刷新在内存预览候选和同目录配对。手动或每日推荐成功时追加候选事件，用户加入待办时再写任务事件。

@@ -33,7 +33,7 @@ struct PaperSwitcher: View {
                 } else {
                     ForEach(files, id: \.self) { path in
                         let name = files.count > 1 ? "PDF · " + (path as NSString).lastPathComponent : part.rawValue
-                        PaperOption(part: part, name: name, selected: tab.current.missingPart == nil && path == tab.current.path) {
+                        PaperOption(part: part, name: name, selected: tab.current.missingPart == nil && model.displays(path, in: tab.current)) {
                             dismiss()
                             model.selectPart(path, in: tab)
                         }
@@ -134,7 +134,7 @@ struct PaperComparison: View {
     var body: some View {
         Menu("分屏对照", systemImage: "rectangle.split.2x1") {
             ForEach(Paper.Part.allCases, id: \.self) { part in
-                ForEach(paper.paths(for: part).filter { $0 != tab.path }, id: \.self) { target in
+                ForEach(paper.paths(for: part).filter { !model.displays($0, in: tab) }, id: \.self) { target in
                     Button(part == .pdf ? (target as NSString).lastPathComponent : part.rawValue) {
                         model.focus(tab)
                         model.openBeside(target)

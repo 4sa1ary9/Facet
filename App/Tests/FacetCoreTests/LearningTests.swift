@@ -307,6 +307,56 @@ struct LearningTests {
         }
     }
 
+    @Test func learningAndHighlightsFollowTheFirstVisibleLibrary() throws {
+        try withWorkspace { root, db in
+            let config = root.appendingPathComponent(".facet/workspace.json")
+            try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let file = "agent/wiki/工具.md", pdf = "agent/wiki/资料.pdf"
+            try Data().write(to: root.appendingPathComponent(pdf))
+            try Data("# 摘录".utf8).write(to: root.appendingPathComponent("agent/wiki/摘录.md"))
+            let parent = #"{"path":"agent"}"#, child = #"{"path":"agent/wiki","id":"topics"}"#
+            let noteMark = UUID(), pdfMark = UUID()
+            let card = "agent:wiki/工具.md"
+            try Workspace(root).appendLog([
+                PointEvent(type: .today, at: start, id: card),
+                PointEvent(type: .pin, at: start, id: card, material: "topics/摘录.md"),
+                PointEvent(type: .learn, at: start, id: "agent:wiki/摘录.md"),
+                PointEvent(type: .relate, at: start, id: "topics/工具.md", material: "topics/摘录.md"),
+                HighlightEvent(type: .add, at: start, id: noteMark, path: file, offset: 2, quote: "工具", prefix: "", suffix: ""),
+                HighlightEvent(type: .add, at: start, id: pdfMark, path: pdf, page: 1, offset: 0, quote: "原文", prefix: "", suffix: "")
+            ])
+            func check(_ libraries: [String], scope: String? = nil, prefix: String) throws {
+                try Data(#"{"libraries":[\#(libraries.joined(separator: ","))]}"#.utf8).write(to: config)
+                let index = try Index(workspace: root, scope: scope, databaseURL: db)
+                let study = try Learning(index, at: start + 1, preview: false)
+                #expect(study.plan.targets[file] == prefix + "工具.md")
+                #expect(study.marks[noteMark]?.path == prefix + "工具.md")
+                #expect(study.marks[pdfMark]?.path == prefix + "资料.pdf")
+                let inWiki = prefix == "agent/wiki/"
+                #expect((study.points[card] != nil) == inWiki)
+                if inWiki, scope == nil {
+                    #expect(study.points[card]?.pins == ["agent/wiki/摘录.md"])
+                    let request = try study.material("topics/摘录.md", finish: false)
+                    #expect(request.preselected == [card])
+                    let peer = try #require(study.relatedTasks[card]?.first)
+                    #expect(peer.path == "agent/wiki/摘录.md")
+                    try study.separate(peer, from: #require(study.activeTask(for: file)), at: start + 2)
+                    try study.confirm(request, chosen: [], at: start + 3)
+                    let updated = try Learning(index, at: start + 4, preview: false)
+                    #expect(updated.points[card]?.pins.isEmpty == true && updated.relatedTasks.isEmpty)
+                    try FileManager.default.removeItem(at: root.appendingPathComponent("agent/wiki/摘录.md"))
+                    let reopened = try Learning(Index(workspace: root, databaseURL: db), at: start + 5)
+                    #expect(reopened.points[card]?.pins.isEmpty == true)
+                }
+                #expect(try index.today(at: start + 1).items.map(\.text) == (inWiki ? ["[[\(file)]]"] : []))
+            }
+            try check([parent, child], prefix: "agent/wiki/")
+            try check([child, parent], prefix: "topics/")
+            try check([parent, child], scope: "topics", prefix: "topics/")
+            try check([child, parent], scope: "agent", prefix: "agent/wiki/")
+        }
+    }
+
     @Test func gradingRechecksTheQuestionBeforeTheWatcherRefreshes() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)
@@ -903,6 +953,32 @@ extension LearningTests {
 }
 
 extension LearningTests {
+    @Test func careerLinksFollowQuestionBlocksAcrossNestedLibraries() throws {
+        try withWorkspace { root, db in
+            let config = root.appendingPathComponent(".facet/workspace.json")
+            try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(#"{"libraries":[{"path":"artificial-intelligence"},{"path":"artificial-intelligence/career","id":"jobs"}]}"#.utf8).write(to: config)
+            let path = "artificial-intelligence/career/"
+            let jd = path + "公司 JD.md"
+            try Data("# 岗位\n[[@jobs/qbank#^q-cache]]".utf8).write(to: root.appendingPathComponent(jd))
+            let role = "artificial-intelligence/项目经历.md"
+            try Data("# 经历".utf8).write(to: root.appendingPathComponent(role))
+            try Data("# 另一个项目".utf8).write(to: root.appendingPathComponent(path + "项目经历.md"))
+            let bank = root.appendingPathComponent(path + "qbank.md")
+            let text = try String(contentsOf: bank, encoding: .utf8)
+            let links = "^q-prefill\n   - 面经：[[@jobs/公司 JD]]、[[项目经历]]"
+            try Data(text.replacing("^q-prefill", with: links).utf8).write(to: bank)
+            let study = try Learning(Index(workspace: root, databaseURL: db), at: start)
+            for block in ["q-cache", "q-prefill"] {
+                let id = "artificial-intelligence:career/qbank.md#^" + block
+                let point = try #require(study.points[id])
+                #expect(point.related.contains(jd) && !point.related.contains("jobs/公司 JD.md"))
+                #expect(point.related.contains(role) == (block == "q-prefill"))
+                #expect(!point.related.contains(path + "项目经历.md"))
+            }
+        }
+    }
+
     @Test func careerCardsAndWeekOfReviews() throws {
         try withWorkspace { root, db in
             let jd = "artificial-intelligence/career/公司 JD.md"

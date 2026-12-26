@@ -32,9 +32,10 @@ extension Learning {
 
     // 切换本页任务后，菜单中仍可选回从另一文件进入的原题。
     package func scheduledTasks(for path: String, taskID: String? = nil) -> [StudyTask] {
+        let source = plan.primaryPath(path)
         let target = plan.canonical(path)
         return today.filter { task in
-            task.id == taskID || task.path == (task.point?.block == nil ? target : path)
+            task.id == taskID || task.path == (task.point?.block == nil ? target : source)
         }
     }
 
@@ -128,6 +129,7 @@ extension Learning {
     }
 
     package func material(_ path: String, finish: Bool, pointID: String? = nil) throws -> MaterialRequest {
+        let path = plan.primaryPath(path)
         guard paths.contains(path) else { throw FacetError("请先打开已索引的工作区笔记。") }
         let target = plan.canonical(path)
         let task = finish ? assignment(for: target, pointID: pointID) : nil
@@ -139,7 +141,7 @@ extension Learning {
             guard points[pointID]?.path == path else { throw FacetError("知识点已变更，请重新选择。") }
             initial = [pointID]
         } else {
-            let linked = finish ? Set(try index.links(path).outgoing.map(\.path)) : []
+            let linked = finish ? Set(try index.links(path).outgoing.map { plan.primaryPath($0.path) }) : []
             initial = Set(points.values.filter { point in
                 if !finish { return point.pins.contains(path) }
                 guard point.due == nil else { return false }

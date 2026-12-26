@@ -128,11 +128,6 @@ extension Learning {
     static func restoreMarks(_ events: [HighlightEvent], index: Index) throws -> ([UUID: Highlight], [String: Int]) {
         guard !events.isEmpty else { return ([:], [:]) }
         let full = try index.rules == index.workspace.select(nil)
-        var paths = [String: String]()
-        for path in index.documents.keys { paths[index.graph.physical(path)] = path }
-        for (key, path) in index.graph.assets where key == path && path.lowercased().hasSuffix(".pdf") {
-            paths[index.graph.physical(path)] = path
-        }
         var result = [UUID: Highlight]()
         var history = [String: Int]()
         for event in events {
@@ -140,8 +135,9 @@ extension Learning {
             switch event.type {
             case .add:
                 guard let file = event.path else { throw FacetError("划线缺少来源路径。") }
-                guard full || paths[file] != nil else { continue }
-                result[id] = try Highlight(id: id, created: event.at, file: file, path: paths[file],
+                let path = index.graph.sourcePaths(for: file).first
+                guard full || path != nil else { continue }
+                result[id] = try Highlight(id: id, created: event.at, file: file, path: path,
                                            page: event.page, paper: event.paper, anchor: .init(event),
                                            style: event.style ?? .highlight, color: event.color ?? .yellow)
             case .edit:
@@ -173,6 +169,12 @@ extension Learning {
             if !mark.ratings.isEmpty { result[id]?.intervalDays = schedule.days }
         }
         return (result, history)
+    }
+
+    package func highlights(for path: String) -> [UUID: Highlight] {
+        guard index.documents[path] != nil || index.graph.assets[path] != nil else { return [:] }
+        let file = index.graph.physical(index.graph.assets[path] ?? path)
+        return marks.filter { $0.value.path != nil && $0.value.file == file }
     }
 
     package func highlight(_ path: String, page: Int? = nil, paper: String? = nil,

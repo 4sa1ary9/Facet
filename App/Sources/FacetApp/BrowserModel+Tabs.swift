@@ -13,12 +13,45 @@ extension BrowserModel {
 
     static let positionSeparator = "|"
 
-    private func pdfPageKey(_ path: String, paper: String) -> String {
-        path + Self.positionSeparator + paper
+    private func paths(for path: String) -> [String] {
+        index?.libraryPaths(for: path) ?? [path]
+    }
+
+    private func readingPath(_ path: String) -> String {
+        let saved = paths(for: path).filter { readingLines[$0] != nil || readingPercentages[$0] != nil }
+        return recent.first(where: saved.contains) ?? saved.first ?? path
+    }
+
+    func readingLine(_ path: String) -> Int? { readingLines[readingPath(path)] }
+
+    func readingPosition(_ path: String) -> String? {
+        let key = readingPath(path)
+        if let percent = readingPercentages[key] { return "已读 \(percent)%" }
+        return readingLines[key].map { "第 \($0 + 1) 行" }
+    }
+
+    private func pdfPageKeys(_ path: String, paper: String?) -> [String] {
+        let files = paths(for: path)
+        guard let paper else { return files }
+        let sources = paths(for: paper)
+        return files.flatMap { file in sources.map { file + Self.positionSeparator + $0 } }
+    }
+
+    private func pdfPage(_ path: String, paper: String?) -> Int? {
+        pdfPageKeys(path, paper: paper).lazy.compactMap { self.pdfPages[$0] }.first
+    }
+
+    func paperNotePath(_ path: String) -> String {
+        paths(for: path).first { papersByPath[$0] != nil } ?? path
+    }
+
+    private func papers(containing path: String) -> [Paper] {
+        let keys = paths(for: path)
+        return papers.filter { paper in keys.contains(where: paper.contains) }
     }
 
     private func isSharedPDF(_ path: String) -> Bool {
-        papers.lazy.filter { $0.pdfs.contains(path) }.prefix(2).count == 2
+        papers(containing: path).count > 1
     }
 
     func rememberReadingLine() {
@@ -29,23 +62,37 @@ extension BrowserModel {
     private func rememberReadingLine(_ tab: WorkspaceDocument) {
         guard let path = tab.path else { return }
         if tab.pdf != nil {
-            pdfPages[path] = tab.page > 1 ? tab.page : nil
-            if let paper = tab.paperPath {
-                pdfPages[pdfPageKey(path, paper: paper)] = tab.page
+            func savePage(_ page: Int?, paper: String?) {
+                let keys = pdfPageKeys(path, paper: paper)
+                for key in keys.dropFirst() { pdfPages[key] = nil }
+                if let key = keys.first { pdfPages[key] = page }
             }
+            savePage(tab.page > 1 ? tab.page : nil, paper: nil)
+            if let paper = tab.paperPath { savePage(tab.page, paper: paper) }
             defaults.set(pdfPages, forKey: pdfKey)
             return
         }
         guard recent.contains(path), !tab.modified, tab.editor.scrollView.contentSize.height > 0 else { return }
         let line = tab.editor.readingLine
+        for key in paths(for: path) where key != path {
+            readingLines[key] = nil
+            readingPercentages[key] = nil
+        }
         readingLines[path] = line > 0 ? line : nil
         readingPercentages[path] = line > 0 ? tab.readingProgress.map { Int(($0 * 100).rounded()) } : nil
         defaults.set(readingLines, forKey: readingKey)
         defaults.set(readingPercentages, forKey: percentageKey)
     }
 
+    func displays(_ path: String, in document: WorkspaceDocument? = nil) -> Bool {
+        let tab = document ?? active
+        if tab.path == path { return true }
+        guard let file = tab.file else { return false }
+        return libraries.library(for: path)?.documentPath(for: file) == path
+    }
+
     func resume(_ path: String, line: Int? = nil, taskID: String? = nil) {
-        defer { if active.path == path { active.taskID = taskID } }
+        defer { if displays(path) { active.taskID = taskID } }
         if let line {
             open(path, line: line)
             return
@@ -57,12 +104,12 @@ extension BrowserModel {
             active.resumedReading = false
             return
         }
-        if let tab = documents.first(where: { $0.path == path && $0.pdf == nil }) {
+        if let tab = documents.first(where: { $0.pdf == nil && displays(path, in: $0) }) {
             if tab !== active { tab.resumedReading = true }
             showDocument(tab)
             return
         }
-        guard open(path), let line = readingLines[path] else { return }
+        guard open(path), let line = readingLine(path) else { return }
         // 首次从首页打开时，等窗口结束布局再定位，避免初始滚动覆盖阅读位置。
         DispatchQueue.main.async { [active] in
             guard self.active === active else { return }
@@ -93,16 +140,15 @@ extension BrowserModel {
 
     func paper(for tab: WorkspaceDocument) -> Paper? {
         guard let path = tab.path else { return nil }
-        if tab.pdf == nil { return papers.first { $0.contains(path) } }
-        let matches = papers.filter { $0.pdfs.contains(path) }
-        if matches.count == 1 { return matches.first }
+        let matches = papers(containing: path)
+        if tab.pdf == nil || matches.count == 1 { return matches.first }
         return matches.first { $0.path == tab.paperPath }
     }
 
     func paperChoices(for document: WorkspaceDocument) -> [Paper] {
-        guard let path = document.path, let tab = tabs.first(where: { $0.current === document }),
+        guard document.pdf != nil, let path = document.path, let tab = tabs.first(where: { $0.current === document }),
               tab.documents.count == 1 else { return [] }
-        return papers.filter { $0.pdfs.contains(path) }
+        return papers(containing: path)
     }
 
     func associate(_ document: WorkspaceDocument, with paper: Paper) {
@@ -110,12 +156,12 @@ extension BrowserModel {
               paperChoices(for: document).contains(where: { $0.path == paper.path }) else { return }
         focus(document)
         guard document.paperPath != paper.path else { return }
-        if let existing = documents.first(where: { $0.path == path && $0.paperPath == paper.path }) {
+        if let existing = documents.first(where: { displays(path, in: $0) && $0.paperPath == paper.path }) {
             activate(existing)
             return
         }
         rememberReadingLine(document)
-        let page = pdfPages[pdfPageKey(path, paper: paper.path)] ?? (document.paperPath == nil ? document.page : 1)
+        let page = pdfPage(path, paper: paper.path) ?? (document.paperPath == nil ? document.page : 1)
         document.paperPath = paper.path
         document.page = min(max(1, page), pdf.pageCount)
     }
@@ -196,12 +242,13 @@ extension BrowserModel {
         // 以原下标匹配分屏，跳过失效路径时不让后续标签顶替它。
         var restored = [0: tabs[0]]
         for (i, position) in session.documents.enumerated() {
+            let source = position.paperPath.map(paperNotePath)
             guard let url = try? index?.fileURL(for: position.path),
                   let library = libraries.library(for: position.path),
                   ["md", "pdf"].contains(url.pathExtension.lowercased()),
-                  matchingDocument(url, source: position.paperPath) == nil else { continue }
+                  matchingDocument(url, source: source) == nil else { continue }
             do {
-                let tab = WorkspaceTab(try loadDocument(url, in: library, source: position.paperPath, restoring: position))
+                let tab = WorkspaceTab(try loadDocument(url, in: library, source: source, restoring: position))
                 tab.current.resumedReading = position.offset != nil
                 tabs.append(tab)
                 restored[i + 1] = tab
@@ -365,12 +412,13 @@ extension BrowserModel {
             guard let library = libraries.library(for: position.path) else { continue }
             let url = library.fileURL(for: position.path)
             guard url.matchesResolvedPath, FileManager.default.fileExists(atPath: url.path) else { continue }
-            if let existing = matchingDocument(url, source: position.paperPath) {
+            let source = position.paperPath.map(paperNotePath)
+            if let existing = matchingDocument(url, source: source) {
                 activate(existing)
                 return
             }
             do {
-                let document = try loadDocument(url, in: library, source: position.paperPath, restoring: position)
+                let document = try loadDocument(url, in: library, source: source, restoring: position)
                 document.resumedReading = position.offset != nil
                 tabs.append(WorkspaceTab(document))
                 activate(document)
@@ -392,7 +440,7 @@ extension BrowserModel {
         for tab in tabs where tab.documents.count > 1 {
             let paper = paper(for: tab.current)
             for document in tab.documents where document !== tab.current {
-                if let path = document.path, paper?.contains(path) == true { continue }
+                if let paper, self.paper(for: document)?.path == paper.path { continue }
                 tab.documents.removeAll { $0 === document }
                 tabs.append(WorkspaceTab(document))
             }
@@ -421,12 +469,12 @@ extension BrowserModel {
         guard let paper = paper(for: tab.current), paper.contains(path) else { return }
         tab.current.missingPart = nil
         activate(tab.current)
-        if let current = tab.documents.first(where: { $0.path == path }) {
+        if let current = tab.documents.first(where: { displays(path, in: $0) }) {
             activate(current)
             return
         }
         // 分屏已打开目标时就地交换两份文档，避免切到另一栏或复制编辑器。
-        if let document = documents.first(where: { $0.path == path && self.paper(for: $0)?.path == paper.path }),
+        if let document = documents.first(where: { displays(path, in: $0) && self.paper(for: $0)?.path == paper.path }),
            let other = tabs.first(where: { $0 !== tab && $0.contains(document) }) {
             other.documents.removeAll { $0 === document }
             if other.current === document {
@@ -502,8 +550,8 @@ extension BrowserModel {
         configure(tab)
         tab.paperPath = sourcePath
         if url.pathExtension.lowercased() == "pdf", let target = tab.path {
-            let key = if let sourcePath, isSharedPDF(target) { pdfPageKey(target, paper: sourcePath) } else { target }
-            tab.page = max(1, position?.page ?? pdfPages[key] ?? 1)
+            let paper = isSharedPDF(target) ? sourcePath : nil
+            tab.page = max(1, position?.page ?? pdfPage(target, paper: paper) ?? 1)
             try tab.loadPDF(url)
             tab.syncHighlights(studyModel?.learning)
         } else {
@@ -523,9 +571,10 @@ extension BrowserModel {
         let isPDF = url.pathExtension.lowercased() == "pdf"
         let sourcePath: String?
         if let paperTab { sourcePath = paper(for: paperTab.current)?.path }
-        else if let paperSource, papers.contains(where: { $0.path == paperSource && $0.pdfs.contains(target) }) { sourcePath = paperSource }
-        else if let position { sourcePath = position.paperPath }
-        else if isPDF, let source = paper(for: active), source.pdfs.contains(target) { sourcePath = source.path }
+        else if isPDF, let source = paperSource.map(paperNotePath),
+                papers(containing: target).contains(where: { $0.path == source }) { sourcePath = source }
+        else if let position { sourcePath = position.paperPath.map(paperNotePath) }
+        else if isPDF, let source = paper(for: active), paths(for: target).contains(where: source.contains) { sourcePath = source.path }
         else { sourcePath = nil }
         let tab: WorkspaceDocument
         if let existing = matchingDocument(url, source: sourcePath) {
@@ -609,8 +658,9 @@ extension BrowserModel {
             recent.removeAll { $0 == path }
             recent.insert(path, at: 0)
             recent = Array(recent.prefix(12))
-            readingPercentages = readingPercentages.filter { recent.contains($0.key) }
-            readingLines = readingLines.filter { recent.contains($0.key) }
+            let retained = Set(recent.flatMap(paths(for:)))
+            readingPercentages = readingPercentages.filter { retained.contains($0.key) }
+            readingLines = readingLines.filter { retained.contains($0.key) }
             defaults.set(recent, forKey: recentKey)
         }
     }

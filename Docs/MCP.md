@@ -23,7 +23,7 @@ facet="$PWD/build/Facet.app/Contents/Helpers/facet"
 - 跨库写 `[[@llm/wiki/training/LoRA#核心理解|LoRA]]`。只按库 ID 和该库根下的路径查找，不匹配其他目录的同名文件或别名。嵌入可写 `![[@sources/assets/x.png|600]]` 或 `![[@sources/papers/a.pdf#page=3]]`。附件保留扩展名，页码等附件片段原样传递，不检查 PDF 内容。
 - 同库推荐 `[[wiki/memory/用户记忆系统]]`。明确的 `./`、`../` 相对当前笔记，越出库根即断链。普通 wikilink 先查库根，再查当前目录。短名称还可匹配库内唯一的文件名、title 或 aliases，多项匹配报歧义。兼容老笔记中同库未命中时的 `[[库ID/路径]]`。新跨库链接统一加 `@`。
 - Markdown 行内链接如 `[资料](../notes/模型%20A.md)` 先按当前目录解析，支持 URL 编码和跨库 `@`。外部 URL 跳过。正文、frontmatter、表格里的 wikilink 都参与检查，忽略围栏代码、行内代码和正文的 `%%` 注释。标题、`#^块ID`、同页锚点和 HTML 的 `<a id="…">` 可定位。
-- `records/` 的产出链接沿用 Clewline 协议，用相对工作区根的真实路径，如 `[[llm/wiki/training/某概念#核心理解]]`。同一路径同时属于父库和子库时，按工作区清单顺序选取当前范围内第一个能解析该链接的库。笔记链回记录用 `[[@records/2026/12/文件名]]`。只存放原始资料的库可在 `facet.yaml` 的 `description` 写明“仅归档原始资料，不写知识笔记”，消化提示会传给 Agent。
+- `records/` 的产出链接沿用 Clewline 协议，用相对工作区根的真实路径，如 `[[llm/wiki/training/某概念#核心理解]]`。同一路径同时属于父库和子库时，按工作区清单顺序选取当前范围内第一个能解析该链接的库。`today` 也按清单顺序选取当前范围内能索引这份笔记的第一个库，按该库的规则识别卡片。笔记链回记录用 `[[@records/2026/12/文件名]]`。只存放原始资料的库可在 `facet.yaml` 的 `description` 写明“仅归档原始资料，不写知识笔记”，消化提示会传给 Agent。
 
 ```zsh
 "$facet" check

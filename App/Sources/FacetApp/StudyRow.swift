@@ -257,7 +257,7 @@ struct StudyRow: View {
 
     private func refreshPreview() {
         guard let index = browser.index else { return }
-        let line = model.plan?.inProgress(task.path) == true ? browser.readingLines[task.path] : nil
+        let line = model.plan?.inProgress(task.path) == true ? browser.readingLine(task.path) : nil
         do { answer = try index.excerpt(task, readingLine: line) }
         catch { browser.message = error.localizedDescription }
     }

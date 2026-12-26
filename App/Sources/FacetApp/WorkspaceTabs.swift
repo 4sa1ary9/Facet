@@ -102,8 +102,8 @@ extension WorkspaceView {
             $0 !== group && model.paper(for: $0.current)?.path == paper.path
         }) {
             if tab.pdf != nil { "PDF" }
-            else if tab.path == paper.understanding { "理解" }
-            else if tab.path == paper.original { "原文" }
+            else if let path = paper.understanding, model.displays(path, in: tab) { "理解" }
+            else if let path = paper.original, model.displays(path, in: tab) { "原文" }
             else { "笔记" }
         } else { nil }
         let label = part.map { title + " · " + $0 } ?? title

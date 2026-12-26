@@ -60,11 +60,6 @@ final class BrowserModel {
     var expanded = Set<String>()
     var recentKey: String { "recent:" + root.path }
     var percentageKey: String { "readingPercent:" + root.path }
-    func readingPosition(_ path: String) -> String? {
-        if let percent = readingPercentages[path] { return "已读 \(percent)%" }
-        return readingLines[path].map { "第 \($0 + 1) 行" }
-    }
-
     var readingKey: String { "reading:" + root.path }
     var pdfKey: String { "pdfPages:" + root.path }
     var reading: ReadingStyle {
@@ -284,6 +279,7 @@ final class BrowserModel {
                 refreshStudyFiles()
                 let available = Set(items.map(\.path))
                 for tab in documents {
+                    if let source = tab.paperPath { tab.paperPath = paperNotePath(source) }
                     if let part = tab.missingPart, paper(for: tab)?.paths(for: part).isEmpty != true { tab.missingPart = nil }
                     do { try refresh(tab, images: needsImages) }
                     catch { message = error.localizedDescription }

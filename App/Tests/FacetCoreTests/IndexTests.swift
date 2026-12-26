@@ -7,6 +7,22 @@ private let skeleton = "cv-crack/wiki/segmentation/骨架化.md"
 
 @Suite(.serialized)
 struct IndexTests {
+    @Test func paperPDFUsesTheLibraryThatIndexedIt() throws {
+        try withWorkspace { root, db in
+            let config = root.appendingPathComponent(".facet/workspace.json")
+            try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(#"{"libraries":[{"path":"computer-vision"},{"path":"computer-vision/.assets","id":"files"}]}"#.utf8).write(to: config)
+            let file = root.appendingPathComponent("computer-vision/.assets/原文.pdf")
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: file)
+            try Data("# 论文\n![[@files/原文.pdf]]".utf8).write(to: root.appendingPathComponent("computer-vision/notes/thin/note.md"))
+            let index = try Index(workspace: root, databaseURL: db)
+            let paper = try #require(index.papers.first { $0.path == "cv-crack/notes/thin/note.md" })
+            #expect(paper.pdfs == ["files/原文.pdf"])
+            #expect(try index.fileURL(for: #require(paper.pdfs.first)) == file)
+        }
+    }
+
     @Test func paperCreationRespectsLibraryBoundariesAndConcurrentEdits() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, databaseURL: db)

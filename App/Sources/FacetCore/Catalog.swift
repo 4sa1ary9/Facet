@@ -223,8 +223,11 @@ package struct Paper: Sendable {
 extension Index {
     // 阅读计划只需要论文的笔记归属，附件留给工作台枚举。
     var paperNotes: [(doc: Document, original: String?, understanding: String?)] {
-        let notes = documents.values.filter {
-            $0.library.isPaper($0.relative) && $0.library.modes["paper"]?.matches($0.relative) == true
+        let matches = documents.filter { _, doc in
+            doc.library.isPaper(doc.relative) && doc.library.modes["paper"]?.matches(doc.relative) == true
+        }
+        let notes = matches.values.filter { doc in
+            libraryPaths(for: doc.path).first(where: { matches[$0] != nil }) == doc.path
         }
         let groups = Dictionary(grouping: notes) { ($0.path as NSString).deletingLastPathComponent }
         return groups.flatMap { folder, docs in
@@ -244,10 +247,10 @@ extension Index {
             let folders = doc.relative.dropFirst(doc.library.notesPrefix.count).split(separator: "/").dropLast()
             let category = ([doc.library.id] + folders.dropLast().map(String.init)).joined(separator: " › ")
             let folder = (doc.path as NSString).deletingLastPathComponent
-            var pdfs = Set(local[folder] ?? [])
+            var pdfs = Set((local[folder] ?? []).map(preferredPath))
             for path in [doc.path, original, understanding].compactMap({ $0 }) {
                 for edge in connections[path]?.outgoing ?? [] where edge.path.lowercased().hasSuffix(".pdf") {
-                    pdfs.insert(edge.path)
+                    pdfs.insert(preferredPath(edge.path))
                 }
             }
             let title = doc.note.title == "note" ? String(folders.last ?? "note") : doc.note.title

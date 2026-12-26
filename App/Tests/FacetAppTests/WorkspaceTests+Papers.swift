@@ -6,16 +6,23 @@ import Testing
 @testable import FacetApp
 
 extension WorkspaceTests {
-    @Test func pdfHighlightRangesAndText() async throws {
+    @Test(arguments: [false, true]) func pdfHighlightRangesAndText(nested: Bool) async throws {
         #expect(Highlight.pdfText("  A multi-\nline   example\n中文换\n行") == "A multiline example 中文换行")
         try fm.createDirectory(at: app.root.appendingPathComponent("cv/raw"), withIntermediateDirectories: true)
         let path = "cv/raw/原文.pdf"
+        let target = nested ? "files/原文.pdf" : path
+        if nested {
+            let config = app.root.appendingPathComponent(".facet/workspace.json")
+            try fm.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(#"{"libraries":[{"path":"cv"},{"path":"cv/raw","id":"files"},{"path":"cv/notes/分割","id":"topics"}]}"#.utf8).write(to: config)
+        }
         let file = app.root.appendingPathComponent(path)
-        let papers = ["cv/notes/分割/甲/note.md", "cv/notes/分割/乙/note.md"]
+        let folder = nested ? "cv/notes/分割/notes/" : "cv/notes/分割/"
+        let papers = [folder + "甲/note.md", folder + "乙/note.md"]
         for paper in papers {
             let note = app.root.appendingPathComponent(paper)
             try fm.createDirectory(at: note.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data("# 论文\n![[@cv/raw/原文.pdf]]\n".utf8).write(to: note)
+            try Data("# 论文\n![[@\(target)]]\n".utf8).write(to: note)
         }
         var bounds = CGRect(x: 0, y: 0, width: 300, height: 400)
         let context = try #require(CGContext(file as CFURL, mediaBox: &bounds, nil))
@@ -35,8 +42,11 @@ extension WorkspaceTests {
         while browser.refreshing { await Task.yield() }
         let model = app.today()
         model.refreshStudy(browser)
-        try #require(browser.open(path, paperSource: papers[0]))
+        let oldSource = "topics/notes/甲/note.md"
+        if nested { browser.pdfPages[target + "|" + oldSource] = 2 }
+        try #require(browser.open(target, paperSource: papers[0]))
         let tab = browser.active
+        if nested { #expect(tab.page == 2) }
         let pdf = try #require(tab.pdf)
         let page = try #require(pdf.page(at: 1))
         let text = try #require(page.string)
@@ -53,6 +63,7 @@ extension WorkspaceTests {
         let mark = try #require(model.learning?.marks.values.first)
         #expect(mark.page == 2 && mark.anchor.offset == range.location && mark.anchor.quote == "sentence")
         #expect(mark.paper == papers[0])
+        #expect(mark.path == path)
         #expect(mark.pdfRange(in: pdf) == range && tab.selectedHighlight == mark.id)
         tab.pdfSelection = first
         browser.togglePDFHighlight(tab)
@@ -90,7 +101,42 @@ extension WorkspaceTests {
         #expect(browser.active !== tab && browser.active.highlightRanges[mark.id] == range)
         browser.openHighlight(mark)
         #expect(browser.active === tab && tab.page == 2 && tab.highlightJump == mark.id)
+        #expect(browser.readingTarget == papers[0])
+        browser.close(tab)
+        browser.openHighlight(mark)
+        #expect(browser.readingTarget == papers[0] && browser.active.page == 2)
+        #expect(browser.displays(target) && browser.active.path == path)
+        if nested {
+            let current = browser.active
+            let closed = browser.closedTabs.popLast()
+            var old = try #require(closed)
+            old.paperPath = oldSource
+            browser.closedTabs.append(old)
+            browser.reopenTab()
+            #expect(browser.active === current && browser.readingTarget == papers[0])
+        }
         #expect(try Data(contentsOf: file) == data)
+    }
+
+    @Test func overlappingLibrariesDoNotTurnOnePaperIntoSharedPDF() async throws {
+        let config = app.root.appendingPathComponent(".facet/workspace.json")
+        try fm.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"libraries":[{"path":"cv"},{"path":"cv/notes/合集","id":"topics"}]}"#.utf8).write(to: config)
+        let folder = "cv/notes/合集/notes/A/"
+        let url = app.root.appendingPathComponent(folder)
+        try fm.createDirectory(at: url, withIntermediateDirectories: true)
+        try Data("# 论文\n![[@topics/notes/A/paper.pdf]]".utf8).write(to: url.appendingPathComponent("note.md"))
+        let pdf = PDFDocument()
+        pdf.insert(PDFPage(), at: 0)
+        try #require(pdf.write(to: url.appendingPathComponent("paper.pdf")))
+        let browser = app.browser()
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        #expect(browser.papers.map(\.path) == [folder + "note.md"])
+        #expect(browser.papers.first?.pdfs.count == 1)
+        try #require(browser.open("topics/notes/A/paper.pdf"))
+        #expect(browser.readingTarget == folder + "note.md")
+        #expect(browser.paperChoices(for: browser.active).count == 1)
     }
 
     @Test func paperPartsShareOneTabAndKeepSeparateDrafts() async throws {

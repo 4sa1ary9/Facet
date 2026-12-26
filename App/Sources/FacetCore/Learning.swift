@@ -164,9 +164,17 @@ package struct Learning: Sendable {
                 if let block = card.block {
                     point.questionLines = (card.answer?.line ?? block.line)..<(card.answer?.end ?? block.end)
                 }
-                if career, let block = card.block, let lines = point.questionLines, let edges = index.connections[path] {
-                    point.related.formUnion(edges.outgoing.filter { lines.contains($0.sourceLine) }.map(\.path))
-                    point.related.formUnion(edges.incoming.filter { $0.anchor == "^" + block.id }.map(\.path))
+                if career, let block = card.block, let lines = point.questionLines {
+                    // 相对链接只按题目所属库解析。别的库仍能用显式路径指向同一题块。
+                    for edge in index.connections[path]?.outgoing ?? [] where lines.contains(edge.sourceLine) {
+                        point.related.insert(plan.primaryPath(edge.path))
+                    }
+                    for alias in index.libraryPaths(for: path) {
+                        for edge in index.connections[alias]?.incoming ?? []
+                            where edge.anchor == "^" + block.id && plan.primaryPath(edge.path) == edge.path {
+                            point.related.insert(edge.path)
+                        }
+                    }
                 }
                 points[id] = point
             }
@@ -204,7 +212,7 @@ package struct Learning: Sendable {
             case .plan:
                 if date == day { points[id]?.advice = event.advice }
             case .pin, .unpin:
-                guard let material = event.material else { continue }
+                guard let material = event.material.map(index.preferredPath) else { continue }
                 if event.type == .pin { points[id]?.pins.insert(material) }
                 else { points[id]?.pins.remove(material) }
             case .learn, .review:

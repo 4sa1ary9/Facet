@@ -86,18 +86,19 @@ package struct ReadingPlan: Sendable {
     init(_ index: Index, events: [PlannedReading]) {
         workspace = index.workspace
         researchIDs = Set(index.libraries.filter { $0.studyArea == .research }.map(\.id))
-        var paths = [String: String]()
+        var paths = [String: String](), files = [String: String]()
         for doc in index.documents.values {
             let path = index.graph.physical(doc.path)
             guard Workspace.isLinkable(path), !path.hasPrefix(Workspace.recordsPrefix), !doc.isGuide else { continue }
-            paths[path] = doc.path
+            files[doc.path] = path
+            paths[path] = paths[path] == nil ? doc.path : index.graph.sourcePaths(for: path).first
         }
         targets = paths
-        files = Dictionary(uniqueKeysWithValues: paths.map { ($1, $0) })
+        self.files = files
         for (paper, original, understanding) in index.paperNotes {
-            guard let file = files[paper.path] else { continue }
+            guard let file = files[paper.path], paths[file] == paper.path else { continue }
             if paper.library.studyArea == .research { papers.insert(file) }
-            for path in [original, understanding].compactMap({ $0 }) where files[path] != nil {
+            for path in [original, understanding].compactMap({ $0 }) where files[path] != nil && primaryPath(path) == path {
                 companions[path] = paper.path
             }
         }
@@ -108,8 +109,13 @@ package struct ReadingPlan: Sendable {
         }
     }
 
-    // 只有学习和阅读安排按论文合并。编辑器、材料和专注区仍使用各自文件。
-    package func canonical(_ path: String) -> String { companions[path] ?? path }
+    // 不同库 ID 可以指向同一文件。先取文件的学习路径，论文附页仍可独立作参考资料。
+    func primaryPath(_ path: String) -> String { files[path].flatMap { targets[$0] } ?? path }
+
+    package func canonical(_ path: String) -> String {
+        let path = primaryPath(path)
+        return companions[path] ?? path
+    }
 
     func sources(of path: String) -> [String] {
         [path] + companions.compactMap { $0.value == path ? $0.key : nil }.sorted()

@@ -55,7 +55,8 @@ extension Learning {
             guard let doc = index.documents[path] else { continue }
             for edge in doc.note.links where point?.questionLines?.contains(edge.line) != false {
                 let resolved = index.graph.resolve(edge, from: path)
-                guard resolved.status == .ok, let dest = resolved.path, let target = index.documents[dest] else { continue }
+                guard resolved.status == .ok, let dest = resolved.path.map(plan.primaryPath),
+                      let target = index.documents[dest] else { continue }
                 let cards = target.cards
                 let block = cards.first { card in card.block.map { "^" + $0.id == resolved.anchor } == true }
                 let item: StudyLink
@@ -79,11 +80,14 @@ extension Learning {
         let tasks = activeTasks
         let active = Dictionary(tasks.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         for event in log where event.type == .relate || event.type == .separate {
-            guard let key = event.material else { continue }
-            for (from, to) in [(event.id, key), (key, event.id)] {
+            let id = index.preferredPath(event.id)
+            guard let key = event.material.map(index.preferredPath), id != key else { continue }
+            for (from, to) in [(id, key), (key, id)] {
                 guard let source = active[from], let target = active[to] ?? pastOrDeferredTask(to) else { continue }
-                relatedTasks[source.id]?.removeAll { $0.id == target.id }
-                if event.type == .relate { relatedTasks[source.id, default: []].append(target) }
+                var peers = relatedTasks[source.id] ?? []
+                peers.removeAll { $0.id == target.id }
+                if event.type == .relate { peers.append(target) }
+                relatedTasks[source.id] = peers.isEmpty ? nil : peers
             }
         }
         for source in tasks {

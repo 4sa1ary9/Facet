@@ -91,6 +91,43 @@ extension WorkspaceTests {
         #expect(browser.highlightTags(study) == ["algorithm", "cv", "llm"])
     }
 
+    @Test func nestedLibraryTabKeepsHighlightsAndTasks() async throws {
+        try app.copyFixtures()
+        let config = app.root.appendingPathComponent(".facet/workspace.json")
+        try fm.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"libraries":[{"path":"agent"},{"path":"agent/wiki","id":"topics"}]}"#.utf8).write(to: config)
+        let original = "agent/wiki/工具.md", alias = "topics/工具.md"
+        try Data("# 工具\n\n资料原文\n".utf8).write(to: app.root.appendingPathComponent(original))
+        let browser = app.browser()
+        browser.refresh()
+        while browser.refreshing { await Task.yield() }
+        let model = app.today()
+        model.refreshStudy(browser)
+        let id = "agent:wiki/工具.md"
+        try #require(browser.open(alias))
+        let tab = browser.active
+        let range = (tab.editor.text as NSString).range(of: "资料")
+        tab.editor.textView.setSelectedRange(range)
+        browser.toggleHighlight(tab, range: range)
+        let mark = try #require(model.learning?.marks.values.first)
+        #expect(mark.path == original && tab.highlightRanges[mark.id] != nil)
+        browser.openHighlight(mark)
+        #expect(browser.active === tab && tab.highlightJump == mark.id)
+        try model.updateStudy(browser.index) { try $0.addToToday(id) }
+        browser.resume(original, taskID: id)
+        #expect(browser.active === tab && tab.path == alias && tab.taskID == id)
+        let study = try #require(model.learning)
+        #expect(study.scheduledTask(for: alias)?.id == id)
+        #expect(try study.material(alias, finish: true).id == original)
+        browser.close(tab)
+        browser.recent = (1...11).map { "agent/wiki/记录\($0).md" } + [alias]
+        browser.readingLines[alias] = 2
+        browser.readingPercentages[alias] = 60
+        #expect(browser.readingPosition(original) == "已读 60%")
+        browser.resume(original, taskID: id)
+        #expect(browser.active.taskID == id && browser.readingPosition(original) == "已读 60%")
+    }
+
     @Test func highlightsExpandInlineSyntaxAndFollowSavedEdits() async throws {
         try fm.createDirectory(at: app.root.appendingPathComponent("cv/wiki"), withIntermediateDirectories: true)
         let path = "cv/wiki/笔记.md"

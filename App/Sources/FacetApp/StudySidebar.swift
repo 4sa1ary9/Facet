@@ -173,7 +173,7 @@ private struct NoteButton: View {
     var taskID: String?
 
     var body: some View {
-        let current = browser.path == note.path || browser.paper(for: browser.active)?.path == note.path
+        let current = browser.displays(note.path) || browser.paper(for: browser.active)?.path == note.path
         Button { browser.resume(note.path, taskID: taskID) } label: {
             let pinned = browser.focusOnly && browser.favorites.contains(note.path)
             Label(browser.documentTitle(note.path) ?? note.title,
@@ -197,7 +197,7 @@ private struct CardButton: View {
     @State private var showing = false
 
     private var current: Bool {
-        guard browser.path == point.path else { return false }
+        guard browser.displays(point.path) else { return false }
         guard let line = point.line else { return true }
         let editor = browser.editor
         let offset = editor.textView.selectedRange().location

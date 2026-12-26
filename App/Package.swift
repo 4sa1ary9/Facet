@@ -30,12 +30,14 @@ let package = Package(
         .target(name: "FloKit", dependencies: ["FloCore"], path: "Vendor/flo-state/Sources/FloKit",
                 swiftSettings: [.swiftLanguageMode(.v5)]),
         .executableTarget(name: "FacetApp", dependencies: ["FacetCore", "FloCore", "FloKit"]),
+        .target(name: "FacetFixtures", path: "Tests/FacetFixtures",
+                resources: [.copy("Fixtures"), .copy("fake-agent")]),
         .testTarget(name: "FacetCoreTests", dependencies: [
-            "FacetCore", "FloCore", .product(name: "FSRS", package: "swift-fsrs"),
-        ], resources: [.copy("Fixtures")]),
-        .testTarget(name: "FacetAppTests", dependencies: ["FacetApp", "FacetCore", "FloKit"]),
+            "FacetCore", "FloCore", "FacetFixtures", .product(name: "FSRS", package: "swift-fsrs"),
+        ]),
+        .testTarget(name: "FacetAppTests", dependencies: ["FacetApp", "FacetCore", "FloKit", "FacetFixtures"]),
         .testTarget(name: "FacetCLITests", dependencies: [
-            "FacetCLI", .product(name: "MCP", package: "swift-sdk"),
+            "FacetCLI", "FacetFixtures", .product(name: "MCP", package: "swift-sdk"),
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
         ]),
     ]

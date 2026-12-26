@@ -1,4 +1,5 @@
 import ArgumentParser
+import FacetFixtures
 import Foundation
 import MCP
 import Testing
@@ -47,11 +48,9 @@ struct ToolTests {
 
     @Test(arguments: ["cv-crack:segmentation", "records"])
     func scopedTools(scope: String) async throws {
-        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("FacetCoreTests/Fixtures")
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: temp) }
-        let options = ["--workspace", fixtures.path, "--database", temp.appendingPathComponent("index.sqlite").path]
+        let options = ["--workspace", Fixtures.root.path, "--database", temp.appendingPathComponent("index.sqlite").path]
         #expect(throws: (any Error).self) { try MCPCommand.parse(options) }
         let args = options + ["--scope", scope]
         #expect(throws: (any Error).self) { try MCPCommand.parse(args + ["--all"]) }

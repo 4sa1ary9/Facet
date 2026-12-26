@@ -1,4 +1,5 @@
 import AppKit
+import FacetFixtures
 import PDFKit
 import FacetCore
 import Foundation
@@ -52,14 +53,6 @@ struct WorkspaceTests {
         let model = app.today()
         let browser = app.browser()
         model.loadPresets()
-        let fake = app.root.appendingPathComponent("fake-agent")
-        let script = #"""
-        #!/bin/sh
-        cat >/dev/null
-        echo '{"type":"result","result":"{\"title\":\"记忆\",\"body\":\"内容\"}"}'
-        """#
-        try Data(script.utf8).write(to: fake)
-        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
         try Data(#"{"slots":{"book":"later","later":"memory"}}"#.utf8).write(to: app.root.appendingPathComponent(".facet/workspace.json"))
         func write(_ slot: String) throws {
             try Data("---\nslot: \(slot)\nprocess_at: 2001-01-01T08:00:00Z\n---\n记录".utf8)
@@ -78,8 +71,8 @@ struct WorkspaceTests {
         #expect(model.deliveryHints.isEmpty && model.inbox.pending.count == 1)
         let ask = try #require(model.preset)
         let url = try #require(URL(string: "facet://process"))
-        model.process(.later, executable: fake)
-        model.send(ask, browser: browser, input: .draft(context: ""), executable: fake)
+        model.process(.later, executable: Fixtures.agent)
+        model.send(ask, browser: browser, input: .draft(context: "测试对话"), executable: Fixtures.agent)
         let chat = try #require(model.run)
         #expect(model.handleLink(url) {})
         model.stopProcessing()
@@ -87,8 +80,8 @@ struct WorkspaceTests {
         await waitForInbox()
         #expect(model.conversation.count == 1 && model.inbox.pending.count == 1)
         #expect(model.deliveryHints.first?.contains("已停止") == true)
-        model.send(ask, browser: browser, input: .draft(context: ""), executable: fake)
-        model.process(.later, executable: fake)
+        model.send(ask, browser: browser, input: .draft(context: "测试对话"), executable: Fixtures.agent)
+        model.process(.later, executable: Fixtures.agent)
         let delivery = try #require(model.deliveryRun)
         model.run?.cancel()
         #expect(!delivery.cancelled)
@@ -949,7 +942,7 @@ struct WorkspaceTests {
         model.agents.preferences = AgentPreferences(agent: .claude)
         model.draft = "检查回复排版"
         model.send(try #require(model.preset), browser: browser, input: .draft(context: ""),
-                   executable: app.root.appendingPathComponent("fake-agent"))
+                   executable: Fixtures.agent)
         while model.busy { await Task.yield() }
         let reply = try #require(model.conversation.last)
         #expect(reply.origin == nil && reply.links.first?.path == "llm/wiki/模型 A.md")
@@ -969,7 +962,6 @@ struct WorkspaceTests {
 
     @Test(.timeLimit(.minutes(1))) func trackResearchAndRecommendation() async throws {
         try app.copyFixtures()
-        let fake = app.root.appendingPathComponent("fake-agent")
         let browser = app.browser()
         let model = app.today()
         model.loadPresets()
@@ -982,7 +974,7 @@ struct WorkspaceTests {
         model.selectPreset("track")
         model.draft = "学习模型"
         let role = try #require(model.preset)
-        model.send(role, browser: browser, input: .draft(context: ""), executable: fake)
+        model.send(role, browser: browser, input: .draft(context: ""), executable: Fixtures.agent)
         let id = try #require(try workspace.tracks().first?.id)
         #expect(model.draft.isEmpty && !model.busy)
         while model.research != nil && !fm.fileExists(atPath: app.root.appendingPathComponent("research-input").path) {
@@ -990,7 +982,7 @@ struct WorkspaceTests {
         }
         #expect(model.research?.id == id)
         #expect(model.editTrack(id, title: "自己的名称", goal: "新的目标", browser: browser))
-        #expect(model.createTrack("另一个目标", browser: browser, executable: fake))
+        #expect(model.createTrack("另一个目标", browser: browser, executable: Fixtures.agent))
         let queued = try #require(model.researchQueue.first?.id)
         model.stopResearch(queued)
         try fm.removeItem(at: hold)
@@ -1008,7 +1000,7 @@ struct WorkspaceTests {
         let gate = app.root.appendingPathComponent("hold-selection")
         try Data().write(to: gate)
         #expect(model.recommendationTrigger(browser, daily: false)?.afterResearch == true)
-        model.recommendIfNeeded(browser, executable: fake)
+        model.recommendIfNeeded(browser, executable: Fixtures.agent)
         #expect(model.recommending && !model.recommendAfterResearch)
         #expect(model.recommendationTrigger(browser, daily: true) == nil)
         while model.busy && !fm.fileExists(atPath: app.root.appendingPathComponent("selection-input").path) {
@@ -1019,15 +1011,15 @@ struct WorkspaceTests {
         try fm.removeItem(at: gate)
         while model.busy { await Task.yield() }
         #expect(model.learning?.candidates.isEmpty == true && model.learning?.recommendedToday == false)
-        model.recommendIfNeeded(browser, executable: fake)
+        model.recommendIfNeeded(browser, executable: Fixtures.agent)
         #expect(!model.busy)
         model.restoreTrack(id, browser: browser)
         #expect(model.editTrack(id, title: "保留", goal: "无效回复", browser: browser))
-        model.startResearch(id, browser: browser, executable: fake)
+        model.startResearch(id, browser: browser, executable: Fixtures.agent)
         while model.research != nil || !model.researchQueue.isEmpty { await Task.yield() }
         #expect(model.researchErrors[id] != nil && !model.recommendAfterResearch)
         #expect(try workspace.tracks().first?.topics.first?.title == "推理")
-        #expect(model.createTrack("无效回复", browser: browser, executable: fake))
+        #expect(model.createTrack("无效回复", browser: browser, executable: Fixtures.agent))
         while model.research != nil || !model.researchQueue.isEmpty { await Task.yield() }
         let failed = try #require(try workspace.tracks().last)
         #expect(failed.goal == "无效回复" && failed.researched == nil && model.researchErrors[failed.id] != nil)
@@ -1036,7 +1028,6 @@ struct WorkspaceTests {
 
     @Test func independentActionsDoNotConsumeChatOrPendingSelection() async throws {
         try app.copyFixtures()
-        let fake = app.root.appendingPathComponent("fake-agent")
         let browser = app.browser()
         let model = app.today()
         model.loadPresets()
@@ -1048,11 +1039,11 @@ struct WorkspaceTests {
         let ask = try #require(model.preset)
         let reading = try #require(model.presets.first { $0.output == .picks })
         model.draft = "测试对话"
-        model.send(ask, browser: browser, input: .draft(context: ""), executable: fake)
+        model.send(ask, browser: browser, input: .draft(context: ""), executable: Fixtures.agent)
         model.draft = "下一条"
         while model.busy { await Task.yield() }
         #expect(model.conversation.count == 1 && model.session == "fixture")
-        model.send(reading, browser: browser, input: .topic("专题", tomorrow: false), executable: fake)
+        model.send(reading, browser: browser, input: .topic("专题", tomorrow: false), executable: Fixtures.agent)
         while model.busy { await Task.yield() }
         #expect(model.candidateNotice?.contains("索引") == true)
         browser.refresh()
@@ -1060,14 +1051,14 @@ struct WorkspaceTests {
         model.refreshStudy(browser)
         app.defaults.set(false, forKey: DefaultsKey.dailyRecommendation)
         #expect(model.recommendationTrigger(browser, daily: false) == nil)
-        model.recommendIfNeeded(browser, executable: fake)
+        model.recommendIfNeeded(browser, executable: Fixtures.agent)
         #expect(!model.busy)
         app.defaults.removeObject(forKey: DefaultsKey.dailyRecommendation)
         #expect(model.recommendationTrigger(browser, daily: true)?.day == model.learning?.day)
-        model.recommendIfNeeded(browser, executable: fake)
+        model.recommendIfNeeded(browser, executable: Fixtures.agent)
         #expect(model.recommending)
         let firstRun = try #require(model.run)
-        model.recommendIfNeeded(browser, executable: fake)
+        model.recommendIfNeeded(browser, executable: Fixtures.agent)
         #expect(model.run === firstRun)
         model.run?.cancel()
         while model.busy { await Task.yield() }
@@ -1077,15 +1068,15 @@ struct WorkspaceTests {
         reopened.loadPresets()
         reopened.refreshStudy(browser)
         #expect(reopened.recommendationTrigger(browser, daily: true) == nil)
-        reopened.recommendIfNeeded(browser, executable: fake)
+        reopened.recommendIfNeeded(browser, executable: Fixtures.agent)
         #expect(!reopened.busy)
-        model.send(reading, browser: browser, input: .topic("模型", tomorrow: false), executable: fake)
+        model.send(reading, browser: browser, input: .topic("模型", tomorrow: false), executable: Fixtures.agent)
         while model.busy { await Task.yield() }
         #expect(model.candidateNotice == "已跳过 1 项重复、无效或超量的推荐。")
         #expect(model.learning?.recommendedToday == true)
         #expect(model.learning?.candidates.contains { $0.path == "llm/wiki/模型 A.md" } == true)
         let shortcut = try #require(model.presets.first { $0.quick && $0.output == .text })
-        model.send(shortcut, browser: browser, executable: fake)
+        model.send(shortcut, browser: browser, executable: Fixtures.agent)
         while model.busy { await Task.yield() }
         #expect(model.quickReply?.prompt == shortcut.name)
         let calls = try String(contentsOf: app.root.appendingPathComponent("calls"), encoding: .utf8)
@@ -1100,10 +1091,10 @@ struct WorkspaceTests {
 
         let study = try #require(model.presets.first { $0.output == .study })
         try model.updateStudy(browser.index) { try $0.addToToday("llm:wiki/模型 A.md") }
-        model.send(study, browser: browser, executable: fake)
+        model.send(study, browser: browser, executable: Fixtures.agent)
         while model.busy { await Task.yield() }
         #expect(model.quickReply == nil && !model.hasChatProposal)
-        model.send(shortcut, browser: browser, executable: fake)
+        model.send(shortcut, browser: browser, executable: Fixtures.agent)
         while model.busy { await Task.yield() }
         #expect(model.pending?.advice.items.map(\.question) == ["问题"])
         model.newChat()
@@ -1116,7 +1107,7 @@ struct WorkspaceTests {
         #expect(model.pending == nil)
 
         model.selectPreset(study.id)
-        model.send(study, browser: browser, input: .draft(context: ""), executable: fake)
+        model.send(study, browser: browser, input: .draft(context: ""), executable: Fixtures.agent)
         while model.busy { await Task.yield() }
         #expect(model.hasChatProposal)
         model.newChat()

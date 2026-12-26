@@ -1,3 +1,4 @@
+import FacetFixtures
 import Foundation
 import Testing
 @testable import FacetCore
@@ -11,7 +12,7 @@ struct TrackTests {
             #expect(try workspace.tracks().isEmpty)
             try workspace.saveTracks([original])
             let result = try workspace.research(original, study: Learning(index), using: ProcessingRun(),
-                                                selection: .init(.claude), executable: workspace.file("fake-agent"))
+                                                selection: .init(.claude), executable: Fixtures.agent)
             #expect(result.id == original.id && result.title == "模型求职")
             #expect(result.topics.first?.title == "推理" && result.sources.map(\.url) == ["https://example.org/job"])
             try workspace.saveTracks([result])
@@ -81,7 +82,7 @@ struct TrackTests {
             #expect(options.ids.contains(model) && options.ids.contains { $0.hasSuffix("#^q-cache") })
             #expect(options.paths.contains(file) && !options.paths.contains { $0.hasSuffix("qbank.md") })
             let reply = try preview.suggest(using: ProcessingRun(), selection: .init(.claude), recent: [], wish: nil,
-                                            day: preview.day, executable: root.appendingPathComponent("fake-agent"))
+                                            day: preview.day, executable: Fixtures.agent)
             let result = preview.selection(reply.picks, day: preview.day)
             #expect(result.accepted.map(\.id) == [model, file, "cv-crack:skeleton"])
             #expect(reply.skipped + result.skipped == ["agent:wiki/工具.md"])
@@ -113,18 +114,17 @@ struct TrackTests {
             let id = "agent:wiki/工具.md"
             try index.workspace.appendLog([PointEvent(type: .today, at: now - 86400, id: id)])
             let preview = try Learning.recommendationPreview(index, at: now, minutes: 120)
-            let fake = root.appendingPathComponent("fake-agent")
             let model = "llm:wiki/模型 A.md"
             let options = try #require(preview.trackOptions.first?.topics.first)
             #expect(!options.ids.contains(model))
             let raw = try preview.suggest(using: ProcessingRun(), selection: .init(.claude), recent: [], wish: nil,
-                                          day: preview.day, executable: fake)
+                                          day: preview.day, executable: Fixtures.agent)
             let choices = preview.selection(raw.picks, day: preview.day).accepted
             #expect(choices.map(\.id) == [model, id])
             #expect(choices.first?.placement?.track == track.id && choices.last?.placement == nil)
             let wish = try Learning.recommendationPreview(index, at: now, minutes: 120, searchTracks: false)
             let reply = try wish.suggest(using: ProcessingRun(), selection: .init(.claude), recent: [], wish: "模型",
-                                         day: wish.day, executable: fake)
+                                         day: wish.day, executable: Fixtures.agent)
             let input = try String(contentsOf: root.appendingPathComponent("selection-input"), encoding: .utf8)
             #expect(!input.contains("进行中的主线"))
             let themed = wish.selection(reply.picks, day: wish.day, wish: "模型").accepted

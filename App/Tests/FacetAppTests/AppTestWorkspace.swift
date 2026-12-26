@@ -1,3 +1,4 @@
+import FacetFixtures
 import Foundation
 import Testing
 @testable import FacetApp
@@ -26,9 +27,7 @@ final class AppTestWorkspace {
     }
 
     func copyFixtures() throws {
-        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("FacetCoreTests/Fixtures")
-        try FileManager.default.copyItem(at: fixtures, to: root)
+        try FileManager.default.copyItem(at: Fixtures.root, to: root)
     }
 
     @MainActor func browser(defaults: UserDefaults? = nil) -> BrowserModel {

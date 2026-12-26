@@ -1,3 +1,4 @@
+import FacetFixtures
 import Foundation
 import enum FloCore.CellMarkdown
 import class FloCore.EditorState
@@ -261,7 +262,7 @@ struct IndexTests {
     }
 
     @Test func obsidianSyntax() throws {
-        let source = try String(contentsOf: fixtures.appendingPathComponent("computer-vision/wiki/segmentation/骨架化.md"), encoding: .utf8)
+        let source = try String(contentsOf: Fixtures.root.appendingPathComponent("computer-vision/wiki/segmentation/骨架化.md"), encoding: .utf8)
         let page = Markdown(source, filename: "sample")
         #expect(page.note.title == "骨架化")
         #expect(page.note.aliases == ["细化", "Skeletonization", "拓扑保持 (Topology)"])

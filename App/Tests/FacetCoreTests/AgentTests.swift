@@ -1,3 +1,4 @@
+import FacetFixtures
 import Foundation
 import Testing
 @testable import FacetCore
@@ -9,14 +10,13 @@ struct AgentTests {
         try withWorkspace { root, db in
             let workspace = try Workspace(root)
             let preset = try workspace.preset("ask")
-            let fake = try workspace.file("fake-agent")
             let run = ProcessingRun()
-            let first = try run.ask(.init(agent, model: "test"), workspace: root, preset: preset, prompt: "测试对话", executable: fake)
+            let first = try run.ask(.init(agent, model: "test"), workspace: root, preset: preset, prompt: "测试对话", executable: Fixtures.agent)
             #expect(first.session == "fixture")
             #expect(first.text == "请看[[@llm/wiki/模型 A]]")
             let index = try Index(workspace: root, databaseURL: db)
             #expect(index.citations(first.text, from: nil).first?.path == "llm/wiki/模型 A.md")
-            let next = try run.ask(.init(agent), workspace: root, preset: preset, prompt: "测试对话\n\"续接\"", session: first.session, executable: fake)
+            let next = try run.ask(.init(agent), workspace: root, preset: preset, prompt: "测试对话\n\"续接\"", session: first.session, executable: Fixtures.agent)
             #expect(next.session == first.session)
             #expect(next.text == first.text)
             let args = try String(contentsOf: workspace.file("calls"), encoding: .utf8)
@@ -43,7 +43,7 @@ struct AgentTests {
                 let message = event?["message"] as? [String: String]
                 #expect(try message?["content"] == AgentPreset.Invocation(preset).instructions + "\n\n任务\n测试对话\n\"续接\"")
                 #expect(throws: FacetError.self) {
-                    try run.ask(.init(agent), workspace: root, preset: preset, prompt: "测试对话失败", executable: fake)
+                    try run.ask(.init(agent), workspace: root, preset: preset, prompt: "测试对话失败", executable: Fixtures.agent)
                 }
             default: Issue.record("应为本机 Agent")
             }
@@ -135,7 +135,7 @@ struct AgentTests {
             default: Issue.record("应为本机 Agent")
             }
             #expect(throws: FacetError.self) {
-                try ProcessingRun().ask(.init(agent), workspace: root, preset: records, prompt: "禁止直接调用", executable: workspace.file("fake-agent"))
+                try ProcessingRun().ask(.init(agent), workspace: root, preset: records, prompt: "禁止直接调用", executable: Fixtures.agent)
             }
         }
     }
@@ -143,16 +143,15 @@ struct AgentTests {
     @Test func cancelDuringOutputAndRefuseReentry() throws {
         try withWorkspace { root, _ in
             let workspace = try Workspace(root)
-            let fake = try workspace.file("fake-agent")
             let command = try RecordAgent.claude.command(.init(workspace.preset("ask")), prompt: "测试对话",
                                                         model: "", session: nil)
             let run = ProcessingRun()
             var received = false
             func reenter() {
-                #expect(throws: FacetError.self) { try run.execute(command, executable: fake, in: root) { _ in } }
+                #expect(throws: FacetError.self) { try run.execute(command, executable: Fixtures.agent, in: root) { _ in } }
             }
             #expect(throws: CancellationError.self) {
-                try run.execute(command, executable: fake, in: root) { _ in
+                try run.execute(command, executable: Fixtures.agent, in: root) { _ in
                     guard !received else { return }
                     received = true
                     reenter()

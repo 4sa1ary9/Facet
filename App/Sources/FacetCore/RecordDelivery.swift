@@ -6,7 +6,7 @@ private extension Workspace {
     func memory(title: String, body: String, record: Record) throws -> String {
         let date = Date()
         let slug = title.split { !$0.isLetter && !$0.isNumber }.joined(separator: "-").lowercased().prefix(60)
-        let base = ".facet/memory/\(localDay(date))-\(slug.isEmpty ? "memory" : String(slug))"
+        let base = "\(Self.memoryDirectory)/\(localDay(date))-\(slug.isEmpty ? "memory" : String(slug))"
         var path = base
         var suffix = 1
         while FileManager.default.fileExists(atPath: try file(path + ".md").path) {
@@ -66,7 +66,7 @@ extension ProcessingRun {
             先读目标库的 AGENTS.md，按库内规则向 notes 或 wiki 写入笔记。
             库规则要求先归档网页等原始资料时，只能在 raw/ 新建文件并更新所在目录的 README.md；抓取网页优先用 defuddle 命令，失败时按库规则写明缺口和改用的方式。
             同库写 [[库内路径]]，跨库写 [[@库ID/库内路径]]。笔记必须链回 [[@\(records.id)/\(recordPath)]]。
-            禁止修改或删除 raw/ 中已有的其他文件，禁止修改 records/ 和 .facet/。
+            禁止修改或删除 raw/ 中已有的其他文件，禁止修改 records/ 和 \(Workspace.metadataDirectory)/。
             最终只返回 {"path":"相对工作区根的真实路径.md"}，没有合适的库时只返回 {"reason":"简短中文原因"}。仅输出纯 JSON，不要包含 Markdown 代码块标记或其他文字。
             库列表（ID | 目录 | 描述）：
             \(targets.joined(separator: "\n"))

@@ -123,7 +123,7 @@ Agent 和控制台共用右侧栏，切换笔记时保留侧栏。两侧空间�
 ## 决策记录
 
 1. **保留三层和本地编辑器。** SwiftPM 已隔离可执行程序和核心。继续用具体值类型与窄接口，按规则所有权组织源码，不增设通用仓储、服务容器或全局状态。Vendor 保持独立的 Swift 5 编译模式。上游基点见 [依赖记录](OPEN_SOURCE_REFERENCES.md)，本地补丁以 `git log -- App/Vendor` 为准。
-2. **按语义区分路径。** 对外检索和编辑器用库 ID 路径，它与文件位置的换算只在 `Library`，按路径或文件找库只在 `[Library]` 的扩展。记录链接、移动计划和阅读日志用工作区实际目录。卡片用库 ID、稳定标识或相对路径以及可选块 ID。换库 ID、换目录、换文件名是三个不同操作。
+2. **按语义区分路径。** 对外检索和编辑器用库 ID 路径，它与文件位置的换算只在 `Library`，按路径或文件找库只在 `[Library]` 的扩展。记录链接、移动计划和阅读日志用工作区实际目录。`.facet` 相对路径由 `Workspace` 定义，日志文件和移动预演共用 `logMonth`，只有写入才分配设备 ID。`WorkspaceLog` 和文件监听共用月份、设备文件名判定，读取旧设备名和 UUID，排除隐藏临时文件。手写计划和设备生成的快照分目录存放，只监听前者。卡片用库 ID、稳定标识或相对路径以及可选块 ID。换库 ID、换目录、换文件名是三个不同操作。
 3. **保留有契约的差异。** 编辑器增量语法树与知识索引的全文解析有不同的性能和原文需求。宽容索引可以跳过错误 YAML，严格记录回写必须保留字节和换行。手写计划、设备快照、稍后读清单各有写入者，不作格式迁移。
 4. **用编译器约束模块方向。** SwiftPM 管理目标图和版本，测试时 `swiftc -emit-imported-modules` 校验生产源码和三个测试目标的直接导入，覆盖重导出、`@testable` 和指定类型的导入。Core 按文件检查，GRDB 和 NaturalLanguage 只由 IndexCache 导入，FSRS 只由 Scheduling 导入。Yams 限于工作区清单、Markdown、记录和预设的解析，os 限于进程与写入状态的锁。仅开 SwiftPM 显式依赖检查会漏掉部分传递依赖。本地和 CI 共用 [验证入口](../Scripts/swiftpm.sh)，[macOS 镜像](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md)使用 26.5 SDK。
 5. **权限按操作叠加。** `Workspace.file` 检查物理路径每一层，允许尚未创建的末级。`Library.allowsEditing` 约束可编辑目录，`Library.allowsCreatingNote` 据此判断目录里能否新建笔记。`Workspace.knowledgeLink` 额外要求可链接且已落盘的 Markdown。`Library.declaredRawDirectories` 给出本库默认和清单声明的原始资料目录，投递按这些实际目录比对。发现嵌套库时合并父子库的 `protectedRawPaths`，写入、主线推荐和快速打开按相同的大小写规则判定。`LinkDestination.Kind` 为快速打开提供排序类别与图标依据。阅读 raw、更新目录索引和显式移动仍按各自契约处理。

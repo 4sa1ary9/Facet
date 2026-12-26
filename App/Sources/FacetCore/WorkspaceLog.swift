@@ -20,7 +20,6 @@ extension Workspace {
         try appendLog([UndoEvent(at: at, target: target)])
     }
 
-    static let logDirectory = ".facet/log"
     static let logDevice: String = {
         let defaults = UserDefaults.standard
         if let id = defaults.string(forKey: "logDeviceID"), UUID(uuidString: id) != nil { return id }
@@ -29,8 +28,12 @@ extension Workspace {
         return id
     }()
 
+    static func logMonth(_ date: Date) -> String {
+        "\(logDirectory)/\(localDay(date).prefix(7))"
+    }
+
     func logFile(at date: Date) throws -> URL {
-        try file("\(Self.logDirectory)/\(localDay(date).prefix(7))/\(Self.logDevice).jsonl")
+        try file("\(Self.logMonth(date))/\(Self.logDevice).jsonl")
     }
 
     func appendLog(_ events: [any LogEvent]) throws {
@@ -46,7 +49,7 @@ extension Workspace {
             data.append(10)
         }
         let fd = open(url.path, O_APPEND | O_WRONLY | O_CREAT | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw FacetError("无法保存学习日志，请检查 .facet/log 文件夹的写入权限。") }
+        guard fd >= 0 else { throw FacetError("无法保存学习日志，请检查 \(Self.logDirectory) 文件夹的写入权限。") }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         try handle.write(contentsOf: data)
         try handle.close()
@@ -54,6 +57,9 @@ extension Workspace {
 }
 
 struct WorkspaceLog {
+    static func isMonth(_ name: String) -> Bool { name.wholeMatch(of: /\d{4}-\d{2}/) != nil }
+    static func isDeviceFile(_ name: String) -> Bool { !name.hasPrefix(".") && name.hasSuffix(".jsonl") }
+
     enum Selection { case decisions, reading, today, study }
     private struct Header: Decodable { let type: String }
     private enum Change {
@@ -127,9 +133,9 @@ struct WorkspaceLog {
                 }
             }
         }
-        for month in try fm.contentsOfDirectory(atPath: log.path).sorted() where month.wholeMatch(of: /\d{4}-\d{2}/) != nil {
+        for month in try fm.contentsOfDirectory(atPath: log.path).sorted() where Self.isMonth(month) {
             let folder = try workspace.file("\(directory)/\(month)")
-            for name in try fm.contentsOfDirectory(atPath: folder.path).sorted() where name.hasSuffix(".jsonl") {
+            for name in try fm.contentsOfDirectory(atPath: folder.path).sorted() where Self.isDeviceFile(name) {
                 let url = try workspace.file("\(directory)/\(month)/\(name)")
                 try read(Data(contentsOf: url), device: name)
             }

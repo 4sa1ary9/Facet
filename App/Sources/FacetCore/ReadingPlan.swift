@@ -358,7 +358,7 @@ package struct ReadingPlan: Sendable {
 
     private func writeSnapshot(_ day: String) throws {
         guard day.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}/) != nil else { throw FacetError.denied }
-        let url = try workspace.file(".facet/plans/\(Workspace.logDevice)/\(day).md")
+        let url = try workspace.file("\(Workspace.plansDirectory)/\(Workspace.logDevice)/\(day).md")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var text = "# \(day) 阅读计划\n\n"
         for item in entries(on: day) {

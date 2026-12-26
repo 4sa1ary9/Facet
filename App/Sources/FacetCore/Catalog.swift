@@ -159,7 +159,7 @@ extension Index {
         let all = local ? rules == (try workspace.select(nil)) : false
         guard day.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}/) != nil else { throw FacetError.denied }
         var result = [Plan.Item]()
-        let file = try workspace.file(".facet/plans/" + day + ".md")
+        let file = try workspace.file("\(Workspace.plansDirectory)/\(day).md")
         guard FileManager.default.fileExists(atPath: file.path) else { return result }
         let lines = try Markdown.lines(in: String(contentsOf: file, encoding: .utf8))
         var i = 0

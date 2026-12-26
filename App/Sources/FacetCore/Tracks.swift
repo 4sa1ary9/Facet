@@ -45,7 +45,7 @@ package struct Track: Codable, Identifiable, Sendable {
 
 extension Workspace {
     package func tracks() throws -> [Track] {
-        let url = try file(".facet/tracks.json")
+        let url = try file(Self.tracksPath)
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -54,13 +54,13 @@ extension Workspace {
             guard Set(tracks.map(\.id)).count == tracks.count else { throw FacetError.denied }
             return tracks
         } catch {
-            throw FacetError("无法读取 .facet/tracks.json，请检查主线文件的格式和权限。")
+            throw FacetError("无法读取 \(Self.tracksPath)，请检查主线文件的格式和权限。")
         }
     }
 
     package func saveTracks(_ tracks: [Track]) throws {
         _ = try self.tracks()
-        let url = try file(".facet/tracks.json")
+        let url = try file(Self.tracksPath)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601

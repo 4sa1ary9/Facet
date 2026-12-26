@@ -295,6 +295,7 @@ struct LearningTests {
             let index = try Index(workspace: root, databaseURL: db)
             let file = try index.workspace.file(".facet/log/2026-12/old-mac.jsonl")
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("{".utf8).write(to: file.deletingLastPathComponent().appendingPathComponent(".temp.jsonl"))
             let article = "llm/notes/资料.md"
             let day = localDay(start)
             let millis = Int(start.timeIntervalSince1970 * 1000)

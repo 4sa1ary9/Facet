@@ -233,7 +233,7 @@ extension Index {
 
     package func resultPath(_ result: String) throws -> String {
         guard let link = Markdown.links(in: result, line: 0).first else { throw FacetError.denied }
-        if link.target == ".facet/reading" || link.target.hasPrefix(".facet/memory/") {
+        if link.target == Workspace.readingTarget || link.target.hasPrefix(Workspace.memoryDirectory + "/") {
             return link.target + ".md"
         }
         guard let path = graph.recordTarget(link) else { throw FacetError.denied }

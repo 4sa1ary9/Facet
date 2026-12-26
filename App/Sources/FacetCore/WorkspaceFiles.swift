@@ -137,12 +137,18 @@ extension Workspace {
 
         package func includesStudy(_ path: String) -> Bool {
             workspace.contains { root in
-                let prefix = root + "/.facet/"
-                guard path.hasPrefix(prefix) else { return false }
-                let item = path.dropFirst(prefix.count)
-                return item == "focus.json" || item == "tracks.json" || item == "log" || item == "plans"
-                    || item.wholeMatch(of: #/log/\d{4}-\d{2}(/[^./][^/]*\.jsonl)?/#) != nil
-                    || item.wholeMatch(of: #/plans/\d{4}-\d{2}-\d{2}\.md/#) != nil
+                guard path.hasPrefix(root + "/") else { return false }
+                let item = path.dropFirst(root.count + 1)
+                if item == Workspace.focusPath || item == Workspace.tracksPath { return true }
+                if item == Workspace.logDirectory || item == Workspace.plansDirectory { return true }
+                if item.hasPrefix(Workspace.logDirectory + "/") {
+                    let tail = item.dropFirst(Workspace.logDirectory.count + 1)
+                    let parts = tail.split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false)
+                    guard let month = parts.first, WorkspaceLog.isMonth(String(month)) else { return false }
+                    return parts.count == 1 || (parts.count == 2 && WorkspaceLog.isDeviceFile(String(parts[1])))
+                }
+                return item.hasPrefix(Workspace.plansDirectory + "/") && item.dropFirst(Workspace.plansDirectory.count + 1)
+                    .wholeMatch(of: #/\d{4}-\d{2}-\d{2}\.md/#) != nil
             }
         }
     }
@@ -287,13 +293,13 @@ extension Workspace {
 
 extension Workspace {
     package func focus() throws -> Set<String> {
-        let url = try file(".facet/focus.json")
+        let url = try file(Self.focusPath)
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         return try JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: url))
     }
 
     package func saveFocus(_ items: Set<String>) throws {
-        let url = try file(".facet/focus.json")
+        let url = try file(Self.focusPath)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(items.sorted()).write(to: url, options: .atomic)
     }

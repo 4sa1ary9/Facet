@@ -36,7 +36,7 @@ extension Index {
 
     package func move(_ moves: [(String, String)], apply: Bool = false, protecting: Set<String> = []) throws -> MoveReport {
         var lock: FileHandle?
-        if apply, FileManager.default.fileExists(atPath: try workspace.file(".facet").path) {
+        if apply, FileManager.default.fileExists(atPath: try workspace.file(Workspace.metadataDirectory).path) {
             lock = try workspace.processingLock()
             guard lock != nil else { throw FacetError.processingBusy }
         }
@@ -158,8 +158,8 @@ private struct MovePlan {
         let keys: Set<URLResourceKey> = [.isSymbolicLinkKey, .isRegularFileKey]
         try directory.forEachDescendant(keys: keys, options: []) { file, _ in
             let info = try file.resourceValues(forKeys: keys)
-            guard info.isSymbolicLink != true, file.lastPathComponent.lowercased() != ".facet" else {
-                throw FacetError("不能移动符号链接或 .facet：\(file.path)")
+            guard info.isSymbolicLink != true, file.lastPathComponent.lowercased() != Workspace.metadataDirectory else {
+                throw FacetError("不能移动符号链接或 \(Workspace.metadataDirectory)：\(file.path)")
             }
             if info.isRegularFile == true { count += 1 }
         }
@@ -304,7 +304,7 @@ private struct MovePlan {
 
     private mutating func rewriteProgress(_ after: LinkGraph) throws {
         let graph = index.graph
-        let progress = ProgressEntry.path
+        let progress = Workspace.processingPath
         let url = try index.workspace.file(progress)
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         let data = try Data(contentsOf: url)
@@ -336,7 +336,7 @@ private struct MovePlan {
         if edits > 0 {
             try checkReplacement(url)
             writes[progress] = (data, Data((edited as String).utf8))
-            report.count(".facet", edits: edits)
+            report.count(Workspace.metadataDirectory, edits: edits)
         }
     }
 
@@ -354,7 +354,7 @@ private struct MovePlan {
         let before = try workspace.focus()
         let after = Set(before.map { redirects[$0] ?? $0 })
         if before != after {
-            try checkReplacement(workspace.file(".facet/focus.json"))
+            try checkReplacement(workspace.file(Workspace.focusPath))
             focus = (before, after)
         }
         let log = try workspace.file(Workspace.logDirectory)
@@ -362,7 +362,7 @@ private struct MovePlan {
         guard fm.fileExists(atPath: log.path, isDirectory: &directory) else { return }
         guard directory.boolValue else { throw FacetError("学习日志路径不是目录：\(log.path)") }
         let date = Date()
-        let month = try workspace.file("\(Workspace.logDirectory)/\(localDay(date).prefix(7))")
+        let month = try workspace.file(Workspace.logMonth(date))
         let folder = fm.fileExists(atPath: month.path, isDirectory: &directory) ? month : log
         guard folder == log || directory.boolValue, fm.isWritableFile(atPath: folder.path) else {
             throw FacetError("学习日志目录不可写：\(folder.path)")

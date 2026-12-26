@@ -7,7 +7,7 @@ package struct ReadingItem: Sendable {
 
 extension Workspace {
     func readingItems(records: [String: Record]) throws -> [ReadingItem] {
-        let url = try file(".facet/reading.md")
+        let url = try file(Self.readingPath)
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         return try String(contentsOf: url, encoding: .utf8).split(whereSeparator: \.isNewline).compactMap { line in
             guard let match = line.firstMatch(of: /^- \[ \] \[\[(records\/[^\]#|]+)\]\]/) else { return nil }
@@ -20,7 +20,7 @@ extension Workspace {
     func addReading(_ record: Record) throws -> String {
         let address = record["url"]?.split(whereSeparator: \.isNewline).first.map { " " + $0 } ?? ""
         try editReading(append: "- [ ] " + record.link + address)
-        return "[[.facet/reading]]"
+        return Self.readingResult
     }
 
     package func finishReading(_ item: ReadingItem) throws {
@@ -28,9 +28,9 @@ extension Workspace {
     }
 
     private func editReading(append: String? = nil, check: String? = nil) throws {
-        let url = try file(".facet/reading.md")
+        let url = try file(Self.readingPath)
         let fd = open(url.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_EXLOCK, 0o600)
-        guard fd >= 0 else { throw FacetError("无法读写稍后读清单，请检查 .facet/reading.md 的访问权限。") }
+        guard fd >= 0 else { throw FacetError("无法读写稍后读清单，请检查 \(Self.readingPath) 的访问权限。") }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
         let data = try handle.readToEnd() ?? Data()

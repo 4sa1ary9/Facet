@@ -119,7 +119,7 @@ extension Workspace {
 
     func scan(hints: inout [String]) throws -> [Record] {
         guard let records else {
-            if explicitLibraries { hints.append("未启用记录库，请在 .facet/workspace.json 的 libraries 中加入 records。") }
+            if explicitLibraries { hints.append("未启用记录库，请在 \(Workspace.configPath) 的 libraries 中加入 records。") }
             return []
         }
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]

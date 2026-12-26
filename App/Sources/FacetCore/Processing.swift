@@ -10,7 +10,6 @@ enum DeliveryOutcome {
 }
 
 struct ProgressEntry: Codable {
-    static let path = ".facet/processing.json"
     let delivery: Delivery
     let result, error: String?
     var finished = false
@@ -69,7 +68,7 @@ private struct DeliveryQueue {
         }.sorted { ($0.scheduled, $0.delivery.path) < ($1.scheduled, $1.delivery.path) }
         let unknown = Set(pending.map(\.delivery.slot).filter { workspace.method($0) == nil })
         for slot in unknown.sorted() {
-            hints.append("队列“\(slot)”未配置处理方式，请在 .facet/workspace.json 的 slots 中添加映射。")
+            hints.append("队列“\(slot)”未配置处理方式，请在 \(Workspace.configPath) 的 slots 中添加映射。")
         }
     }
 }
@@ -77,13 +76,13 @@ private struct DeliveryQueue {
 extension Workspace {
     // 使用目录锁。processing.json 会被原子替换，不能锁它自己的文件描述符。
     func processingLock() throws -> FileHandle? {
-        let url = try file(".facet")
+        let url = try file(Self.metadataDirectory)
         let fd = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard fd >= 0 else { throw FacetError("无法获取处理锁，请检查 .facet 文件夹的读写权限。") }
+        guard fd >= 0 else { throw FacetError("无法获取处理锁，请检查 \(Self.metadataDirectory) 文件夹的读写权限。") }
         let lock = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
             if errno == EWOULDBLOCK { return nil }
-            throw FacetError("无法锁定处理队列，请检查 .facet 文件夹权限后重试。")
+            throw FacetError("无法锁定处理队列，请检查 \(Self.metadataDirectory) 文件夹权限后重试。")
         }
         return lock
     }
@@ -91,7 +90,7 @@ extension Workspace {
     package func method(_ slot: String) -> DeliveryMethod? { DeliveryMethod(rawValue: slots[slot] ?? slot) }
 
     fileprivate func entries() throws -> [ProgressEntry] {
-        let url = try file(ProgressEntry.path)
+        let url = try file(Self.processingPath)
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         return try JSONDecoder().decode([ProgressEntry].self, from: Data(contentsOf: url))
     }
@@ -99,7 +98,7 @@ extension Workspace {
     fileprivate func save(_ entries: [ProgressEntry]) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
-        try encoder.encode(entries).write(to: file(ProgressEntry.path), options: .atomic)
+        try encoder.encode(entries).write(to: file(Self.processingPath), options: .atomic)
     }
 
     package func inbox(selection: AgentSelection) throws -> Inbox {
@@ -131,7 +130,7 @@ extension Workspace {
         inbox.failed = items.filter(\.failed).sorted { $0.path > $1.path }
         let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: now)!
         inbox.recentResults = items.compactMap { item -> (Date, String)? in
-            guard let result = item["result"], !result.hasPrefix("[[.facet/"),
+            guard let result = item["result"], !result.hasPrefix("[[\(Self.metadataDirectory)/"),
                   let date = item["processed_at"].flatMap(instant), (cutoff...now).contains(date) else { return nil }
             return (date, result)
         }.sorted { $0.0 > $1.0 }.map(\.1)
@@ -172,7 +171,7 @@ extension ProcessingRun {
         }
         var lock: FileHandle?
         if !list {
-            try FileManager.default.createDirectory(at: workspace.file(".facet"), withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: workspace.file(Workspace.metadataDirectory), withIntermediateDirectories: true)
             lock = try workspace.processingLock()
             guard lock != nil else { return ["已有其他任务正在处理记录，已跳过本轮。"] }
         }
@@ -208,7 +207,7 @@ extension ProcessingRun {
             let record: Record
             do { record = try workspace.record(item.path) }
             catch CocoaError.fileReadNoSuchFile { return ["原记录已删除，无法整理为笔记。"] }
-            guard !list, record["processed_at"] != nil, record["result"] == "[[.facet/reading]]" else {
+            guard !list, record["processed_at"] != nil, record["result"] == Workspace.readingResult else {
                 return ["原记录的投递已变更，请刷新后查看。"]
             }
             let slot = workspace.slots.filter { $0.value == "knowledge" }.keys.min() ?? "knowledge"

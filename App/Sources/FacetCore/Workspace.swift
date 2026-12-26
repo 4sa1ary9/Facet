@@ -97,7 +97,18 @@ package struct Library: Sendable {
 
 package struct Workspace: Sendable {
     package static let defaultPath = "~/Documents/Knowledge"
-    package static let configPath = ".facet/workspace.json"
+    package static let metadataDirectory = ".facet"
+    package static let configPath = metadataDirectory + "/workspace.json"
+    static let processingPath = metadataDirectory + "/processing.json"
+    package static let presetDirectory = metadataDirectory + "/presets"
+    static let focusPath = metadataDirectory + "/focus.json"
+    static let tracksPath = metadataDirectory + "/tracks.json"
+    static let logDirectory = metadataDirectory + "/log"
+    static let plansDirectory = metadataDirectory + "/plans"
+    static let memoryDirectory = metadataDirectory + "/memory"
+    static let readingTarget = metadataDirectory + "/reading"
+    static let readingPath = readingTarget + ".md"
+    static let readingResult = "[[" + readingTarget + "]]"
     package let root: URL
     let explicitLibraries: Bool
     package let slots: [String: String]

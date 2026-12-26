@@ -444,7 +444,7 @@ final class TodayModel {
     private func open(_ path: String, showWindow: () -> Void) -> Bool {
         guard path.lowercased().hasSuffix(".md"), let file = try? Workspace(root).file(path) else { return false }
         showWindow()
-        if path.hasPrefix(".facet/") {
+        if path.hasPrefix(Workspace.metadataDirectory + "/") {
             if !NSWorkspace.shared.open(file) { message = Copy.openFailed }
         } else { openNote?(file) }
         return true

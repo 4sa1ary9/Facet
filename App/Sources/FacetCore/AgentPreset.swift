@@ -117,8 +117,14 @@ package struct AgentPreset: Identifiable, Equatable, Sendable {
 }
 
 extension Workspace {
+    package static let presetDirectory = ".facet/presets"
+
+    private func presetFile(_ id: String) throws -> URL {
+        try file("\(Self.presetDirectory)/\(id).md")
+    }
+
     func preset(_ id: String) throws -> AgentPreset {
-        let url = try file(".facet/presets/\(id).md")
+        let url = try presetFile(id)
         let source = FileManager.default.fileExists(atPath: url.path)
             ? try String(contentsOf: url, encoding: .utf8) : AgentPreset.defaults[id] ?? ""
         return try AgentPreset(id: id, source: source)
@@ -126,19 +132,45 @@ extension Workspace {
 
     package func presets() throws -> [AgentPreset] {
         let fm = FileManager.default
-        let folder = try file(".facet/presets")
+        let folder = try file(Self.presetDirectory)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         for (id, text) in AgentPreset.defaults {
-            let url = try file(".facet/presets/\(id).md")
+            let url = try presetFile(id)
             if !fm.fileExists(atPath: url.path) { try Data(text.utf8).write(to: url, options: .withoutOverwriting) }
         }
-        // 「规划待办」已移除，旧版写入的预设无法解析，会让其余预设一起加载失败。
-        let retired = try file(".facet/presets/todo.md")
-        if let text = try? String(contentsOf: retired, encoding: .utf8), text.contains("\noutput: reminders\n") {
-            try fm.removeItem(at: retired)
-        }
-        return try fm.contentsOfDirectory(atPath: folder.path).sorted()
+        let entries = try fm.contentsOfDirectory(atPath: folder.path).sorted()
             .filter { $0.hasSuffix(".md") && !$0.hasPrefix(".") }
-            .map { try preset(String($0.dropLast(3))) }
+        return try entries.compactMap { entry in
+            let id = String(entry.dropLast(3))
+            let url = try presetFile(id)
+            let source = try String(contentsOf: url, encoding: .utf8)
+            do { return try AgentPreset(id: id, source: source) }
+            catch {
+                guard (try? Markdown.header(source)?["output"]?.string) == "reminders" else { throw error }
+                // 跳过所有旧待办，仅清理原名的默认模板和无正文的旧标记。保留改写或改名的文件。
+                guard id == "todo" else { return nil }
+                let text = Markdown.lines(in: source).joined(separator: "\n").trimmingCharacters(in: .newlines)
+                if text == Self.retiredTodo || text == "---\nname: 规划待办\noutput: reminders\n---" {
+                    try fm.removeItem(at: url)
+                }
+                return nil
+            }
+        }
     }
+
+    private static let retiredTodo = """
+        ---
+        name: 规划待办
+        icon: checklist
+        agent: claude
+        model: ""
+        permission: read
+        scope: 工作区内的知识库
+        skills: []
+        tools: [Read, Glob, Grep]
+        quick: true
+        output: reminders
+        ---
+        作为日程助理，结合今天的空档和逾期事项，建议可执行的下一步，避免重复已有任务。
+        """
 }

@@ -125,7 +125,7 @@ struct PresetSettings: View {
     @State private var reloadMessage: String?
 
     var body: some View {
-        let folder = model.root.appendingPathComponent(".facet/presets")
+        let folder = model.root.appendingPathComponent(Workspace.presetDirectory)
         SettingsGroup(nil) {
             HStack {
                 FileLocation(label: "预设目录", url: folder)

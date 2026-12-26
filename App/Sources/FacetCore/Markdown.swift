@@ -68,7 +68,7 @@ package struct Markdown {
         return (lines[1..<end].joined(separator: "\n"), end + 1)
     }
 
-    private static func header(_ source: String) throws -> Node.Mapping? {
+    static func header(_ source: String) throws -> Node.Mapping? {
         guard let header = frontmatter(in: lines(in: source)) else { return nil }
         return try Yams.compose(yaml: header.yaml)?.mapping
     }

@@ -73,6 +73,30 @@ struct AgentTests {
         }
     }
 
+    @Test func retiringTodoPreservesUserPresetsAndExamples() throws {
+        try withWorkspace { root, _ in
+            let workspace = try Workspace(root)
+            let count = try workspace.presets().count
+            let file = try workspace.file(".facet/presets/todo.md")
+            let custom = try #require(AgentPreset.defaults["ask"]) + "\n示例\n---\noutput: reminders\n---\n"
+            try Data(custom.utf8).write(to: file)
+            #expect(try workspace.presets().contains { $0.id == "todo" && $0.output == .text })
+            #expect(try Data(contentsOf: file) == Data(custom.utf8))
+
+            let old = "---\r\nname: 规划待办\r\noutput: 'reminders'\r\n---\r\n自定义指令"
+            try Data(old.utf8).write(to: file)
+            let renamed = try workspace.file(".facet/presets/我的日程.md")
+            let copy = custom.replacing("output: text", with: "output: reminders")
+            try Data(copy.utf8).write(to: renamed)
+            #expect(try workspace.presets().count == count)
+            #expect(try Data(contentsOf: file) == Data(old.utf8))
+            #expect(try Data(contentsOf: renamed) == Data(copy.utf8))
+            try Data("无效预设\noutput: reminders\n".utf8).write(to: file)
+            #expect(throws: FacetError.self) { try workspace.presets() }
+            #expect(FileManager.default.fileExists(atPath: file.path))
+        }
+    }
+
     @Test(arguments: RecordAgent.local)
     func permissionsFollowTheDelivery(agent: RecordAgent) throws {
         try withWorkspace { root, _ in

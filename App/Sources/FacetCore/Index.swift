@@ -23,19 +23,18 @@ public struct Index: Sendable {
 
     package init(workspace url: URL, scope: String? = nil, databaseURL: URL? = nil, reusing previous: Index?) throws {
         let workspace = try Workspace(url)
-        let rules = try workspace.select(scope)
-        let cache = try IndexCache(databaseURL)
-        let prior = previous.flatMap { $0.cache.path == cache.path ? $0.documents : nil }
-        try self.init(workspace: workspace, rules: rules, cache: cache, previous: prior ?? [:])
+        try self.init(workspace: workspace, rules: workspace.select(scope),
+                      databaseURL: databaseURL ?? IndexCache.defaultURL, previous: previous)
     }
 
-    private init(workspace: Workspace, rules: [String: Rule], cache: IndexCache, previous: [String: Document]) throws {
+    private init(workspace: Workspace, rules: [String: Rule], databaseURL: URL, previous: Index?) throws {
         self.workspace = workspace
         self.rules = rules
-        self.cache = cache
+        let reusable = previous.flatMap { $0.cache.canReuse(at: databaseURL) ? $0 : nil }
+        cache = try reusable?.cache ?? IndexCache(databaseURL)
         let selection = workspace.libraries.compactMap { library in rules[library.id].map { (library, $0) } }
         libraries = selection.map(\.0)
-        let scan = try cache.scan(selection, previous: previous)
+        let scan = try cache.scan(selection, previous: reusable?.documents ?? [:])
         documents = scan.documents
         stats = scan.stats
         let folders = Dictionary(uniqueKeysWithValues: workspace.libraries.map {
@@ -47,6 +46,6 @@ public struct Index: Sendable {
 
     public mutating func refresh() throws {
         // MCP 刷新磁盘内容，但服务启动时选定的库和范围必须保持不变。
-        self = try Index(workspace: workspace, rules: rules, cache: cache, previous: documents)
+        self = try Index(workspace: workspace, rules: rules, databaseURL: cache.url, previous: self)
     }
 }

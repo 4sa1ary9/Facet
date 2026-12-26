@@ -385,6 +385,33 @@ struct IndexTests {
         }
     }
 
+    @Test func rebuiltIndexCannotReuseRowNumbersFromOldDatabase() throws {
+        try withWorkspace { root, db in
+            let fm = FileManager.default
+            let library = root.appendingPathComponent("rebuild")
+            try fm.createDirectory(at: library, withIntermediateDirectories: false)
+            let note = library.appendingPathComponent("文档.md")
+            let folder = db.deletingLastPathComponent().appendingPathComponent("cache")
+            let file = folder.appendingPathComponent("index.sqlite")
+            try "# 初稿\n旧版".write(to: note, atomically: true, encoding: .utf8)
+            var original = try Index(workspace: root, scope: "rebuild", databaseURL: file)
+            #expect(try original.outline("文档.md").headings.first?.path == ["初稿"])
+
+            try fm.moveItem(at: folder, to: folder.deletingLastPathComponent().appendingPathComponent("retired"))
+            try "# 终稿\n新版".write(to: note, atomically: true, encoding: .utf8)
+            let rebuilt = try Index(workspace: root, scope: "rebuild", databaseURL: file)
+            #expect(rebuilt.stats.updated == 1)
+            let live = try #require(original.search("新版").first)
+            #expect(live.title == "终稿")
+            let reopened = try Index(workspace: root, scope: "rebuild", databaseURL: file, reusing: original)
+            #expect(reopened.stats.updated == 0)
+            #expect(try reopened.outline("文档.md").headings.first?.path == ["终稿"])
+            try original.refresh()
+            #expect(original.stats.updated == 0)
+            #expect(try original.outline("文档.md").headings.first?.path == ["终稿"])
+        }
+    }
+
     @Test func incrementalRecordsAndPagination() throws {
         try withWorkspace { root, db in
             let index = try Index(workspace: root, scope: "records", databaseURL: db)

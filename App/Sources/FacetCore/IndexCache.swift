@@ -41,15 +41,28 @@ private struct Tokenizer {
 }
 
 struct IndexCache: Sendable {
+    static let defaultURL = URL.applicationSupportDirectory.appendingPathComponent("Facet/index.sqlite")
+    let url: URL
     private let database: DatabasePool
-    var path: String { database.path }
+    private let fileID: (dev_t, ino_t)
 
-    init(_ databaseURL: URL?) throws {
-        let file = databaseURL ?? URL.applicationSupportDirectory.appendingPathComponent("Facet/index.sqlite")
+    // 同一路径重建 SQLite 后，行号会从头分配，旧连接也仍可能指向已移走的文件。
+    func canReuse(at file: URL) -> Bool {
+        var info = stat()
+        return file.path == url.path && stat(file.path, &info) == 0 && fileID == (info.st_dev, info.st_ino)
+    }
+
+    init(_ file: URL) throws {
+        url = file
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         var config = Configuration()
         config.busyMode = .timeout(30)
         database = try DatabasePool(path: file.path, configuration: config)
+        var info = stat()
+        guard stat(file.path, &info) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSFilePathErrorKey: file.path])
+        }
+        fileID = (info.st_dev, info.st_ino)
         try database.write { db in
             try db.execute(sql: """
                 CREATE TABLE IF NOT EXISTS document (
@@ -203,11 +216,12 @@ struct IndexCache: Sendable {
                 }
                 chosen += extra.prefix(limit - chosen.count)
             }
-            // 另一个客户端可能已替换文档。同一次读事务里只为这些命中重新取标题。
+            // 连接池可能在重建后才打开读连接。文件或文档被替换时，在同一事务内重读标题。
+            let sameFile = canReuse(at: url)
             var updatedTitles = [Int64: String]()
             return try chosen.map { doc, row in
                 let id: Int64 = row["document"]
-                if id != doc.rowID, updatedTitles[id] == nil {
+                if !sameFile || id != doc.rowID, updatedTitles[id] == nil {
                     guard let data = try Data.fetchOne(db, sql: "SELECT metadata FROM document WHERE id=?", arguments: [id]) else {
                         throw FacetError("无法读取检索结果的文档信息，请刷新索引。")
                     }
